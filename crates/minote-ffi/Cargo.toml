@@ -1,5 +1,5 @@
 [package]
-name = "minote-desktop"
+name = "minote-ffi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,9 +7,9 @@ license.workspace = true
 [lints]
 workspace = true
 
-[[bin]]
-name = "MiNote"
-path = "src/main.rs"
+[lib]
+name = "minote_ffi"
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 minote-core = { workspace = true }
@@ -18,14 +18,9 @@ minote-engine = { workspace = true }
 minote-storage = { workspace = true }
 minote-graphics = { workspace = true }
 minote-platform = { workspace = true }
-slint = { workspace = true }
-raw-window-handle = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
 rfd = { workspace = true }
 log = { workspace = true }
-env_logger = { workspace = true }
-crossbeam-channel = { workspace = true }
-
-[build-dependencies]
-slint-build = { workspace = true }

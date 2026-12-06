@@ -3,7 +3,6 @@
 use std::sync::{Arc, Mutex};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use raw_window_handle::{RawWindowHandle, WindowHandle};
 use windows_sys::Win32::Foundation::{FreeLibrary, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
@@ -42,6 +41,13 @@ struct HookState {
     down_active: Mutex<bool>,
 }
 
+pub fn probe_capabilities() -> PlatformCapabilities {
+    PlatformCapabilities {
+        windows_ink_available: true,
+        wintab_driver_detected: detect_wintab_dll(),
+    }
+}
+
 pub struct Win32PenProvider {
     rx: Receiver<PenEvent>,
     state: Arc<HookState>,
@@ -49,7 +55,7 @@ pub struct Win32PenProvider {
 }
 
 impl Win32PenProvider {
-    pub fn attach(handle: WindowHandle<'_>, wake_cb: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn attach_hwnd(hwnd_raw: isize, wake_cb: impl Fn() + Send + Sync + 'static) -> Self {
         let (tx, rx) = unbounded();
         let wintab_detected = detect_wintab_dll();
         let state = Arc::new(HookState {
@@ -65,10 +71,10 @@ impl Win32PenProvider {
             down_active: Mutex::new(false),
         });
 
-        if let RawWindowHandle::Win32(win32) = handle.as_raw() {
-            let hwnd = win32.hwnd.get() as HWND;
+        if hwnd_raw != 0 {
+            let hwnd = hwnd_raw as HWND;
             let raw_ptr = Arc::into_raw(state.clone()) as usize;
-            // SAFETY: `hwnd` is a valid top-level window handle provided by Slint's RawWindowHandle;
+            // SAFETY: `hwnd` is a valid top-level window handle passed from the host runner;
             // `raw_ptr` is an Arc<HookState> leaked for the subclass lifetime and reclaimed on WM_NCDESTROY.
             let ok = unsafe { SetWindowSubclass(hwnd, Some(pen_subclass_proc), 0x4D49_4E54, raw_ptr) };
             if ok == 0 {

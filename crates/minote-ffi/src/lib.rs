@@ -1,0 +1,1979 @@
+#![allow(unsafe_code)]
+
+use std::collections::HashMap;
+use std::ffi::{CStr, CString, c_char};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use minote_core::{
+    ColorRgba, DocId, FolderId, ObjectId, PaperColor, PaperSize, PaperTemplate,
+    PenBackendMode, PenSample, PointerKind, ScreenPoint, ThemeMode, ToolKind,
+};
+use minote_engine::{
+    DocumentKind, FolderItem, LassoState, LaserTrailPoint, LibraryFilter, NoteDocument, Page,
+    PageBackground, PageLayoutMode, RulerState, StrokeBuilder, TapeObject, TextObject,
+    ViewportEngine, ZoomFit, create_sample_calculus_notebook, erase_partial_stroke,
+    recognize_smart_shape,
+};
+use minote_graphics::{CanvasRenderInput, OverlayCursor, render_canvas, render_thumbnail};
+use minote_pdf::{
+    AutoPdfBackend, ExportAnnotationRect, ExportPageOverlay, ExportStroke, LopdfEditor,
+    OutlineItem, PdfBackend, PdfHandle, PdfRenderPool, PdfSource, ReadingColors, ReadingPreset,
+    RenderRequest, SearchHit, generate_sample_physics_pdf,
+};
+use minote_platform::detect_platform_capabilities;
+use minote_storage::{
+    AppSettings, CachedTileKey, DocumentCommand, HistoryManager, LruTileCache, MiNoteWorkspace,
+    ReadingPosition, TileEntry,
+};
+
+const PALETTE: [ColorRgba; 6] = [
+    ColorRgba::rgb(22, 22, 24),
+    ColorRgba::rgb(211, 50, 64),
+    ColorRgba::rgb(37, 99, 235),
+    ColorRgba::rgb(22, 163, 74),
+    ColorRgba::rgb(250, 204, 21),
+    ColorRgba::rgb(147, 51, 234),
+];
+
+struct OpenDocSession {
+    doc: NoteDocument,
+    history: HistoryManager,
+    viewport: ViewportEngine,
+    pdf_handle: Option<PdfHandle>,
+    outline: Vec<OutlineItem>,
+    search_hits: Vec<SearchHit>,
+}
+
+pub struct MiNoteEngineHandle {
+    workspace: MiNoteWorkspace,
+    settings: AppSettings,
+    filter: LibraryFilter,
+    search_query: String,
+    sessions: HashMap<DocId, OpenDocSession>,
+    tab_order: Vec<DocId>,
+    active_doc_id: Option<DocId>,
+    active_tool: ToolKind,
+    active_color_index: usize,
+    stroke_width_pt: f32,
+    stroke_builder: StrokeBuilder,
+    lasso: LassoState,
+    ruler: RulerState,
+    laser_trail: Vec<LaserTrailPoint>,
+    cursor: Option<OverlayCursor>,
+    tile_cache: LruTileCache,
+    pdf_backend: AutoPdfBackend,
+    pdf_pool: PdfRenderPool,
+    pdf_wakeup: Arc<AtomicBool>,
+    dirty_canvas: bool,
+    last_drag_screen: Option<ScreenPoint>,
+    last_canvas_w: f32,
+    last_canvas_h: f32,
+    frame_buffer: Vec<u8>,
+    thumb_buffer: Vec<u8>,
+    status_message: String,
+    last_pen_pressure: f32,
+    last_pen_tilt_x: f32,
+    last_pen_tilt_y: f32,
+    last_pen_hover: bool,
+}
+
+#[derive(Serialize)]
+struct FolderDto {
+    id: String,
+    name: String,
+    count: usize,
+}
+
+#[derive(Serialize)]
+struct DocCardDto {
+    id: String,
+    title: String,
+    subtitle: String,
+    kind: String,
+    is_pdf: bool,
+    is_favorite: bool,
+    is_trashed: bool,
+    spine_r: u8,
+    spine_g: u8,
+    spine_b: u8,
+    folder_id: Option<String>,
+}
+
+#[derive(Serialize)]
+struct TabDto {
+    id: String,
+    title: String,
+    is_pdf: bool,
+    active: bool,
+}
+
+#[derive(Serialize)]
+struct PageMetaDto {
+    index: usize,
+    label: String,
+    is_pdf: bool,
+    bookmarked: bool,
+}
+
+#[derive(Serialize)]
+struct OutlineDto {
+    title: String,
+    page_index: i32,
+    indent: usize,
+}
+
+#[derive(Serialize)]
+struct SearchHitDto {
+    page_index: u32,
+    snippet: String,
+}
+
+#[derive(Serialize)]
+struct StateSnapshotDto {
+    theme_mode: String,
+    is_dark: bool,
+    library_filter: String,
+    active_folder_id: String,
+    search_query: String,
+    folders: Vec<FolderDto>,
+    documents: Vec<DocCardDto>,
+    open_tabs: Vec<TabDto>,
+    active_doc_id: Option<String>,
+    active_doc_title: String,
+    active_is_pdf: bool,
+    active_is_text_doc: bool,
+    text_doc_body: String,
+    active_tool: String,
+    active_color_index: usize,
+    stroke_width_pt: f32,
+    can_undo: bool,
+    can_redo: bool,
+    ruler_visible: bool,
+    zoom_percent: i32,
+    current_page: usize,
+    page_count: usize,
+    layout_mode: String,
+    show_gaps: bool,
+    reading_mode: String,
+    pages_meta: Vec<PageMetaDto>,
+    outline: Vec<OutlineDto>,
+    search_hits: Vec<SearchHitDto>,
+    pen_backend: String,
+    pressure_gamma: f32,
+    palm_rejection: bool,
+    stroke_prediction: bool,
+    windows_ink_available: bool,
+    wintab_detected: bool,
+    live_pen_pressure: f32,
+    live_pen_tilt_x: f32,
+    live_pen_tilt_y: f32,
+    live_pen_hover: bool,
+    status_message: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+enum EngineCommand {
+    GetState,
+    ToggleTheme,
+    SetThemeMode { mode: String },
+    SetLibraryFilter { filter: String, folder_id: String },
+    SetLibrarySearch { query: String },
+    OpenDocument { id: String },
+    SwitchTab { id: String },
+    CloseTab { id: String },
+    GoHome,
+    CreateNew { kind: String },
+    CreateFolder { name: String },
+    ToggleFavorite { id: String },
+    RenameDocument { id: String, title: String },
+    MoveToTrash { id: String },
+    RestoreFromTrash { id: String },
+    DeleteForever { id: String },
+    ExportPdf { id: String },
+    ExportMinote { id: String },
+    MergePdf,
+    SplitPdf,
+    SelectTool { tool: String },
+    SelectColor { index: usize },
+    SetStrokeWidth { width: f32 },
+    Undo,
+    Redo,
+    ZoomStep { factor: f32 },
+    ZoomFitWidth,
+    CycleLayout,
+    ToggleGaps,
+    CycleReadingMode,
+    InsertBlankPage,
+    RotateCurrentPage,
+    GoToPage { index: usize },
+    ToggleBookmark { index: usize },
+    SearchPdf { query: String },
+    AddTextAt { x: f32, y: f32, text: String },
+    UpdateTextDocBody { body: String },
+    SetPenConfig {
+        backend: String,
+        gamma: f32,
+        palm_rejection: bool,
+        stroke_prediction: bool,
+    },
+    SaveAll,
+}
+
+impl MiNoteEngineHandle {
+    fn new(root: PathBuf) -> minote_core::Result<Self> {
+        let workspace = MiNoteWorkspace::open(root)?;
+        seed_sample_data_if_empty(&workspace)?;
+        let settings = workspace.load_settings();
+        let smoothing = settings.pen.smoothing_strength;
+        let wakeup = Arc::new(AtomicBool::new(false));
+        let wakeup_clone = wakeup.clone();
+        let pdf_pool = PdfRenderPool::new(2, move || {
+            wakeup_clone.store(true, Ordering::Release);
+        });
+
+        Ok(Self {
+            workspace,
+            settings,
+            filter: LibraryFilter::AllDocuments,
+            search_query: String::new(),
+            sessions: HashMap::new(),
+            tab_order: Vec::new(),
+            active_doc_id: None,
+            active_tool: ToolKind::FountainPen,
+            active_color_index: 1,
+            stroke_width_pt: 3.0,
+            stroke_builder: StrokeBuilder::new(smoothing),
+            lasso: LassoState::default(),
+            ruler: RulerState::default(),
+            laser_trail: Vec::new(),
+            cursor: None,
+            tile_cache: LruTileCache::new(256 * 1024 * 1024),
+            pdf_backend: AutoPdfBackend::new(),
+            pdf_pool,
+            pdf_wakeup: wakeup,
+            dirty_canvas: true,
+            last_drag_screen: None,
+            last_canvas_w: 1024.0,
+            last_canvas_h: 720.0,
+            frame_buffer: Vec::new(),
+            thumb_buffer: Vec::new(),
+            status_message: "Ready".to_string(),
+            last_pen_pressure: 0.0,
+            last_pen_tilt_x: 0.0,
+            last_pen_tilt_y: 0.0,
+            last_pen_hover: false,
+        })
+    }
+
+    fn execute(&mut self, cmd: EngineCommand) {
+        match cmd {
+            EngineCommand::GetState => {}
+            EngineCommand::ToggleTheme => {
+                self.settings.theme = match self.settings.theme {
+                    ThemeMode::Dark => ThemeMode::Light,
+                    ThemeMode::Light | ThemeMode::System => ThemeMode::Dark,
+                };
+                let _ = self.workspace.save_settings(&self.settings);
+                self.dirty_canvas = true;
+            }
+            EngineCommand::SetThemeMode { mode } => {
+                self.settings.theme = match mode.as_str() {
+                    "system" => ThemeMode::System,
+                    "light" => ThemeMode::Light,
+                    _ => ThemeMode::Dark,
+                };
+                let _ = self.workspace.save_settings(&self.settings);
+                self.dirty_canvas = true;
+            }
+            EngineCommand::SetLibraryFilter { filter, folder_id } => {
+                self.filter = match filter.as_str() {
+                    "favorites" => LibraryFilter::Favorites,
+                    "trash" => LibraryFilter::Trash,
+                    "folder" => uuid::Uuid::parse_str(&folder_id)
+                        .map(|u| LibraryFilter::Folder(FolderId::from_uuid(u)))
+                        .unwrap_or(LibraryFilter::AllDocuments),
+                    _ => LibraryFilter::AllDocuments,
+                };
+            }
+            EngineCommand::SetLibrarySearch { query } => {
+                self.search_query = query;
+            }
+            EngineCommand::OpenDocument { id } | EngineCommand::SwitchTab { id } => {
+                self.open_doc_by_str(&id);
+            }
+            EngineCommand::CloseTab { id } => {
+                self.close_tab_by_str(&id);
+            }
+            EngineCommand::GoHome => {
+                self.save_all_open();
+                self.active_doc_id = None;
+            }
+            EngineCommand::CreateNew { kind } => {
+                self.create_new_item(&kind);
+            }
+            EngineCommand::CreateFolder { name } => {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() {
+                    let item = FolderItem {
+                        id: FolderId::new(),
+                        name: trimmed.to_string(),
+                        parent_id: None,
+                        item_count: 0,
+                    };
+                    let _ = self.workspace.db.upsert_folder(&item);
+                }
+            }
+            EngineCommand::ToggleFavorite { id } => {
+                if let Ok(u) = uuid::Uuid::parse_str(&id) {
+                    let cur = self
+                        .workspace
+                        .db
+                        .list_documents(LibraryFilter::AllDocuments, "")
+                        .ok()
+                        .and_then(|list| list.into_iter().find(|d| d.id.0 == u))
+                        .is_some_and(|d| d.is_favorite);
+                    let _ = self.workspace.db.set_favorite(DocId::from_uuid(u), !cur);
+                }
+            }
+            EngineCommand::RenameDocument { id, title } => {
+                let trimmed = title.trim();
+                if !trimmed.is_empty()
+                    && let Ok(u) = uuid::Uuid::parse_str(&id)
+                {
+                    let doc_id = DocId::from_uuid(u);
+                    let _ = self.workspace.db.rename_document(doc_id, trimmed);
+                    if let Some(s) = self.sessions.get_mut(&doc_id) {
+                        s.doc.title = trimmed.to_string();
+                        let _ = self.workspace.save_document(&s.doc);
+                    }
+                }
+            }
+            EngineCommand::MoveToTrash { id } => {
+                if let Ok(u) = uuid::Uuid::parse_str(&id) {
+                    let _ = self.workspace.db.set_trashed(DocId::from_uuid(u), true);
+                }
+            }
+            EngineCommand::RestoreFromTrash { id } => {
+                if let Ok(u) = uuid::Uuid::parse_str(&id) {
+                    let _ = self.workspace.db.set_trashed(DocId::from_uuid(u), false);
+                }
+            }
+            EngineCommand::DeleteForever { id } => {
+                if let Ok(u) = uuid::Uuid::parse_str(&id) {
+                    let doc_id = DocId::from_uuid(u);
+                    self.close_tab_by_str(&id);
+                    let _ = self.workspace.db.delete_permanently(doc_id);
+                }
+            }
+            EngineCommand::ExportPdf { id } => {
+                self.export_pdf(&id);
+            }
+            EngineCommand::ExportMinote { id } => {
+                self.export_minote(&id);
+            }
+            EngineCommand::MergePdf => {
+                self.merge_pdfs();
+            }
+            EngineCommand::SplitPdf => {
+                self.split_current_pdf();
+            }
+            EngineCommand::SelectTool { tool } => {
+                if tool == "ruler" {
+                    self.ruler.visible = !self.ruler.visible;
+                } else {
+                    self.active_tool = match tool.as_str() {
+                        "hand" => ToolKind::Hand,
+                        "fountain" => ToolKind::FountainPen,
+                        "ballpoint" => ToolKind::BallpointPen,
+                        "pencil" => ToolKind::Pencil,
+                        "brush" => ToolKind::BrushPen,
+                        "highlighter" => ToolKind::Highlighter,
+                        "whole_eraser" => ToolKind::WholeEraser,
+                        "partial_eraser" => ToolKind::PartialEraser,
+                        "lasso" => ToolKind::Lasso,
+                        "shape" => ToolKind::Shape,
+                        "smart_shape" => ToolKind::SmartShape,
+                        "tape" => ToolKind::TapeTool,
+                        "laser" => ToolKind::LaserPointer,
+                        "text" => ToolKind::TextTool,
+                        "image" => ToolKind::ImageTool,
+                        _ => ToolKind::FountainPen,
+                    };
+                }
+                self.dirty_canvas = true;
+            }
+            EngineCommand::SelectColor { index } => {
+                if index < PALETTE.len() {
+                    self.active_color_index = index;
+                }
+            }
+            EngineCommand::SetStrokeWidth { width } => {
+                self.stroke_width_pt = width.clamp(1.0, 18.0);
+            }
+            EngineCommand::Undo => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                    && s.history.undo(&mut s.doc)
+                {
+                    self.dirty_canvas = true;
+                }
+            }
+            EngineCommand::Redo => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                    && s.history.redo(&mut s.doc)
+                {
+                    self.dirty_canvas = true;
+                }
+            }
+            EngineCommand::ZoomStep { factor } => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    let center = ScreenPoint {
+                        x: s.viewport.viewport_w * 0.5,
+                        y: s.viewport.viewport_h * 0.5,
+                    };
+                    let target = s.viewport.zoom * factor;
+                    s.viewport.zoom_at_screen_point(&s.doc.pages, target, center);
+                    self.request_visible_pdf_tiles();
+                    self.dirty_canvas = true;
+                }
+            }
+            EngineCommand::ZoomFitWidth => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    s.viewport.fit = ZoomFit::FitWidth;
+                    s.viewport.recompute_fit_zoom(&s.doc.pages);
+                    self.request_visible_pdf_tiles();
+                    self.dirty_canvas = true;
+                }
+            }
+            EngineCommand::CycleLayout => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    s.viewport.layout = match s.viewport.layout {
+                        PageLayoutMode::ContinuousVertical => PageLayoutMode::SinglePage,
+                        PageLayoutMode::SinglePage => PageLayoutMode::TwoPageSpread,
+                        PageLayoutMode::TwoPageSpread => PageLayoutMode::ContinuousVertical,
+                    };
+                    s.viewport.recompute_fit_zoom(&s.doc.pages);
+                    self.request_visible_pdf_tiles();
+                    self.dirty_canvas = true;
+                }
+            }
+            EngineCommand::ToggleGaps => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    s.viewport.show_gaps = !s.viewport.show_gaps;
+                    self.dirty_canvas = true;
+                }
+            }
+            EngineCommand::CycleReadingMode => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    s.doc.reading_colors.preset = match s.doc.reading_colors.preset {
+                        ReadingPreset::Original => ReadingPreset::Sepia,
+                        ReadingPreset::Sepia => ReadingPreset::NightDark,
+                        ReadingPreset::NightDark | ReadingPreset::HighContrastYellow => {
+                            ReadingPreset::Original
+                        }
+                    };
+                    self.tile_cache.invalidate_doc(&id.as_str_hyphenated());
+                    self.request_visible_pdf_tiles();
+                    self.dirty_canvas = true;
+                }
+            }
+            EngineCommand::InsertBlankPage => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    let insert_at = s.viewport.current_page + 1;
+                    let page = Page::new_paper(
+                        PaperSize::A4Portrait,
+                        PaperTemplate::Grid,
+                        PaperColor::PureWhite,
+                    );
+                    let jp = self.workspace.journal_path(id);
+                    s.history.execute(
+                        DocumentCommand::InsertPage {
+                            page_index: insert_at,
+                            page,
+                        },
+                        &mut s.doc,
+                        Some(&jp),
+                    );
+                    s.viewport.go_to_page(&s.doc.pages, insert_at, true);
+                    self.dirty_canvas = true;
+                }
+            }
+            EngineCommand::RotateCurrentPage => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    let idx = s.viewport.current_page;
+                    if let Some(p) = s.doc.pages.get(idx)
+                        && let PageBackground::PdfPage { rotation_deg, .. } = p.background
+                    {
+                        let new_deg = (rotation_deg + 90) % 360;
+                        let jp = self.workspace.journal_path(id);
+                        s.history.execute(
+                            DocumentCommand::RotatePdfPage {
+                                page_index: idx,
+                                old_deg: rotation_deg,
+                                new_deg,
+                            },
+                            &mut s.doc,
+                            Some(&jp),
+                        );
+                        self.dirty_canvas = true;
+                    }
+                }
+            }
+            EngineCommand::GoToPage { index } => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    s.viewport.go_to_page(&s.doc.pages, index, true);
+                    self.request_visible_pdf_tiles();
+                    self.dirty_canvas = true;
+                }
+            }
+            EngineCommand::ToggleBookmark { index } => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                    && let Some(p) = s.doc.pages.get_mut(index)
+                {
+                    p.bookmarked = !p.bookmarked;
+                }
+            }
+            EngineCommand::SearchPdf { query } => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                    && let Some(handle) = s.pdf_handle
+                {
+                    s.search_hits = self
+                        .pdf_backend
+                        .search(handle, &query, false)
+                        .unwrap_or_default();
+                    if let Some(first) = s.search_hits.first()
+                        && let Some(page_idx) = s.doc.pages.iter().position(|p| {
+                            matches!(
+                                p.background,
+                                PageBackground::PdfPage { pdf_page_index, .. } if pdf_page_index == first.page
+                            )
+                        })
+                    {
+                        s.viewport.go_to_page(&s.doc.pages, page_idx, true);
+                        self.request_visible_pdf_tiles();
+                    }
+                    self.dirty_canvas = true;
+                }
+            }
+            EngineCommand::AddTextAt { x, y, text } => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    return;
+                }
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                    && let Some((page_idx, page_pt)) =
+                        s.viewport.hit_test_page(&s.doc.pages, ScreenPoint { x, y })
+                {
+                    let jp = self.workspace.journal_path(id);
+                    s.history.execute(
+                        DocumentCommand::AddText {
+                            page_index: page_idx,
+                            text: TextObject {
+                                id: ObjectId::new(),
+                                rect_pt: [page_pt.x, page_pt.y, page_pt.x + 260.0, page_pt.y + 80.0],
+                                text: trimmed.to_string(),
+                                color: PALETTE[self.active_color_index],
+                                font_size_pt: 14.0,
+                                bold: false,
+                            },
+                        },
+                        &mut s.doc,
+                        Some(&jp),
+                    );
+                    self.dirty_canvas = true;
+                }
+            }
+            EngineCommand::UpdateTextDocBody { body } => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    s.doc.text_body = body;
+                    s.doc.modified_at = chrono::Utc::now();
+                }
+            }
+            EngineCommand::SetPenConfig {
+                backend,
+                gamma,
+                palm_rejection,
+                stroke_prediction,
+            } => {
+                self.settings.pen.backend = match backend.as_str() {
+                    "windows_ink" => PenBackendMode::WindowsInk,
+                    "wintab" => PenBackendMode::WinTab,
+                    _ => PenBackendMode::Auto,
+                };
+                self.settings.pen.curve.gamma = gamma.clamp(0.3, 2.5);
+                self.settings.pen.palm_rejection = palm_rejection;
+                self.settings.pen.stroke_prediction = stroke_prediction;
+                let _ = self.workspace.save_settings(&self.settings);
+            }
+            EngineCommand::SaveAll => {
+                self.save_all_open();
+            }
+        }
+    }
+
+    fn open_doc_by_str(&mut self, id_str: &str) {
+        let Ok(uuid) = uuid::Uuid::parse_str(id_str) else {
+            return;
+        };
+        let doc_id = DocId::from_uuid(uuid);
+        if !self.sessions.contains_key(&doc_id) {
+            let Ok(doc) = self.workspace.load_document(doc_id) else {
+                self.status_message = "Failed to load document".into();
+                return;
+            };
+            let mut viewport = ViewportEngine::default();
+            viewport.set_viewport_size(&doc.pages, self.last_canvas_w, self.last_canvas_h);
+            if let Ok(Some(saved_pos)) = self.workspace.db.load_reading_position(doc_id) {
+                viewport.go_to_page(&doc.pages, saved_pos.page_index, false);
+                viewport.zoom = saved_pos.zoom.clamp(0.2, 6.0);
+                viewport.scroll_y = saved_pos.scroll_y.max(0.0);
+            }
+
+            let mut pdf_handle = None;
+            let mut outline = Vec::new();
+            if let Some(pdf_path) = &doc.pdf_asset_path
+                && let Ok(h) = self.pdf_backend.open(PdfSource::Path(pdf_path.clone()))
+            {
+                outline = self.pdf_backend.outline(h).unwrap_or_default();
+                pdf_handle = Some(h);
+            }
+
+            self.sessions.insert(
+                doc_id,
+                OpenDocSession {
+                    doc,
+                    history: HistoryManager::default(),
+                    viewport,
+                    pdf_handle,
+                    outline,
+                    search_hits: Vec::new(),
+                },
+            );
+            self.tab_order.push(doc_id);
+        }
+        self.active_doc_id = Some(doc_id);
+        self.dirty_canvas = true;
+        self.request_visible_pdf_tiles();
+    }
+
+    fn close_tab_by_str(&mut self, id_str: &str) {
+        let Ok(uuid) = uuid::Uuid::parse_str(id_str) else {
+            return;
+        };
+        let doc_id = DocId::from_uuid(uuid);
+        if let Some(session) = self.sessions.remove(&doc_id) {
+            let _ = self.workspace.save_document(&session.doc);
+            let _ = self.workspace.db.save_reading_position(
+                doc_id,
+                ReadingPosition {
+                    page_index: session.viewport.current_page,
+                    zoom: session.viewport.zoom,
+                    scroll_y: session.viewport.scroll_y,
+                },
+            );
+            if let Some(h) = session.pdf_handle {
+                self.pdf_backend.close(h);
+            }
+        }
+        self.tab_order.retain(|x| *x != doc_id);
+        if self.active_doc_id == Some(doc_id) {
+            self.active_doc_id = self.tab_order.last().copied();
+        }
+        self.dirty_canvas = true;
+    }
+
+    fn create_new_item(&mut self, kind: &str) {
+        let folder_id = match self.filter {
+            LibraryFilter::Folder(fid) => Some(fid),
+            _ => None,
+        };
+        match kind {
+            "import" => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("PDF & MiNote", &["pdf", "minote"])
+                    .pick_file()
+                {
+                    let ext = path
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if ext == "minote" {
+                        if let Ok(doc) = self.workspace.import_minote_archive(&path, folder_id) {
+                            let id = doc.id.as_str_hyphenated();
+                            self.open_doc_by_str(&id);
+                        }
+                    } else if ext == "pdf" {
+                        self.import_pdf_path(&path, folder_id);
+                    }
+                }
+            }
+            "notebook" => {
+                let doc = NoteDocument::new_notebook(
+                    "Untitled Notebook".into(),
+                    PaperSize::A4Landscape,
+                    PaperTemplate::Ruled,
+                    PaperColor::PureWhite,
+                    PALETTE[1],
+                    folder_id,
+                );
+                let id = doc.id.as_str_hyphenated();
+                if self.workspace.save_document(&doc).is_ok() {
+                    self.open_doc_by_str(&id);
+                }
+            }
+            "quick_note" => {
+                let doc = NoteDocument::new_notebook(
+                    format!("Quick Note {}", chrono::Local::now().format("%H:%M")),
+                    PaperSize::A4Landscape,
+                    PaperTemplate::Ruled,
+                    PaperColor::WarmCream,
+                    PALETTE[4],
+                    folder_id,
+                );
+                let id = doc.id.as_str_hyphenated();
+                if self.workspace.save_document(&doc).is_ok() {
+                    self.open_doc_by_str(&id);
+                }
+            }
+            "whiteboard" => {
+                let doc = NoteDocument::new_whiteboard("Infinite Whiteboard".into(), folder_id);
+                let id = doc.id.as_str_hyphenated();
+                if self.workspace.save_document(&doc).is_ok() {
+                    self.open_doc_by_str(&id);
+                }
+            }
+            "text" => {
+                let doc = NoteDocument::new_text_document("New Text Note".into(), folder_id);
+                let id = doc.id.as_str_hyphenated();
+                if self.workspace.save_document(&doc).is_ok() {
+                    self.open_doc_by_str(&id);
+                }
+            }
+            "image" => {
+                let doc = NoteDocument::new_notebook(
+                    "Image Annotation".into(),
+                    PaperSize::A4Landscape,
+                    PaperTemplate::Blank,
+                    PaperColor::PureWhite,
+                    PALETTE[2],
+                    folder_id,
+                );
+                let id = doc.id.as_str_hyphenated();
+                if self.workspace.save_document(&doc).is_ok() {
+                    self.open_doc_by_str(&id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn import_pdf_path(&mut self, src: &std::path::Path, folder_id: Option<FolderId>) {
+        let doc_id = DocId::new();
+        let dst = self.workspace.doc_dir(doc_id).join("assets").join("original.pdf");
+        if let Some(p) = dst.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        if std::fs::copy(src, &dst).is_err() {
+            return;
+        }
+        let Ok(handle) = self.pdf_backend.open(PdfSource::Path(dst.clone())) else {
+            return;
+        };
+        let count = self.pdf_backend.page_count(handle).unwrap_or(1);
+        let mut pages = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let info = self.pdf_backend.page_info(handle, i).ok();
+            let w = info.as_ref().map_or(595.0, |x| x.width_pt);
+            let h = info.as_ref().map_or(842.0, |x| x.height_pt);
+            pages.push(Page::new_pdf(i, w, h));
+        }
+        self.pdf_backend.close(handle);
+
+        let title = src
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Imported.pdf")
+            .to_string();
+        let now = chrono::Utc::now();
+        let doc = NoteDocument {
+            id: doc_id,
+            title,
+            kind: DocumentKind::PdfDocument,
+            folder_id,
+            cover_color: ColorRgba::rgb(38, 92, 156),
+            pages,
+            pdf_asset_path: Some(dst),
+            reading_colors: ReadingColors::default(),
+            text_body: String::new(),
+            created_at: now,
+            modified_at: now,
+            revisions: Default::default(),
+        };
+        if self.workspace.save_document(&doc).is_ok() {
+            self.open_doc_by_str(&doc_id.as_str_hyphenated());
+        }
+    }
+
+    fn export_pdf(&mut self, id_str: &str) {
+        let Ok(uuid) = uuid::Uuid::parse_str(id_str) else {
+            return;
+        };
+        let doc_id = DocId::from_uuid(uuid);
+        let doc = if let Some(s) = self.sessions.get(&doc_id) {
+            s.doc.clone()
+        } else if let Ok(loaded) = self.workspace.load_document(doc_id) {
+            loaded
+        } else {
+            return;
+        };
+        let default_name = format!("{}.annotated.pdf", doc.title.trim_end_matches(".pdf"));
+        let Some(out_path) = rfd::FileDialog::new()
+            .set_file_name(&default_name)
+            .add_filter("PDF", &["pdf"])
+            .save_file()
+        else {
+            return;
+        };
+        let overlays: Vec<ExportPageOverlay> = doc
+            .pages
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let mut strokes = Vec::new();
+                let mut highlights = Vec::new();
+                for s in &p.strokes {
+                    if s.tool == ToolKind::Highlighter {
+                        highlights.push(ExportAnnotationRect {
+                            rect_pt: s.bbox,
+                            color: s.color,
+                            text: None,
+                        });
+                    } else {
+                        strokes.push(ExportStroke {
+                            points: s.points.iter().map(|pt| pt.pos()).collect(),
+                            color: s.color,
+                            width_pt: s.base_width_pt,
+                            is_highlighter: false,
+                        });
+                    }
+                }
+                ExportPageOverlay {
+                    page_index: i,
+                    is_blank_inserted: matches!(p.background, PageBackground::Paper { .. }),
+                    width_pt: p.width_pt,
+                    height_pt: p.height_pt,
+                    strokes,
+                    highlights,
+                }
+            })
+            .collect();
+
+        match LopdfEditor::export_annotated_pdf(doc.pdf_asset_path.as_deref(), &overlays, &out_path) {
+            Ok(()) => self.status_message = format!("Exported PDF: {}", out_path.display()),
+            Err(e) => self.status_message = format!("Export failed: {e}"),
+        }
+    }
+
+    fn export_minote(&mut self, id_str: &str) {
+        let Ok(uuid) = uuid::Uuid::parse_str(id_str) else {
+            return;
+        };
+        let doc_id = DocId::from_uuid(uuid);
+        let doc = if let Some(s) = self.sessions.get(&doc_id) {
+            s.doc.clone()
+        } else if let Ok(loaded) = self.workspace.load_document(doc_id) {
+            loaded
+        } else {
+            return;
+        };
+        let Some(out_path) = rfd::FileDialog::new()
+            .set_file_name(format!("{}.minote", doc.title))
+            .add_filter("MiNote Package", &["minote"])
+            .save_file()
+        else {
+            return;
+        };
+        match self.workspace.export_minote_archive(&doc, &out_path) {
+            Ok(()) => self.status_message = format!("Saved {}", out_path.display()),
+            Err(e) => self.status_message = format!("Export error: {e}"),
+        }
+    }
+
+    fn merge_pdfs(&mut self) {
+        let Some(files) = rfd::FileDialog::new()
+            .add_filter("PDF", &["pdf"])
+            .pick_files()
+        else {
+            return;
+        };
+        if files.len() < 2 {
+            self.status_message = "Select at least 2 PDFs to merge".into();
+            return;
+        }
+        let Some(out) = rfd::FileDialog::new()
+            .set_file_name("merged.pdf")
+            .add_filter("PDF", &["pdf"])
+            .save_file()
+        else {
+            return;
+        };
+        let refs: Vec<&std::path::Path> = files.iter().map(|p| p.as_path()).collect();
+        match LopdfEditor::merge_pdfs(&refs, &out) {
+            Ok(()) => {
+                self.status_message = format!("Merged {} PDFs", files.len());
+                self.import_pdf_path(&out, None);
+            }
+            Err(e) => self.status_message = format!("Merge failed: {e}"),
+        }
+    }
+
+    fn split_current_pdf(&mut self) {
+        let Some(id) = self.active_doc_id else {
+            return;
+        };
+        let Some(s) = self.sessions.get(&id) else {
+            return;
+        };
+        let Some(src) = &s.doc.pdf_asset_path else {
+            return;
+        };
+        let page_num = (s.viewport.current_page as u32) + 1;
+        let Some(out) = rfd::FileDialog::new()
+            .set_file_name(format!("split_page_{page_num}.pdf"))
+            .add_filter("PDF", &["pdf"])
+            .save_file()
+        else {
+            return;
+        };
+        match LopdfEditor::split_pdf(src, &[page_num], &out) {
+            Ok(()) => self.status_message = format!("Extracted page {page_num}"),
+            Err(e) => self.status_message = format!("Split failed: {e}"),
+        }
+    }
+
+    fn request_visible_pdf_tiles(&mut self) {
+        let Some(doc_id) = self.active_doc_id else {
+            return;
+        };
+        let Some(session) = self.sessions.get(&doc_id) else {
+            return;
+        };
+        let Some(pdf_path) = &session.doc.pdf_asset_path else {
+            return;
+        };
+        let doc_key = doc_id.as_str_hyphenated();
+        let preset = session.doc.reading_colors.preset as u8;
+        let specs = session.viewport.required_pdf_tiles(&session.doc.pages, 1.0);
+        for spec in specs {
+            let quant = (spec.scale * 100.0).round() as u32;
+            let key = CachedTileKey {
+                doc_key: doc_key.clone(),
+                page_index: spec.pdf_page_index,
+                scale_quantized: quant,
+                tile: spec.tile,
+                reading_preset: preset,
+                revision_tag: 0,
+            };
+            if self.tile_cache.get(&key).is_none() {
+                self.pdf_pool.submit(
+                    doc_key.clone(),
+                    PdfSource::Path(pdf_path.clone()),
+                    RenderRequest {
+                        page: spec.pdf_page_index,
+                        scale: spec.scale,
+                        tile: spec.tile,
+                        reading_colors: session.doc.reading_colors,
+                        revision_tag: 0,
+                        preview: spec.tile.is_none(),
+                    },
+                );
+            }
+        }
+    }
+
+    fn poll_pdf(&mut self) -> bool {
+        let mut changed = false;
+        let _ = self.pdf_wakeup.swap(false, Ordering::AcqRel);
+        while let Some(job) = self.pdf_pool.try_recv() {
+            if let Ok(res) = job.result {
+                let quant = (res.scale * 100.0).round() as u32;
+                let preset = self
+                    .active_doc_id
+                    .and_then(|id| self.sessions.get(&id))
+                    .map_or(0, |s| s.doc.reading_colors.preset as u8);
+                let key = CachedTileKey {
+                    doc_key: job.doc_key,
+                    page_index: res.page,
+                    scale_quantized: quant,
+                    tile: res.tile,
+                    reading_preset: preset,
+                    revision_tag: 0,
+                };
+                self.tile_cache.insert(
+                    key,
+                    TileEntry {
+                        width: res.width,
+                        height: res.height,
+                        rgba_premul: res.rgba_premul,
+                    },
+                );
+                changed = true;
+            }
+        }
+        if !self.laser_trail.is_empty() {
+            let now_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            let before = self.laser_trail.len();
+            self.laser_trail
+                .retain(|p| now_ms.saturating_sub(p.created_ms) < 1200);
+            if self.laser_trail.len() != before {
+                changed = true;
+            }
+        }
+        if changed {
+            self.dirty_canvas = true;
+        }
+        changed || self.dirty_canvas
+    }
+
+    fn handle_pen(&mut self, kind_code: i32, sample: PenSample) -> bool {
+        self.last_pen_pressure = sample.pressure;
+        self.last_pen_tilt_x = sample.tilt_x;
+        self.last_pen_tilt_y = sample.tilt_y;
+        self.last_pen_hover = sample.hover;
+
+        let Some(doc_id) = self.active_doc_id else {
+            return false;
+        };
+        let Some(session) = self.sessions.get_mut(&doc_id) else {
+            return false;
+        };
+
+        if self.settings.pen.palm_rejection
+            && sample.kind == PointerKind::Touch
+            && self.stroke_builder.active.is_some()
+        {
+            return false;
+        }
+
+        let effective_tool = if sample.eraser_inverted || sample.barrel_pressed {
+            ToolKind::PartialEraser
+        } else {
+            self.active_tool
+        };
+
+        self.cursor = Some(OverlayCursor {
+            pos: sample.pos,
+            tool: effective_tool,
+            radius_px: if matches!(effective_tool, ToolKind::WholeEraser | ToolKind::PartialEraser) {
+                12.0
+            } else {
+                (self.stroke_width_pt * session.viewport.zoom * 0.7).max(3.0)
+            },
+            visible: kind_code != 4,
+        });
+        self.dirty_canvas = true;
+
+        // 3 = hover, 4 = leave
+        if kind_code == 3 || kind_code == 4 {
+            return true;
+        }
+
+        if effective_tool == ToolKind::Hand {
+            match kind_code {
+                0 => self.last_drag_screen = Some(sample.pos),
+                1 => {
+                    if let Some(prev) = self.last_drag_screen {
+                        session.viewport.scroll_by(
+                            &session.doc.pages,
+                            prev.x - sample.pos.x,
+                            prev.y - sample.pos.y,
+                        );
+                        self.last_drag_screen = Some(sample.pos);
+                        self.request_visible_pdf_tiles();
+                    }
+                }
+                _ => self.last_drag_screen = None,
+            }
+            return true;
+        }
+
+        let Some((page_idx, mut page_pt)) =
+            session.viewport.hit_test_page(&session.doc.pages, sample.pos)
+        else {
+            if kind_code == 2 {
+                self.finish_stroke();
+            }
+            return true;
+        };
+
+        if self.ruler.visible && effective_tool.is_drawing_ink() {
+            page_pt = self.ruler.snap_point(page_pt, 16.0);
+        }
+
+        let jp = self.workspace.journal_path(doc_id);
+        match effective_tool {
+            ToolKind::TapeTool => {
+                if kind_code == 0 {
+                    if let Some(page) = session.doc.pages.get(page_idx)
+                        && let Some(hit) = page.tapes.iter().find(|t| {
+                            page_pt.x >= t.rect_pt[0]
+                                && page_pt.x <= t.rect_pt[2]
+                                && page_pt.y >= t.rect_pt[1]
+                                && page_pt.y <= t.rect_pt[3]
+                        })
+                    {
+                        session.history.execute(
+                            DocumentCommand::ToggleTape {
+                                page_index: page_idx,
+                                tape_id: hit.id,
+                                new_revealed: !hit.revealed,
+                            },
+                            &mut session.doc,
+                            Some(&jp),
+                        );
+                    } else {
+                        session.history.execute(
+                            DocumentCommand::AddTape {
+                                page_index: page_idx,
+                                tape: TapeObject {
+                                    id: ObjectId::new(),
+                                    rect_pt: [
+                                        page_pt.x - 75.0,
+                                        page_pt.y - 16.0,
+                                        page_pt.x + 75.0,
+                                        page_pt.y + 16.0,
+                                    ],
+                                    color: PALETTE[self.active_color_index],
+                                    revealed: false,
+                                },
+                            },
+                            &mut session.doc,
+                            Some(&jp),
+                        );
+                    }
+                }
+            }
+            ToolKind::LaserPointer => {
+                if kind_code == 0 || kind_code == 1 {
+                    let now_ms = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis() as u64);
+                    self.laser_trail.push(LaserTrailPoint {
+                        page_index: page_idx,
+                        pos: page_pt,
+                        created_ms: now_ms,
+                    });
+                } else if kind_code == 2 {
+                    self.laser_trail.clear();
+                }
+            }
+            ToolKind::PartialEraser | ToolKind::WholeEraser => {
+                if (kind_code == 0 || kind_code == 1)
+                    && let Some(page) = session.doc.pages.get(page_idx)
+                {
+                    let radius = 12.0;
+                    let candidates = page.spatial_index.query_rect(
+                        page_pt.x - radius,
+                        page_pt.y - radius,
+                        page_pt.x + radius,
+                        page_pt.y + radius,
+                    );
+                    if !candidates.is_empty() {
+                        let before = page.strokes.clone();
+                        let mut after = Vec::with_capacity(before.len());
+                        let mut changed = false;
+                        for s in &before {
+                            if candidates.contains(&s.id) {
+                                if effective_tool == ToolKind::WholeEraser {
+                                    if s.points
+                                        .iter()
+                                        .any(|pt| pt.pos().distance_to(page_pt) <= radius)
+                                    {
+                                        changed = true;
+                                        continue;
+                                    }
+                                    after.push(s.clone());
+                                } else {
+                                    let (hit, parts) = erase_partial_stroke(s, page_pt, radius);
+                                    changed |= hit;
+                                    after.extend(parts);
+                                }
+                            } else {
+                                after.push(s.clone());
+                            }
+                        }
+                        if changed {
+                            session.history.execute(
+                                DocumentCommand::ReplacePageStrokes {
+                                    page_index: page_idx,
+                                    before,
+                                    after,
+                                },
+                                &mut session.doc,
+                                Some(&jp),
+                            );
+                        }
+                    }
+                }
+            }
+            ToolKind::Lasso => match kind_code {
+                0 => {
+                    self.lasso.drawing = true;
+                    self.lasso.polygon.clear();
+                    self.lasso.polygon.push(page_pt);
+                }
+                1 if self.lasso.drawing => {
+                    self.lasso.polygon.push(page_pt);
+                }
+                2 if self.lasso.drawing => {
+                    self.lasso.drawing = false;
+                    if let Some(page) = session.doc.pages.get(page_idx) {
+                        let (sel, bounds) =
+                            self.lasso.hit_test(&page.strokes, &page.spatial_index);
+                        self.lasso.selected_strokes = sel;
+                        self.lasso.selected_bounds = bounds;
+                    }
+                }
+                _ => {}
+            },
+            _ => {
+                let color = PALETTE[self.active_color_index];
+                match kind_code {
+                    0 => self.stroke_builder.begin(
+                        page_idx,
+                        page_pt,
+                        &sample,
+                        effective_tool,
+                        color,
+                        self.stroke_width_pt,
+                        &self.settings.pen,
+                    ),
+                    1 => self
+                        .stroke_builder
+                        .push(page_pt, &sample, &self.settings.pen),
+                    2 => self.finish_stroke(),
+                    _ => {}
+                }
+            }
+        }
+        true
+    }
+
+    fn finish_stroke(&mut self) {
+        let Some((page_idx, stroke)) = self.stroke_builder.finish() else {
+            return;
+        };
+        let Some(doc_id) = self.active_doc_id else {
+            return;
+        };
+        let Some(session) = self.sessions.get_mut(&doc_id) else {
+            return;
+        };
+        let jp = self.workspace.journal_path(doc_id);
+        if matches!(stroke.tool, ToolKind::Shape | ToolKind::SmartShape)
+            && let Some(shape) = recognize_smart_shape(&stroke)
+        {
+            session.history.execute(
+                DocumentCommand::AddShape {
+                    page_index: page_idx,
+                    shape,
+                },
+                &mut session.doc,
+                Some(&jp),
+            );
+        } else {
+            session.history.execute(
+                DocumentCommand::AddStroke {
+                    page_index: page_idx,
+                    stroke,
+                },
+                &mut session.doc,
+                Some(&jp),
+            );
+        }
+        session.doc.modified_at = chrono::Utc::now();
+        self.dirty_canvas = true;
+    }
+
+    fn save_all_open(&self) {
+        for (id, s) in &self.sessions {
+            let _ = self.workspace.save_document(&s.doc);
+            let _ = self.workspace.db.save_reading_position(
+                *id,
+                ReadingPosition {
+                    page_index: s.viewport.current_page,
+                    zoom: s.viewport.zoom,
+                    scroll_y: s.viewport.scroll_y,
+                },
+            );
+        }
+        let _ = self.workspace.save_settings(&self.settings);
+    }
+
+    fn snapshot_json(&self) -> String {
+        let folders = self
+            .workspace
+            .db
+            .list_folders()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| FolderDto {
+                id: f.id.as_str_hyphenated(),
+                name: f.name,
+                count: f.item_count,
+            })
+            .collect();
+
+        let documents = self
+            .workspace
+            .db
+            .list_documents(self.filter, &self.search_query)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| {
+                let is_pdf = d.kind == DocumentKind::PdfDocument;
+                let kind = match d.kind {
+                    DocumentKind::Notebook => "notebook",
+                    DocumentKind::PdfDocument => "pdf",
+                    DocumentKind::Whiteboard => "whiteboard",
+                    DocumentKind::TextDocument => "text",
+                    DocumentKind::QuickNote => "quick_note",
+                    DocumentKind::ImageAnnotation => "image",
+                };
+                DocCardDto {
+                    id: d.id.as_str_hyphenated(),
+                    title: d.title,
+                    subtitle: format!("{} pages", d.page_count),
+                    kind: kind.to_string(),
+                    is_pdf,
+                    is_favorite: d.is_favorite,
+                    is_trashed: d.is_trashed,
+                    spine_r: d.cover_color.r,
+                    spine_g: d.cover_color.g,
+                    spine_b: d.cover_color.b,
+                    folder_id: d.folder_id.map(|f| f.as_str_hyphenated()),
+                }
+            })
+            .collect();
+
+        let open_tabs = self
+            .tab_order
+            .iter()
+            .filter_map(|id| {
+                let s = self.sessions.get(id)?;
+                Some(TabDto {
+                    id: id.as_str_hyphenated(),
+                    title: s.doc.title.clone(),
+                    is_pdf: s.doc.kind == DocumentKind::PdfDocument,
+                    active: Some(*id) == self.active_doc_id,
+                })
+            })
+            .collect();
+
+        let (
+            active_doc_title,
+            active_is_pdf,
+            active_is_text_doc,
+            text_doc_body,
+            can_undo,
+            can_redo,
+            zoom_percent,
+            current_page,
+            page_count,
+            layout_mode,
+            show_gaps,
+            reading_mode,
+            pages_meta,
+            outline,
+            search_hits,
+        ) = if let Some(s) = self.active_doc_id.and_then(|id| self.sessions.get(&id)) {
+            let layout = match s.viewport.layout {
+                PageLayoutMode::ContinuousVertical => "continuous",
+                PageLayoutMode::SinglePage => "single",
+                PageLayoutMode::TwoPageSpread => "two",
+            };
+            let reading = match s.doc.reading_colors.preset {
+                ReadingPreset::Original => "original",
+                ReadingPreset::Sepia => "sepia",
+                ReadingPreset::NightDark | ReadingPreset::HighContrastYellow => "night",
+            };
+            let pages_meta = s
+                .doc
+                .pages
+                .iter()
+                .enumerate()
+                .map(|(i, p)| PageMetaDto {
+                    index: i,
+                    label: format!("{}", i + 1),
+                    is_pdf: matches!(p.background, PageBackground::PdfPage { .. }),
+                    bookmarked: p.bookmarked,
+                })
+                .collect();
+            let outline = flatten_outline(&s.outline, 0);
+            let search_hits = s
+                .search_hits
+                .iter()
+                .map(|h| SearchHitDto {
+                    page_index: h.page,
+                    snippet: h.snippet.clone(),
+                })
+                .collect();
+            (
+                s.doc.title.clone(),
+                s.doc.kind == DocumentKind::PdfDocument,
+                s.doc.kind == DocumentKind::TextDocument,
+                s.doc.text_body.clone(),
+                s.history.can_undo(),
+                s.history.can_redo(),
+                (s.viewport.zoom * 100.0).round() as i32,
+                s.viewport.current_page,
+                s.doc.pages.len(),
+                layout.to_string(),
+                s.viewport.show_gaps,
+                reading.to_string(),
+                pages_meta,
+                outline,
+                search_hits,
+            )
+        } else {
+            (
+                String::new(),
+                false,
+                false,
+                String::new(),
+                false,
+                false,
+                100,
+                0,
+                1,
+                "continuous".to_string(),
+                true,
+                "original".to_string(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+        };
+
+        let caps = detect_platform_capabilities();
+        let (filter_name, folder_str) = match self.filter {
+            LibraryFilter::AllDocuments => ("all".to_string(), String::new()),
+            LibraryFilter::Favorites => ("favorites".to_string(), String::new()),
+            LibraryFilter::Trash => ("trash".to_string(), String::new()),
+            LibraryFilter::Folder(fid) => ("folder".to_string(), fid.as_str_hyphenated()),
+        };
+
+        let dto = StateSnapshotDto {
+            theme_mode: match self.settings.theme {
+                ThemeMode::System => "system",
+                ThemeMode::Dark => "dark",
+                ThemeMode::Light => "light",
+            }
+            .to_string(),
+            is_dark: !matches!(self.settings.theme, ThemeMode::Light),
+            library_filter: filter_name,
+            active_folder_id: folder_str,
+            search_query: self.search_query.clone(),
+            folders,
+            documents,
+            open_tabs,
+            active_doc_id: self.active_doc_id.map(|id| id.as_str_hyphenated()),
+            active_doc_title,
+            active_is_pdf,
+            active_is_text_doc,
+            text_doc_body,
+            active_tool: tool_to_str(self.active_tool).to_string(),
+            active_color_index: self.active_color_index,
+            stroke_width_pt: self.stroke_width_pt,
+            can_undo,
+            can_redo,
+            ruler_visible: self.ruler.visible,
+            zoom_percent,
+            current_page,
+            page_count,
+            layout_mode,
+            show_gaps,
+            reading_mode,
+            pages_meta,
+            outline,
+            search_hits,
+            pen_backend: match self.settings.pen.backend {
+                PenBackendMode::Auto => "auto",
+                PenBackendMode::WindowsInk => "windows_ink",
+                PenBackendMode::WinTab => "wintab",
+            }
+            .to_string(),
+            pressure_gamma: self.settings.pen.curve.gamma,
+            palm_rejection: self.settings.pen.palm_rejection,
+            stroke_prediction: self.settings.pen.stroke_prediction,
+            windows_ink_available: caps.windows_ink_available,
+            wintab_detected: caps.wintab_driver_detected,
+            live_pen_pressure: self.last_pen_pressure,
+            live_pen_tilt_x: self.last_pen_tilt_x,
+            live_pen_tilt_y: self.last_pen_tilt_y,
+            live_pen_hover: self.last_pen_hover,
+            status_message: self.status_message.clone(),
+        };
+
+        serde_json::to_string(&dto).unwrap_or_else(|_| "{}".to_string())
+    }
+}
+
+fn tool_to_str(t: ToolKind) -> &'static str {
+    match t {
+        ToolKind::Hand => "hand",
+        ToolKind::FountainPen => "fountain",
+        ToolKind::BallpointPen => "ballpoint",
+        ToolKind::Pencil => "pencil",
+        ToolKind::BrushPen => "brush",
+        ToolKind::Highlighter => "highlighter",
+        ToolKind::WholeEraser => "whole_eraser",
+        ToolKind::PartialEraser => "partial_eraser",
+        ToolKind::Lasso => "lasso",
+        ToolKind::Shape => "shape",
+        ToolKind::SmartShape => "smart_shape",
+        ToolKind::LaserPointer => "laser",
+        ToolKind::Ruler => "ruler",
+        ToolKind::TextTool => "text",
+        ToolKind::ImageTool => "image",
+        ToolKind::TapeTool => "tape",
+    }
+}
+
+fn flatten_outline(items: &[OutlineItem], indent: usize) -> Vec<OutlineDto> {
+    let mut out = Vec::new();
+    for it in items {
+        out.push(OutlineDto {
+            title: it.title.clone(),
+            page_index: it.page_index.map_or(-1, |p| p as i32),
+            indent,
+        });
+        out.extend(flatten_outline(&it.children, indent + 1));
+    }
+    out
+}
+
+fn seed_sample_data_if_empty(ws: &MiNoteWorkspace) -> minote_core::Result<()> {
+    let existing = ws.db.list_documents(LibraryFilter::AllDocuments, "")?;
+    let trash = ws.db.list_documents(LibraryFilter::Trash, "")?;
+    if !existing.is_empty() || !trash.is_empty() {
+        return Ok(());
+    }
+
+    let math = FolderItem {
+        id: FolderId::new(),
+        name: "Mathematics".into(),
+        parent_id: None,
+        item_count: 0,
+    };
+    let physics = FolderItem {
+        id: FolderId::new(),
+        name: "Physics".into(),
+        parent_id: None,
+        item_count: 0,
+    };
+    let personal = FolderItem {
+        id: FolderId::new(),
+        name: "Personal".into(),
+        parent_id: None,
+        item_count: 0,
+    };
+    ws.db.upsert_folder(&math)?;
+    ws.db.upsert_folder(&physics)?;
+    ws.db.upsert_folder(&personal)?;
+
+    let calc = create_sample_calculus_notebook(Some(math.id));
+    ws.save_document(&calc)?;
+
+    let em = NoteDocument::new_notebook(
+        "Electromagnetism".into(),
+        PaperSize::A4Portrait,
+        PaperTemplate::Ruled,
+        PaperColor::PureWhite,
+        ColorRgba::rgb(139, 92, 246),
+        Some(physics.id),
+    );
+    ws.save_document(&em)?;
+
+    let pdf_doc_id = DocId::new();
+    let pdf_asset = ws.doc_dir(pdf_doc_id).join("assets").join("original.pdf");
+    if generate_sample_physics_pdf(&pdf_asset).is_ok() {
+        let mut backend = AutoPdfBackend::new();
+        if let Ok(handle) = backend.open(PdfSource::Path(pdf_asset.clone())) {
+            let count = backend.page_count(handle).unwrap_or(1);
+            let mut pages = Vec::with_capacity(count as usize);
+            for i in 0..count {
+                let info = backend.page_info(handle, i).ok();
+                let w = info.as_ref().map_or(595.0, |x| x.width_pt);
+                let h = info.as_ref().map_or(842.0, |x| x.height_pt);
+                pages.push(Page::new_pdf(i, w, h));
+            }
+            backend.close(handle);
+            let now = chrono::Utc::now();
+            let mut pdf_doc = NoteDocument {
+                id: pdf_doc_id,
+                title: "University Physics.pdf".into(),
+                kind: DocumentKind::PdfDocument,
+                folder_id: Some(physics.id),
+                cover_color: ColorRgba::rgb(38, 92, 156),
+                pages,
+                pdf_asset_path: Some(pdf_asset),
+                reading_colors: ReadingColors::default(),
+                text_body: "Kinematics Newton Laws Gauss Electrostatics".into(),
+                created_at: now,
+                modified_at: now,
+                revisions: Default::default(),
+            };
+            if let Some(first) = pdf_doc.pages.first_mut() {
+                first.bookmarked = true;
+            }
+            ws.save_document(&pdf_doc)?;
+        }
+    }
+
+    let la = NoteDocument::new_notebook(
+        "Linear Algebra".into(),
+        PaperSize::A4Portrait,
+        PaperTemplate::DotGrid,
+        PaperColor::PureWhite,
+        ColorRgba::rgb(74, 185, 112),
+        Some(math.id),
+    );
+    ws.save_document(&la)?;
+
+    let de = NoteDocument::new_notebook(
+        "Differential Equations".into(),
+        PaperSize::A4Portrait,
+        PaperTemplate::Grid,
+        PaperColor::PureWhite,
+        ColorRgba::rgb(168, 132, 232),
+        Some(math.id),
+    );
+    ws.save_document(&de)?;
+
+    Ok(())
+}
+
+/// Converts premultiplied RGBA8 pixels to straight RGBA8 expected by `ui.decodeImageFromPixels`.
+fn unpremultiply_rgba_in_place(buf: &mut [u8]) {
+    for px in buf.as_chunks_mut::<4>().0 {
+        let a = px[3];
+        if a > 0 && a < 255 {
+            let inv = 255.0 / f32::from(a);
+            px[0] = (f32::from(px[0]) * inv).round().clamp(0.0, 255.0) as u8;
+            px[1] = (f32::from(px[1]) * inv).round().clamp(0.0, 255.0) as u8;
+            px[2] = (f32::from(px[2]) * inv).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// # Safety
+/// `data_dir_utf8` must be null or point to a valid null-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_engine_new(data_dir_utf8: *const c_char) -> *mut MiNoteEngineHandle {
+    let dir = if data_dir_utf8.is_null() {
+        PathBuf::from("MiNoteData")
+    } else {
+        // SAFETY: Caller passes a valid null-terminated UTF-8 path string or null.
+        let s = unsafe { CStr::from_ptr(data_dir_utf8) }.to_string_lossy();
+        PathBuf::from(s.as_ref())
+    };
+
+    match MiNoteEngineHandle::new(dir) {
+        Ok(engine) => Box::into_raw(Box::new(engine)),
+        Err(e) => {
+            log::error!("minote_engine_new failed: {e}");
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// # Safety
+/// `handle` must be null or a pointer returned by `minote_engine_new` that has not yet been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_engine_free(handle: *mut MiNoteEngineHandle) {
+    if !handle.is_null() {
+        // SAFETY: Handle was allocated by Box::into_raw in minote_engine_new.
+        let engine = unsafe { Box::from_raw(handle) };
+        engine.save_all_open();
+    }
+}
+
+/// # Safety
+/// `ptr` must be null or a string pointer returned by `minote_dispatch_json`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_free_string(ptr: *mut c_char) {
+    if !ptr.is_null() {
+        // SAFETY: String was created by CString::into_raw in minote_dispatch_json.
+        let _ = unsafe { CString::from_raw(ptr) };
+    }
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer and `cmd_json` must be null or a valid UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_dispatch_json(
+    handle: *mut MiNoteEngineHandle,
+    cmd_json: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: Caller passes a live handle from minote_engine_new and a valid C string.
+    let engine = unsafe { &mut *handle };
+    if !cmd_json.is_null() {
+        // SAFETY: Null-terminated UTF-8 JSON command string.
+        let raw = unsafe { CStr::from_ptr(cmd_json) }.to_string_lossy();
+        if let Ok(cmd) = serde_json::from_str::<EngineCommand>(&raw) {
+            engine.execute(cmd);
+        }
+    }
+    let out = engine.snapshot_json();
+    CString::new(out)
+        .map(CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer returned by `minote_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_pen_input(
+    handle: *mut MiNoteEngineHandle,
+    kind_code: i32,
+    x: f32,
+    y: f32,
+    pressure: f32,
+    tilt_x: f32,
+    tilt_y: f32,
+    hover: i32,
+    barrel: i32,
+    eraser: i32,
+    pointer_kind: i32,
+    timestamp_us: u64,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller passes a valid live handle.
+    let engine = unsafe { &mut *handle };
+    let sample = PenSample {
+        pos: ScreenPoint { x, y },
+        pressure: pressure.clamp(0.0, 1.0),
+        tilt_x: tilt_x.clamp(-1.0, 1.0),
+        tilt_y: tilt_y.clamp(-1.0, 1.0),
+        hover: hover != 0,
+        barrel_pressed: barrel != 0,
+        eraser_inverted: eraser != 0,
+        kind: match pointer_kind {
+            1 => PointerKind::Pen,
+            2 => PointerKind::Touch,
+            _ => PointerKind::Mouse,
+        },
+        timestamp_us,
+    };
+    i32::from(engine.handle_pen(kind_code, sample))
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer returned by `minote_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_scroll(
+    handle: *mut MiNoteEngineHandle,
+    dx: f32,
+    dy: f32,
+    ctrl: i32,
+    x: f32,
+    y: f32,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller passes a valid live handle.
+    let engine = unsafe { &mut *handle };
+    let Some(doc_id) = engine.active_doc_id else {
+        return 0;
+    };
+    let Some(s) = engine.sessions.get_mut(&doc_id) else {
+        return 0;
+    };
+    if ctrl != 0 {
+        let factor = if dy < 0.0 { 1.12 } else { 0.89 };
+        let target = s.viewport.zoom * factor;
+        s.viewport
+            .zoom_at_screen_point(&s.doc.pages, target, ScreenPoint { x, y });
+    } else {
+        s.viewport.scroll_by(&s.doc.pages, dx, dy);
+    }
+    engine.request_visible_pdf_tiles();
+    engine.dirty_canvas = true;
+    1
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer returned by `minote_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_resize_canvas(
+    handle: *mut MiNoteEngineHandle,
+    w: f32,
+    h: f32,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller passes a valid live handle.
+    let engine = unsafe { &mut *handle };
+    engine.last_canvas_w = w.max(64.0);
+    engine.last_canvas_h = h.max(64.0);
+    if let Some(id) = engine.active_doc_id
+        && let Some(s) = engine.sessions.get_mut(&id)
+    {
+        s.viewport
+            .set_viewport_size(&s.doc.pages, engine.last_canvas_w, engine.last_canvas_h);
+        engine.request_visible_pdf_tiles();
+        engine.dirty_canvas = true;
+        return 1;
+    }
+    0
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer returned by `minote_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_poll_pdf(handle: *mut MiNoteEngineHandle) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller passes a valid live handle.
+    let engine = unsafe { &mut *handle };
+    i32::from(engine.poll_pdf())
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer and `out_w`, `out_h`, `out_len` must be valid or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_render_frame(
+    handle: *mut MiNoteEngineHandle,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_len: *mut usize,
+) -> *const u8 {
+    if handle.is_null() {
+        return std::ptr::null();
+    }
+    // SAFETY: Caller passes valid handle and output pointers.
+    let engine = unsafe { &mut *handle };
+    engine.dirty_canvas = false;
+    let Some(doc_id) = engine.active_doc_id else {
+        return std::ptr::null();
+    };
+    let Some(session) = engine.sessions.get(&doc_id) else {
+        return std::ptr::null();
+    };
+
+    let canvas_bg = if matches!(engine.settings.theme, ThemeMode::Light) {
+        ColorRgba::rgb(242, 243, 246)
+    } else {
+        ColorRgba::rgb(20, 20, 22)
+    };
+    let doc_key = doc_id.as_str_hyphenated();
+    let mut input = CanvasRenderInput {
+        doc: &session.doc,
+        doc_key: &doc_key,
+        viewport: &session.viewport,
+        tile_cache: &mut engine.tile_cache,
+        live_stroke: engine.stroke_builder.active.as_ref(),
+        laser_trail: &engine.laser_trail,
+        lasso: &engine.lasso,
+        ruler: &engine.ruler,
+        search_hits: &session.search_hits,
+        cursor: engine.cursor.as_ref(),
+        canvas_bg,
+        dpi_scale: 1.0,
+    };
+    let mut frame = render_canvas(&mut input);
+    unpremultiply_rgba_in_place(&mut frame.rgba_premul);
+    engine.frame_buffer = frame.rgba_premul;
+
+    // SAFETY: Output pointers checked/assumed valid from FFI caller.
+    unsafe {
+        if !out_w.is_null() {
+            *out_w = frame.width;
+        }
+        if !out_h.is_null() {
+            *out_h = frame.height;
+        }
+        if !out_len.is_null() {
+            *out_len = engine.frame_buffer.len();
+        }
+    }
+    engine.frame_buffer.as_ptr()
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer and `out_len` must be valid or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_render_thumbnail(
+    handle: *mut MiNoteEngineHandle,
+    page_index: u32,
+    w: u32,
+    h: u32,
+    out_len: *mut usize,
+) -> *const u8 {
+    if handle.is_null() {
+        return std::ptr::null();
+    }
+    // SAFETY: Caller passes valid handle and out_len pointer.
+    let engine = unsafe { &mut *handle };
+    let Some(doc_id) = engine.active_doc_id else {
+        return std::ptr::null();
+    };
+    let Some(session) = engine.sessions.get(&doc_id) else {
+        return std::ptr::null();
+    };
+    let Some(page) = session.doc.pages.get(page_index as usize) else {
+        return std::ptr::null();
+    };
+    let doc_key = doc_id.as_str_hyphenated();
+    let preset = session.doc.reading_colors.preset as u8;
+    let mut rgba = render_thumbnail(page, &doc_key, &mut engine.tile_cache, preset, w, h);
+    unpremultiply_rgba_in_place(&mut rgba);
+    engine.thumb_buffer = rgba;
+    // SAFETY: Caller passes valid out_len pointer.
+    unsafe {
+        if !out_len.is_null() {
+            *out_len = engine.thumb_buffer.len();
+        }
+    }
+    engine.thumb_buffer.as_ptr()
+}

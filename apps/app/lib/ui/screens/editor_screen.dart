@@ -1,0 +1,1482 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/bridge/win32_window.dart';
+import '../../core/state/app_state.dart';
+import '../../core/theme/design_tokens.dart';
+import '../dialogs/settings_dialog.dart';
+import '../widgets/window_chrome.dart';
+
+class EditorScreen extends StatefulWidget {
+  final MiNoteController controller;
+  const EditorScreen({super.key, required this.controller});
+
+  @override
+  State<EditorScreen> createState() => _EditorScreenState();
+}
+
+class _EditorScreenState extends State<EditorScreen> {
+  final TextEditingController _pdfSearchCtrl = TextEditingController();
+  final TextEditingController _textDocCtrl = TextEditingController();
+  final TextEditingController _inlineTextCtrl = TextEditingController();
+  Offset? _inlineTextPos;
+  String? _syncedTextDocId;
+  bool _showPenFlyout = false;
+  bool _showMoreTools = false;
+  bool _showWidthFlyout = false;
+
+  @override
+  void dispose() {
+    _pdfSearchCtrl.dispose();
+    _textDocCtrl.dispose();
+    _inlineTextCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final t = c.tokens;
+
+    if (c.activeIsTextDoc && _syncedTextDocId != c.activeDocId) {
+      _syncedTextDocId = c.activeDocId;
+      _textDocCtrl.text = c.textDocBody;
+    }
+
+    return Container(
+      color: t.appBg,
+      child: Column(
+        children: [
+          // ==================== ROW 1: INTEGRATED TITLE & TAB BAR ====================
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: c.focusMode
+                ? const SizedBox.shrink()
+                : GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onPanStart: (_) => Win32WindowControls.startDrag(),
+                    onDoubleTap: Win32WindowControls.toggleMaximize,
+                    child: Container(
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: t.sidebar,
+                        border: Border(bottom: BorderSide(color: t.border)),
+                      ),
+                      child: Row(
+                        children: [
+                          MiNoteBrandMark(size: 26, tokens: t),
+                          const SizedBox(width: 8),
+                          Text(
+                            'MiNote',
+                            style: TextStyle(
+                              color: t.textPrimary,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          AnimatedIconBtn(
+                            icon: Icons.home_outlined,
+                            tokens: t,
+                            tooltip: 'Back to Library',
+                            onTap: () => c.dispatch({'cmd': 'go_home'}),
+                          ),
+                          const SizedBox(width: 6),
+                          // Multi-Document Tabs
+                          Expanded(
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  for (final tab in c.openTabs)
+                                    _DocumentTabChip(
+                                      tab: tab,
+                                      tokens: t,
+                                      onTap: () => c.dispatch({'cmd': 'switch_tab', 'id': tab.id}),
+                                      onClose: () => c.dispatch({'cmd': 'close_tab', 'id': tab.id}),
+                                    ),
+                                  const SizedBox(width: 4),
+                                  AnimatedIconBtn(
+                                    icon: Icons.add_rounded,
+                                    tokens: t,
+                                    size: 28,
+                                    tooltip: 'New Notebook Tab',
+                                    onTap: () => c.dispatch({'cmd': 'create_new', 'kind': 'notebook'}),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          AnimatedIconBtn(
+                            icon: c.isDark ? Icons.wb_sunny_outlined : Icons.nightlight_round,
+                            tokens: t,
+                            tooltip: 'Toggle Light / Dark',
+                            onTap: () => c.dispatch({'cmd': 'toggle_theme'}),
+                          ),
+                          AnimatedIconBtn(
+                            icon: Icons.settings_outlined,
+                            tokens: t,
+                            tooltip: 'Settings & XP-Pen',
+                            onTap: () => _openSettings(context),
+                          ),
+                          const SizedBox(width: 6),
+                          WindowControlsBar(tokens: t),
+                        ],
+                      ),
+                    ),
+                  ),
+          ),
+
+          // ==================== ROW 2: MAIN TOOLBAR ====================
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: c.focusMode
+                ? const SizedBox.shrink()
+                : Container(
+                    height: 46,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: t.sidebar,
+                      border: Border(bottom: BorderSide(color: t.border)),
+                    ),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          AnimatedIconBtn(
+                            icon: Icons.chrome_reader_mode_outlined,
+                            tokens: t,
+                            active: c.editorDrawerOpen,
+                            tooltip: 'Toggle Left Drawer',
+                            onTap: c.toggleEditorDrawer,
+                          ),
+                          const SizedBox(width: 4),
+                          AnimatedIconBtn(
+                            icon: Icons.undo_rounded,
+                            tokens: t,
+                            enabled: c.canUndo,
+                            tooltip: 'Undo (Ctrl+Z)',
+                            onTap: () => c.dispatch({'cmd': 'undo'}),
+                          ),
+                          AnimatedIconBtn(
+                            icon: Icons.redo_rounded,
+                            tokens: t,
+                            enabled: c.canRedo,
+                            tooltip: 'Redo (Ctrl+Y)',
+                            onTap: () => c.dispatch({'cmd': 'redo'}),
+                          ),
+                          _ToolbarDivider(tokens: t),
+                          AnimatedIconBtn(
+                            icon: Icons.pan_tool_outlined,
+                            tokens: t,
+                            active: c.activeTool == 'hand',
+                            tooltip: 'Hand (Pan)',
+                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'hand'}),
+                          ),
+                          const SizedBox(width: 2),
+                          // Active Pen Pill (opens Pen Type selector when tapped again)
+                          _PrimaryPenButton(
+                            activeTool: c.activeTool,
+                            tokens: t,
+                            onTap: () {
+                              if (_isPenFamily(c.activeTool)) {
+                                setState(() {
+                                  _showPenFlyout = !_showPenFlyout;
+                                  _showMoreTools = false;
+                                  _showWidthFlyout = false;
+                                });
+                              } else {
+                                c.dispatch({'cmd': 'select_tool', 'tool': 'fountain'});
+                              }
+                            },
+                          ),
+                          const SizedBox(width: 2),
+                          AnimatedIconBtn(
+                            icon: Icons.brush_outlined,
+                            tokens: t,
+                            active: c.activeTool == 'brush',
+                            tooltip: 'Brush Pen',
+                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'brush'}),
+                          ),
+                          AnimatedIconBtn(
+                            icon: Icons.highlight_outlined,
+                            tokens: t,
+                            active: c.activeTool == 'highlighter',
+                            tooltip: 'Highlighter',
+                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'highlighter'}),
+                          ),
+                          AnimatedIconBtn(
+                            icon: Icons.cleaning_services_outlined,
+                            tokens: t,
+                            active: c.activeTool == 'partial_eraser' || c.activeTool == 'whole_eraser',
+                            tooltip: 'Eraser (Partial / Whole)',
+                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'partial_eraser'}),
+                          ),
+                          AnimatedIconBtn(
+                            icon: Icons.gesture_rounded,
+                            tokens: t,
+                            active: c.activeTool == 'lasso',
+                            tooltip: 'Lasso Selection',
+                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'lasso'}),
+                          ),
+                          AnimatedIconBtn(
+                            icon: Icons.category_outlined,
+                            tokens: t,
+                            active: c.activeTool == 'smart_shape',
+                            tooltip: 'Smart Shape',
+                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'smart_shape'}),
+                          ),
+                          AnimatedIconBtn(
+                            icon: Icons.text_fields_rounded,
+                            tokens: t,
+                            active: c.activeTool == 'text',
+                            tooltip: 'Text Tool (IME)',
+                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'text'}),
+                          ),
+                          AnimatedIconBtn(
+                            icon: Icons.more_horiz_rounded,
+                            tokens: t,
+                            active: _showMoreTools,
+                            tooltip: 'Ruler, Tape, Laser & PDF Tools',
+                            onTap: () => setState(() {
+                              _showMoreTools = !_showMoreTools;
+                              _showPenFlyout = false;
+                              _showWidthFlyout = false;
+                            }),
+                          ),
+                          _ToolbarDivider(tokens: t),
+                          // 6 Quick Color Swatches
+                          for (var i = 0; i < kInkPalette.length; i++)
+                            _ColorSwatchDot(
+                              color: kInkPalette[i],
+                              active: c.activeColorIndex == i,
+                              tokens: t,
+                              onTap: () => c.dispatch({'cmd': 'select_color', 'index': i}),
+                            ),
+                          _ToolbarDivider(tokens: t),
+                          // Sine-wave stroke preview pill
+                          Container(
+                            width: 58,
+                            height: 28,
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: t.surface,
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(color: t.border),
+                            ),
+                            child: CustomPaint(
+                              painter: _StrokePreviewWavePainter(
+                                kInkPalette[c.activeColorIndex],
+                                c.strokeWidthPt,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          // Width dropdown pill ("3.0 px v")
+                          _PillDropdown(
+                            label: '${c.strokeWidthPt.toStringAsFixed(1)} px',
+                            tokens: t,
+                            onTap: () => setState(() {
+                              _showWidthFlyout = !_showWidthFlyout;
+                              _showPenFlyout = false;
+                              _showMoreTools = false;
+                            }),
+                          ),
+                          const SizedBox(width: 6),
+                          // Pen Settings Slider button
+                          AnimatedIconBtn(
+                            icon: Icons.tune_rounded,
+                            tokens: t,
+                            tooltip: 'Pen Pressure & XP-Pen Settings',
+                            onTap: () => _openSettings(context),
+                          ),
+                          _ToolbarDivider(tokens: t),
+                          AnimatedIconBtn(
+                            icon: Icons.note_add_outlined,
+                            tokens: t,
+                            tooltip: 'Insert Blank Page',
+                            onTap: () => c.dispatch(
+                              {'cmd': 'insert_blank_page'},
+                              refreshThumbs: true,
+                            ),
+                          ),
+                          if (c.activeIsPdf)
+                            AnimatedIconBtn(
+                              icon: Icons.rotate_right_rounded,
+                              tokens: t,
+                              tooltip: 'Rotate Page 90°',
+                              onTap: () => c.dispatch(
+                                {'cmd': 'rotate_current_page'},
+                                refreshThumbs: true,
+                              ),
+                            ),
+                          AnimatedIconBtn(
+                            icon: Icons.ios_share_rounded,
+                            tokens: t,
+                            tooltip: 'Export Annotated PDF',
+                            onTap: () {
+                              if (c.activeDocId != null) {
+                                c.dispatch({'cmd': 'export_pdf', 'id': c.activeDocId});
+                              }
+                            },
+                          ),
+                          const SizedBox(width: 6),
+                          _PillDropdown(
+                            label: '${c.zoomPercent}%',
+                            tokens: t,
+                            onTap: () => c.dispatch({'cmd': 'zoom_fit_width'}),
+                          ),
+                          const SizedBox(width: 4),
+                          AnimatedIconBtn(
+                            icon: Icons.fullscreen_rounded,
+                            tokens: t,
+                            tooltip: 'Focus Mode (F11)',
+                            onTap: c.toggleFocusMode,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+          ),
+
+          // ==================== MAIN WORKSPACE BODY ====================
+          Expanded(
+            child: Stack(
+              children: [
+                Row(
+                  children: [
+                    // Far-left Vertical Icon Rail (44px)
+                    if (!c.focusMode && !c.activeIsTextDoc)
+                      Container(
+                        width: 44,
+                        decoration: BoxDecoration(
+                          color: t.sidebar,
+                          border: Border(right: BorderSide(color: t.border)),
+                        ),
+                        child: Column(
+                          children: [
+                            const SizedBox(height: 10),
+                            AnimatedIconBtn(
+                              icon: Icons.grid_view_outlined,
+                              tokens: t,
+                              active: c.editorSidebarTab == 'pages',
+                              tooltip: 'Pages',
+                              onTap: () => c.setEditorSidebarTab('pages'),
+                            ),
+                            const SizedBox(height: 6),
+                            AnimatedIconBtn(
+                              icon: Icons.bookmark_border_rounded,
+                              tokens: t,
+                              active: c.editorSidebarTab == 'bookmarks',
+                              tooltip: 'Bookmarks',
+                              onTap: () => c.setEditorSidebarTab('bookmarks'),
+                            ),
+                            const SizedBox(height: 6),
+                            AnimatedIconBtn(
+                              icon: Icons.layers_outlined,
+                              tokens: t,
+                              active: c.editorSidebarTab == 'outline',
+                              tooltip: 'PDF Outline / Layers',
+                              onTap: () => c.setEditorSidebarTab('outline'),
+                            ),
+                            const SizedBox(height: 6),
+                            AnimatedIconBtn(
+                              icon: Icons.search_rounded,
+                              tokens: t,
+                              active: c.editorSidebarTab == 'search',
+                              tooltip: 'Search PDF',
+                              onTap: () => c.setEditorSidebarTab('search'),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                    // Collapsible Left Drawer (Thumbnails / Bookmarks / Outline / Search)
+                    if (!c.focusMode && !c.activeIsTextDoc)
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        width: c.editorDrawerOpen ? 188 : 0,
+                        clipBehavior: Clip.hardEdge,
+                        decoration: BoxDecoration(
+                          color: t.sidebar,
+                          border: c.editorDrawerOpen
+                              ? Border(right: BorderSide(color: t.border))
+                              : null,
+                        ),
+                        child: c.editorDrawerOpen
+                            ? _EditorLeftDrawer(
+                                controller: c,
+                                tokens: t,
+                                searchCtrl: _pdfSearchCtrl,
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+
+                    // Center Document Canvas or Text Document Editor
+                    Expanded(
+                      child: c.activeIsTextDoc
+                          ? _buildTextDocumentView(c, t)
+                          : _buildCanvasViewport(c, t),
+                    ),
+                  ],
+                ),
+
+                // Floating Tool Popovers (Smooth AnimatedScale + Opacity)
+                if (_showPenFlyout)
+                  Positioned(
+                    left: 165,
+                    top: 6,
+                    child: _PenFamilyFlyout(
+                      controller: c,
+                      tokens: t,
+                      onPicked: () => setState(() => _showPenFlyout = false),
+                    ),
+                  ),
+                if (_showWidthFlyout)
+                  Positioned(
+                    left: 520,
+                    top: 6,
+                    child: _StrokeWidthFlyout(
+                      controller: c,
+                      tokens: t,
+                      onPicked: () => setState(() => _showWidthFlyout = false),
+                    ),
+                  ),
+                if (_showMoreTools)
+                  Positioned(
+                    left: 340,
+                    top: 6,
+                    child: _MoreToolsFlyout(
+                      controller: c,
+                      tokens: t,
+                      onClose: () => setState(() => _showMoreTools = false),
+                    ),
+                  ),
+
+                // Floating Exit Focus Mode Pill
+                if (c.focusMode)
+                  Positioned(
+                    right: 16,
+                    top: 16,
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: c.toggleFocusMode,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: t.accent,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 12)],
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.fullscreen_exit_rounded, color: Colors.white, size: 17),
+                              SizedBox(width: 6),
+                              Text(
+                                'Exit Focus',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTextDocumentView(MiNoteController c, MiNoteTokens t) {
+    return Container(
+      color: t.appBg,
+      padding: const EdgeInsets.all(28),
+      child: Center(
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 820),
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: t.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: t.border),
+          ),
+          child: TextField(
+            controller: _textDocCtrl,
+            maxLines: null,
+            expands: true,
+            style: TextStyle(color: t.textPrimary, fontSize: 15, height: 1.55),
+            decoration: InputDecoration(
+              border: InputBorder.none,
+              hintText: 'Start typing notes (Full Vietnamese IME supported)...',
+              hintStyle: TextStyle(color: t.textSecondary),
+            ),
+            onChanged: (txt) => c.dispatch(
+              {'cmd': 'update_text_doc_body', 'body': txt},
+              refreshCanvas: false,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCanvasViewport(MiNoteController c, MiNoteTokens t) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          c.resizeCanvas(constraints.maxWidth, constraints.maxHeight);
+        });
+
+        return Stack(
+          children: [
+            Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (e) {
+                if (_showPenFlyout || _showMoreTools || _showWidthFlyout) {
+                  setState(() {
+                    _showPenFlyout = false;
+                    _showMoreTools = false;
+                    _showWidthFlyout = false;
+                  });
+                }
+                if (c.activeTool == 'text') {
+                  setState(() {
+                    _inlineTextPos = e.localPosition;
+                    _inlineTextCtrl.clear();
+                  });
+                  return;
+                }
+                c.handlePointer(0, e);
+              },
+              onPointerMove: (e) => c.handlePointer(1, e),
+              onPointerUp: (e) => c.handlePointer(2, e),
+              onPointerHover: (e) => c.handlePointer(3, e),
+              onPointerSignal: (signal) {
+                if (signal is PointerScrollEvent) {
+                  final keys = HardwareKeyboard.instance.logicalKeysPressed;
+                  final ctrl = keys.contains(LogicalKeyboardKey.controlLeft) ||
+                      keys.contains(LogicalKeyboardKey.controlRight);
+                  c.handleScroll(
+                    signal.scrollDelta.dx,
+                    signal.scrollDelta.dy,
+                    ctrl,
+                    signal.localPosition,
+                  );
+                }
+              },
+              child: CustomPaint(
+                size: Size(constraints.maxWidth, constraints.maxHeight),
+                painter: _CanvasScenePainter(
+                  image: c.canvasImage,
+                  liveStroke: c.liveStroke,
+                ),
+              ),
+            ),
+
+            // Hybrid Native IME Text Input Overlay when using Text Tool
+            if (_inlineTextPos != null)
+              Positioned(
+                left: (_inlineTextPos!.dx).clamp(12, constraints.maxWidth - 280),
+                top: (_inlineTextPos!.dy).clamp(12, constraints.maxHeight - 56),
+                child: Container(
+                  width: 268,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: t.accent, width: 2),
+                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 12)],
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _inlineTextCtrl,
+                          autofocus: true,
+                          style: const TextStyle(color: Color(0xFF161618), fontSize: 13),
+                          decoration: const InputDecoration(
+                            hintText: 'Type text (IME)...',
+                            isDense: true,
+                            border: InputBorder.none,
+                          ),
+                          onSubmitted: _commitInlineText,
+                        ),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.check_rounded, size: 18, color: t.accent),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                        onPressed: () => _commitInlineText(_inlineTextCtrl.text),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _commitInlineText(String value) {
+    final pos = _inlineTextPos;
+    setState(() => _inlineTextPos = null);
+    if (pos != null && value.trim().isNotEmpty) {
+      widget.controller.dispatch({
+        'cmd': 'add_text_at',
+        'x': pos.dx,
+        'y': pos.dy,
+        'text': value,
+      });
+    }
+  }
+
+  bool _isPenFamily(String t) =>
+      t == 'fountain' || t == 'ballpoint' || t == 'pencil';
+
+  void _openSettings(BuildContext context) {
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Settings',
+      barrierColor: Colors.black54,
+      transitionDuration: const Duration(milliseconds: 190),
+      transitionBuilder: (ctx, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween(begin: 0.95, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (_, _, _) => SettingsDialog(controller: widget.controller),
+    );
+  }
+}
+
+class _CanvasScenePainter extends CustomPainter {
+  final ui.Image? image;
+  final LivePreviewStroke? liveStroke;
+  _CanvasScenePainter({required this.image, required this.liveStroke});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (image != null) {
+      canvas.drawImage(
+        image!,
+        Offset.zero,
+        Paint()..filterQuality = FilterQuality.medium,
+      );
+    }
+    if (liveStroke != null && liveStroke!.points.length >= 2) {
+      final paint = Paint()
+        ..color = liveStroke!.isHighlighter
+            ? liveStroke!.color.withValues(alpha: 0.35)
+            : liveStroke!.color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = liveStroke!.width
+        ..strokeCap = liveStroke!.isHighlighter ? StrokeCap.square : StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      final path = Path()..moveTo(liveStroke!.points.first.dx, liveStroke!.points.first.dy);
+      for (final p in liveStroke!.points.skip(1)) {
+        path.lineTo(p.dx, p.dy);
+      }
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CanvasScenePainter oldDelegate) =>
+      oldDelegate.image != image || oldDelegate.liveStroke != liveStroke;
+}
+
+class _DocumentTabChip extends StatefulWidget {
+  final TabModel tab;
+  final MiNoteTokens tokens;
+  final VoidCallback onTap;
+  final VoidCallback onClose;
+  const _DocumentTabChip({
+    required this.tab,
+    required this.tokens,
+    required this.onTap,
+    required this.onClose,
+  });
+
+  @override
+  State<_DocumentTabChip> createState() => _DocumentTabChipState();
+}
+
+class _DocumentTabChipState extends State<_DocumentTabChip> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    final active = widget.tab.active;
+    final bg = active
+        ? (t.isDark ? t.accent.withValues(alpha: 0.85) : t.selection)
+        : (_hovered ? t.hover : Colors.transparent);
+    final fg = active
+        ? (t.isDark ? Colors.white : t.accent)
+        : t.textSecondary;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          height: 32,
+          margin: const EdgeInsets.only(right: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                widget.tab.isPdf ? Icons.description_outlined : Icons.edit_outlined,
+                size: 14,
+                color: fg,
+              ),
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 165),
+                child: Text(
+                  widget.tab.title,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 12.5,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: widget.onClose,
+                child: Icon(Icons.close_rounded, size: 14, color: fg),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PrimaryPenButton extends StatelessWidget {
+  final String activeTool;
+  final MiNoteTokens tokens;
+  final VoidCallback onTap;
+  const _PrimaryPenButton({
+    required this.activeTool,
+    required this.tokens,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isPen = activeTool == 'fountain' || activeTool == 'ballpoint' || activeTool == 'pencil';
+    final icon = switch (activeTool) {
+      'ballpoint' => Icons.create_outlined,
+      'pencil' => Icons.edit_outlined,
+      _ => Icons.draw_rounded,
+    };
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          width: 36,
+          height: 32,
+          decoration: BoxDecoration(
+            color: isPen ? tokens.accent : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          alignment: Alignment.center,
+          child: Icon(
+            icon,
+            size: 18,
+            color: isPen ? Colors.white : tokens.textPrimary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ColorSwatchDot extends StatelessWidget {
+  final Color color;
+  final bool active;
+  final MiNoteTokens tokens;
+  final VoidCallback onTap;
+  const _ColorSwatchDot({
+    required this.color,
+    required this.active,
+    required this.tokens,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          width: 24,
+          height: 24,
+          margin: const EdgeInsets.symmetric(horizontal: 3),
+          padding: const EdgeInsets.all(2.5),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: active ? tokens.textPrimary : Colors.transparent,
+              width: 1.6,
+            ),
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(color: tokens.border, width: 0.8),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StrokePreviewWavePainter extends CustomPainter {
+  final Color color;
+  final double width;
+  _StrokePreviewWavePainter(this.color, this.width);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, size.height * 0.65)
+      ..cubicTo(
+        size.width * 0.30,
+        0,
+        size.width * 0.65,
+        size.height,
+        size.width,
+        size.height * 0.35,
+      );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (width * 0.55).clamp(1.2, 4.2)
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _StrokePreviewWavePainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.width != width;
+}
+
+class _PillDropdown extends StatelessWidget {
+  final String label;
+  final MiNoteTokens tokens;
+  final VoidCallback onTap;
+  const _PillDropdown({required this.label, required this.tokens, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: tokens.surface,
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: tokens.border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  color: tokens.textPrimary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: tokens.textSecondary),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolbarDivider extends StatelessWidget {
+  final MiNoteTokens tokens;
+  const _ToolbarDivider({required this.tokens});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 1,
+      height: 22,
+      margin: const EdgeInsets.symmetric(horizontal: 8),
+      color: tokens.border,
+    );
+  }
+}
+
+class _EditorLeftDrawer extends StatelessWidget {
+  final MiNoteController controller;
+  final MiNoteTokens tokens;
+  final TextEditingController searchCtrl;
+  const _EditorLeftDrawer({
+    required this.controller,
+    required this.tokens,
+    required this.searchCtrl,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final t = tokens;
+    return Column(
+      children: [
+        // Drawer Header
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+          child: Row(
+            children: [
+              Text(
+                switch (c.editorSidebarTab) {
+                  'bookmarks' => 'Bookmarks',
+                  'outline' => 'Outline',
+                  'search' => 'Search PDF',
+                  _ => 'Pages',
+                },
+                style: TextStyle(
+                  color: t.textPrimary,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              if (c.editorSidebarTab == 'pages')
+                AnimatedIconBtn(
+                  icon: Icons.add_rounded,
+                  tokens: t,
+                  size: 26,
+                  tooltip: 'Insert Blank Page',
+                  onTap: () => c.dispatch({'cmd': 'insert_blank_page'}, refreshThumbs: true),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 160),
+            child: switch (c.editorSidebarTab) {
+              'outline' => _buildOutline(c, t),
+              'search' => _buildSearch(c, t),
+              _ => _buildPagesList(c, t, onlyBookmarks: c.editorSidebarTab == 'bookmarks'),
+            },
+          ),
+        ),
+        // Bottom Page Stepper "< 1 / N >"
+        Container(
+          height: 36,
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: t.border))),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              AnimatedIconBtn(
+                icon: Icons.chevron_left_rounded,
+                tokens: t,
+                size: 28,
+                enabled: c.currentPage > 0,
+                onTap: () => c.dispatch({'cmd': 'go_to_page', 'index': c.currentPage - 1}),
+              ),
+              Text(
+                '${c.currentPage + 1} / ${c.pageCount}',
+                style: TextStyle(
+                  color: t.textPrimary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              AnimatedIconBtn(
+                icon: Icons.chevron_right_rounded,
+                tokens: t,
+                size: 28,
+                enabled: c.currentPage + 1 < c.pageCount,
+                onTap: () => c.dispatch({'cmd': 'go_to_page', 'index': c.currentPage + 1}),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPagesList(MiNoteController c, MiNoteTokens t, {required bool onlyBookmarks}) {
+    final list = onlyBookmarks
+        ? c.pagesMeta.where((p) => p.bookmarked).toList()
+        : c.pagesMeta;
+    if (list.isEmpty) {
+      return Center(
+        child: Text(
+          'No bookmarked pages',
+          style: TextStyle(color: t.textSecondary, fontSize: 12),
+        ),
+      );
+    }
+    return ListView.builder(
+      key: ValueKey('pages_$onlyBookmarks'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      itemCount: list.length,
+      itemBuilder: (context, idx) {
+        final p = list[idx];
+        final active = p.index == c.currentPage;
+        final thumb = c.pageThumbs[p.index];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: GestureDetector(
+            onTap: () => c.dispatch({'cmd': 'go_to_page', 'index': p.index}),
+            child: Column(
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  height: 124,
+                  width: 148,
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: active ? t.selection : t.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: active ? t.accent : t.border,
+                      width: active ? 2 : 1,
+                    ),
+                  ),
+                  child: Stack(
+                    children: [
+                      Center(
+                        child: thumb != null
+                            ? RawImage(image: thumb, fit: BoxFit.contain)
+                            : Container(color: Colors.white),
+                      ),
+                      Positioned(
+                        right: 2,
+                        top: 2,
+                        child: GestureDetector(
+                          onTap: () => c.dispatch({'cmd': 'toggle_bookmark', 'index': p.index}),
+                          child: Icon(
+                            p.bookmarked ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+                            size: 16,
+                            color: p.bookmarked ? t.accent : t.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  p.label,
+                  style: TextStyle(
+                    color: active ? t.accent : t.textSecondary,
+                    fontSize: 11.5,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildOutline(MiNoteController c, MiNoteTokens t) {
+    if (c.outline.isEmpty) {
+      return Center(
+        child: Text('No outline entries', style: TextStyle(color: t.textSecondary, fontSize: 12)),
+      );
+    }
+    return ListView.builder(
+      key: const ValueKey('outline'),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      itemCount: c.outline.length,
+      itemBuilder: (context, idx) {
+        final item = c.outline[idx];
+        return ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.only(left: 8.0 + item.indent * 12.0, right: 8),
+          title: Text(
+            item.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: t.textPrimary, fontSize: 12),
+          ),
+          onTap: item.pageIndex >= 0
+              ? () => c.dispatch({'cmd': 'go_to_page', 'index': item.pageIndex})
+              : null,
+        );
+      },
+    );
+  }
+
+  Widget _buildSearch(MiNoteController c, MiNoteTokens t) {
+    return Padding(
+      key: const ValueKey('search'),
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        children: [
+          TextField(
+            controller: searchCtrl,
+            style: TextStyle(color: t.textPrimary, fontSize: 12.5),
+            decoration: InputDecoration(
+              hintText: 'Find text in PDF...',
+              hintStyle: TextStyle(color: t.textSecondary, fontSize: 12.5),
+              filled: true,
+              fillColor: t.surface,
+              isDense: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide(color: t.border),
+              ),
+              suffixIcon: IconButton(
+                icon: Icon(Icons.search_rounded, size: 17, color: t.accent),
+                onPressed: () => c.dispatch({'cmd': 'search_pdf', 'query': searchCtrl.text}),
+              ),
+            ),
+            onSubmitted: (q) => c.dispatch({'cmd': 'search_pdf', 'query': q}),
+          ),
+          const SizedBox(height: 8),
+          if (c.activeIsPdf)
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => c.dispatch({'cmd': 'merge_pdf'}),
+                    child: Text('Merge', style: TextStyle(color: t.textPrimary, fontSize: 11.5)),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => c.dispatch({'cmd': 'split_pdf'}),
+                    child: Text('Split', style: TextStyle(color: t.textPrimary, fontSize: 11.5)),
+                  ),
+                ),
+              ],
+            ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: ListView.builder(
+              itemCount: c.searchHits.length,
+              itemBuilder: (context, idx) {
+                final hit = c.searchHits[idx];
+                return InkWell(
+                  onTap: () => c.dispatch({'cmd': 'go_to_page', 'index': hit.pageIndex}),
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: t.surface,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: t.border),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Page ${hit.pageIndex + 1}',
+                          style: TextStyle(
+                            color: t.accent,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          hit.snippet,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: t.textPrimary, fontSize: 11.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PenFamilyFlyout extends StatelessWidget {
+  final MiNoteController controller;
+  final MiNoteTokens tokens;
+  final VoidCallback onPicked;
+  const _PenFamilyFlyout({
+    required this.controller,
+    required this.tokens,
+    required this.onPicked,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = tokens;
+    return _FlyoutCard(
+      tokens: t,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final item in [
+            ('fountain', 'Fountain Pen (Pressure)'),
+            ('ballpoint', 'Ballpoint Pen'),
+            ('pencil', 'Pencil (Tilt Texture)'),
+          ])
+            _FlyoutRow(
+              label: item.$2,
+              active: controller.activeTool == item.$1,
+              tokens: t,
+              onTap: () {
+                controller.dispatch({'cmd': 'select_tool', 'tool': item.$1});
+                onPicked();
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StrokeWidthFlyout extends StatelessWidget {
+  final MiNoteController controller;
+  final MiNoteTokens tokens;
+  final VoidCallback onPicked;
+  const _StrokeWidthFlyout({
+    required this.controller,
+    required this.tokens,
+    required this.onPicked,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return _FlyoutCard(
+      tokens: tokens,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final w in [1.5, 3.0, 5.5, 9.0, 12.0])
+            _FlyoutRow(
+              label: '${w.toStringAsFixed(1)} px',
+              active: (controller.strokeWidthPt - w).abs() < 0.2,
+              tokens: tokens,
+              onTap: () {
+                controller.dispatch({'cmd': 'set_stroke_width', 'width': w});
+                onPicked();
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MoreToolsFlyout extends StatelessWidget {
+  final MiNoteController controller;
+  final MiNoteTokens tokens;
+  final VoidCallback onClose;
+  const _MoreToolsFlyout({
+    required this.controller,
+    required this.tokens,
+    required this.onClose,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final t = tokens;
+    return _FlyoutCard(
+      tokens: t,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _FlyoutRow(
+            label: c.rulerVisible ? 'Hide Ruler' : 'Show Ruler',
+            active: c.rulerVisible,
+            tokens: t,
+            onTap: () {
+              c.dispatch({'cmd': 'select_tool', 'tool': 'ruler'});
+              onClose();
+            },
+          ),
+          _FlyoutRow(
+            label: 'Tape Tool (Study Recall)',
+            active: c.activeTool == 'tape',
+            tokens: t,
+            onTap: () {
+              c.dispatch({'cmd': 'select_tool', 'tool': 'tape'});
+              onClose();
+            },
+          ),
+          _FlyoutRow(
+            label: 'Laser Pointer',
+            active: c.activeTool == 'laser',
+            tokens: t,
+            onTap: () {
+              c.dispatch({'cmd': 'select_tool', 'tool': 'laser'});
+              onClose();
+            },
+          ),
+          _FlyoutRow(
+            label: 'Whole Stroke Eraser',
+            active: c.activeTool == 'whole_eraser',
+            tokens: t,
+            onTap: () {
+              c.dispatch({'cmd': 'select_tool', 'tool': 'whole_eraser'});
+              onClose();
+            },
+          ),
+          Divider(color: t.border, height: 8),
+          _FlyoutRow(
+            label: 'Layout: ${c.layoutMode}',
+            active: false,
+            tokens: t,
+            onTap: () {
+              c.dispatch({'cmd': 'cycle_layout'});
+              onClose();
+            },
+          ),
+          _FlyoutRow(
+            label: c.showGaps ? 'Gaps: Shown (Click to Join)' : 'Gaps: Joined',
+            active: !c.showGaps,
+            tokens: t,
+            onTap: () {
+              c.dispatch({'cmd': 'toggle_gaps'});
+              onClose();
+            },
+          ),
+          if (c.activeIsPdf)
+            _FlyoutRow(
+              label: 'PDF Reading Mode: ${c.readingMode}',
+              active: c.readingMode != 'original',
+              tokens: t,
+              onTap: () {
+                c.dispatch({'cmd': 'cycle_reading_mode'});
+                onClose();
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FlyoutCard extends StatelessWidget {
+  final MiNoteTokens tokens;
+  final Widget child;
+  const _FlyoutCard({required this.tokens, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        width: 220,
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: tokens.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: tokens.border),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: tokens.isDark ? 0.45 : 0.14),
+              blurRadius: 18,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _FlyoutRow extends StatelessWidget {
+  final String label;
+  final bool active;
+  final MiNoteTokens tokens;
+  final VoidCallback onTap;
+  const _FlyoutRow({
+    required this.label,
+    required this.active,
+    required this.tokens,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: active ? tokens.selection : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: active ? tokens.accent : tokens.textPrimary,
+            fontSize: 12.5,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
+      ),
+    );
+  }
+}

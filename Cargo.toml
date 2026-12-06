@@ -7,7 +7,7 @@ members = [
     "crates/minote-storage",
     "crates/minote-graphics",
     "crates/minote-platform",
-    "apps/desktop",
+    "crates/minote-ffi",
 ]
 
 [workspace.package]
@@ -31,7 +31,6 @@ serde_json = "1"
 toml = "0.8"
 thiserror = "2"
 log = "0.4"
-env_logger = "0.11"
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde", "clock"] }
 hayro = "0.9.0"
@@ -44,9 +43,6 @@ zstd = "0.13"
 crc32fast = "1.4"
 crossbeam-channel = "0.5"
 rfd = "0.15"
-slint = { version = "1.19.1", features = ["raw-window-handle-06"] }
-slint-build = "1.19.1"
-raw-window-handle = "0.6"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
