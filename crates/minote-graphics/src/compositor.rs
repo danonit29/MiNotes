@@ -1,0 +1,788 @@
+use tiny_skia::{
+    BlendMode, Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Rect,
+    Stroke as SkiaStroke, StrokeDash, Transform,
+};
+
+use minote_core::{
+    ColorRgba, PagePoint, PageTransform, PaperColor, PaperTemplate, ScreenPoint, ToolKind,
+};
+use minote_engine::{
+    LassoState, LaserTrailPoint, LiveStrokeState, NoteDocument, Page, PageBackground, PlacedPage,
+    RulerState, ShapeKind, ShapeObject, Stroke, TapeObject, ViewportEngine, build_stroke_contour,
+};
+use minote_pdf::SearchHit;
+use minote_storage::{CachedTileKey, LruTileCache};
+
+use crate::text_draw::draw_text_block;
+
+#[derive(Clone, Debug)]
+pub struct OverlayCursor {
+    pub pos: ScreenPoint,
+    pub tool: ToolKind,
+    pub radius_px: f32,
+    pub visible: bool,
+}
+
+pub struct CanvasFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba_premul: Vec<u8>,
+}
+
+pub struct CanvasRenderInput<'a> {
+    pub doc: &'a NoteDocument,
+    pub doc_key: &'a str,
+    pub viewport: &'a ViewportEngine,
+    pub tile_cache: &'a mut LruTileCache,
+    pub live_stroke: Option<&'a LiveStrokeState>,
+    pub laser_trail: &'a [LaserTrailPoint],
+    pub lasso: &'a LassoState,
+    pub ruler: &'a RulerState,
+    pub search_hits: &'a [SearchHit],
+    pub cursor: Option<&'a OverlayCursor>,
+    pub canvas_bg: ColorRgba,
+    pub dpi_scale: f32,
+}
+
+/// Renders the complete 6-Layer Scene Graph into a premultiplied RGBA8 framebuffer.
+pub fn render_canvas(input: &mut CanvasRenderInput<'_>) -> CanvasFrame {
+    let w = (input.viewport.viewport_w * input.dpi_scale).round().clamp(16.0, 4096.0) as u32;
+    let h = (input.viewport.viewport_h * input.dpi_scale).round().clamp(16.0, 4096.0) as u32;
+    let mut pixmap = Pixmap::new(w, h).unwrap_or_else(|| Pixmap::new(16, 16).expect("pixmap"));
+    pixmap.fill(Color::from_rgba8(
+        input.canvas_bg.r,
+        input.canvas_bg.g,
+        input.canvas_bg.b,
+        255,
+    ));
+
+    let placed = input.viewport.visible_pages(&input.doc.pages);
+
+    for p in &placed {
+        let Some(page) = input.doc.pages.get(p.page_index) else {
+            continue;
+        };
+        let mut xf = p.xform;
+        xf.origin_x *= input.dpi_scale;
+        xf.origin_y *= input.dpi_scale;
+        xf.scale *= input.dpi_scale;
+
+        // Subtle drop shadow when gaps are visible
+        if input.viewport.show_gaps {
+            let (dw, dh) = xf.displayed_size_px();
+            if let Some(shadow_rect) =
+                Rect::from_xywh(xf.origin_x + 3.0, xf.origin_y + 4.0, dw, dh)
+            {
+                let mut sp = Paint::default();
+                sp.set_color(Color::from_rgba8(0, 0, 0, 45));
+                pixmap.fill_rect(shadow_rect, &sp, Transform::identity(), None);
+            }
+        }
+
+        // Layer 1 & 2: Paper Background or PDF Content
+        draw_page_background_and_pdf(
+            &mut pixmap,
+            page,
+            &xf,
+            input.doc_key,
+            input.doc.reading_colors.preset as u8,
+            input.tile_cache,
+            input.search_hits,
+        );
+
+        // Layer 3: Shapes, Text, Tapes
+        draw_page_objects(&mut pixmap, page, &xf);
+
+        // Layer 4: Committed Ink (variable-width ribbons + Multiply highlighters)
+        for stroke in &page.strokes {
+            let selected = input.lasso.selected_strokes.contains(&stroke.id);
+            draw_vector_stroke(&mut pixmap, stroke, &xf, selected);
+        }
+
+        // Layer 5: Live Ink & Predictive Stroke + Laser
+        if let Some(live) = input.live_stroke
+            && live.page_index == p.page_index
+        {
+            draw_live_stroke(&mut pixmap, live, &xf);
+        }
+        draw_laser_trail(&mut pixmap, p.page_index, input.laser_trail, &xf);
+
+        // Layer 6: Lasso & Ruler on this page
+        if input.lasso.drawing && !input.lasso.polygon.is_empty() {
+            draw_lasso_polygon(&mut pixmap, &input.lasso.polygon, &xf);
+        }
+        if let Some(sb) = input.lasso.selected_bounds
+            && p.page_index == input.viewport.current_page
+        {
+            draw_selection_box(&mut pixmap, sb, &xf);
+        }
+        if input.ruler.visible && p.page_index == input.viewport.current_page {
+            draw_ruler(&mut pixmap, input.ruler, &xf);
+        }
+    }
+
+    // Layer 6: Pen Hover / Eraser Cursor
+    if let Some(cur) = input.cursor
+        && cur.visible
+    {
+        draw_overlay_cursor(&mut pixmap, cur, input.dpi_scale);
+    }
+
+    CanvasFrame {
+        width: pixmap.width(),
+        height: pixmap.height(),
+        rgba_premul: pixmap.take(),
+    }
+}
+
+pub fn render_thumbnail(
+    page: &Page,
+    doc_key: &str,
+    tile_cache: &mut LruTileCache,
+    reading_preset: u8,
+    width: u32,
+    height: u32,
+) -> Vec<u8> {
+    let w = width.clamp(32, 512);
+    let h = height.clamp(32, 512);
+    let mut pixmap = Pixmap::new(w, h).unwrap_or_else(|| Pixmap::new(64, 80).expect("thumb"));
+    let scale_x = w as f32 / page.width_pt.max(1.0);
+    let scale_y = h as f32 / page.height_pt.max(1.0);
+    let scale = scale_x.min(scale_y);
+    let xf = PageTransform {
+        origin_x: (w as f32 - page.width_pt * scale) * 0.5,
+        origin_y: (h as f32 - page.height_pt * scale) * 0.5,
+        scale,
+        width_pt: page.width_pt,
+        height_pt: page.height_pt,
+        rotation_deg: 0,
+    };
+    pixmap.fill(Color::from_rgba8(245, 245, 248, 255));
+    draw_page_background_and_pdf(&mut pixmap, page, &xf, doc_key, reading_preset, tile_cache, &[]);
+    draw_page_objects(&mut pixmap, page, &xf);
+    for s in &page.strokes {
+        draw_vector_stroke(&mut pixmap, s, &xf, false);
+    }
+    pixmap.take()
+}
+
+fn draw_page_background_and_pdf(
+    pixmap: &mut Pixmap,
+    page: &Page,
+    xf: &PageTransform,
+    doc_key: &str,
+    reading_preset: u8,
+    tile_cache: &mut LruTileCache,
+    search_hits: &[SearchHit],
+) {
+    let (dw, dh) = xf.displayed_size_px();
+    let Some(page_rect) = Rect::from_xywh(xf.origin_x, xf.origin_y, dw.max(1.0), dh.max(1.0)) else {
+        return;
+    };
+
+    match &page.background {
+        PageBackground::Paper {
+            template,
+            color,
+            spacing_pt,
+        } => {
+            let bg = color.background_rgba();
+            let mut p = Paint::default();
+            p.set_color(Color::from_rgba8(bg.r, bg.g, bg.b, 255));
+            pixmap.fill_rect(page_rect, &p, Transform::identity(), None);
+            draw_paper_pattern(pixmap, *template, *color, *spacing_pt, xf);
+        }
+        PageBackground::PdfPage { pdf_page_index, .. } => {
+            let mut p = Paint::default();
+            p.set_color(Color::WHITE);
+            pixmap.fill_rect(page_rect, &p, Transform::identity(), None);
+
+            // Find best cached backdrop or tile for this PDF page
+            let target_quant = (xf.scale * 100.0).round() as u32;
+            let backdrop_scale = (2048.0 / page.width_pt.max(page.height_pt))
+                .min(xf.scale)
+                .max(0.6);
+            let backdrop_quant = (backdrop_scale * 100.0).round() as u32;
+
+            let mut drew_backdrop = false;
+            for q in [target_quant, backdrop_quant, 150, 100] {
+                let key = CachedTileKey {
+                    doc_key: doc_key.to_string(),
+                    page_index: *pdf_page_index,
+                    scale_quantized: q,
+                    tile: None,
+                    reading_preset,
+                    revision_tag: 0,
+                };
+                if let Some(entry) = tile_cache.get(&key)
+                    && let Some(tile_pm) = tiny_skia::PixmapRef::from_bytes(
+                        &entry.rgba_premul,
+                        entry.width,
+                        entry.height,
+                    )
+                {
+                    let sx = dw / entry.width as f32;
+                    let sy = dh / entry.height as f32;
+                    let paint = PixmapPaint {
+                        opacity: 1.0,
+                        blend_mode: BlendMode::SourceOver,
+                        quality: tiny_skia::FilterQuality::Bilinear,
+                    };
+                    pixmap.draw_pixmap(
+                        0,
+                        0,
+                        tile_pm,
+                        &paint,
+                        Transform::from_translate(xf.origin_x, xf.origin_y).pre_scale(sx, sy),
+                        None,
+                    );
+                    drew_backdrop = true;
+                    break;
+                }
+            }
+            if !drew_backdrop {
+                draw_text_block(
+                    pixmap,
+                    xf.origin_x + 24.0,
+                    xf.origin_y + 28.0,
+                    dw - 48.0,
+                    &format!("Rendering PDF page {}...", pdf_page_index + 1),
+                    ColorRgba::rgb(130, 134, 145),
+                    13.0,
+                );
+            }
+
+            // Highlight search matches on this PDF page
+            for hit in search_hits {
+                if hit.page == *pdf_page_index {
+                    for r in &hit.rects {
+                        let s0 = xf.page_to_screen(PagePoint::new(r[0], r[1]));
+                        let s1 = xf.page_to_screen(PagePoint::new(r[2], r[3]));
+                        let rx = s0.x.min(s1.x);
+                        let ry = s0.y.min(s1.y);
+                        let rw = (s1.x - s0.x).abs().max(4.0);
+                        let rh = (s1.y - s0.y).abs().max(4.0);
+                        if let Some(hr) = Rect::from_xywh(rx, ry, rw, rh) {
+                            let mut hp = Paint::default();
+                            hp.set_color(Color::from_rgba8(255, 224, 50, 115));
+                            pixmap.fill_rect(hr, &hp, Transform::identity(), None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_paper_pattern(
+    pixmap: &mut Pixmap,
+    template: PaperTemplate,
+    color: PaperColor,
+    spacing_pt: f32,
+    xf: &PageTransform,
+) {
+    let rc = color.rule_rgba();
+    let mut paint = Paint::default();
+    paint.set_color(Color::from_rgba8(rc.r, rc.g, rc.b, rc.a));
+    let mut stroke_style = SkiaStroke {
+        width: (0.8 * xf.scale).clamp(0.5, 2.0),
+        ..Default::default()
+    };
+
+    let spacing = spacing_pt.max(10.0);
+    match template {
+        PaperTemplate::Blank => {}
+        PaperTemplate::Ruled => {
+            let mut y = spacing * 2.0;
+            while y < xf.height_pt - spacing {
+                let p0 = xf.page_to_screen(PagePoint::new(12.0, y));
+                let p1 = xf.page_to_screen(PagePoint::new(xf.width_pt - 12.0, y));
+                let mut pb = PathBuilder::new();
+                pb.move_to(p0.x, p0.y);
+                pb.line_to(p1.x, p1.y);
+                if let Some(path) = pb.finish() {
+                    pixmap.stroke_path(&path, &paint, &stroke_style, Transform::identity(), None);
+                }
+                y += spacing;
+            }
+        }
+        PaperTemplate::Grid => {
+            let mut pb = PathBuilder::new();
+            let mut x = spacing;
+            while x < xf.width_pt {
+                let p0 = xf.page_to_screen(PagePoint::new(x, 0.0));
+                let p1 = xf.page_to_screen(PagePoint::new(x, xf.height_pt));
+                pb.move_to(p0.x, p0.y);
+                pb.line_to(p1.x, p1.y);
+                x += spacing;
+            }
+            let mut y = spacing;
+            while y < xf.height_pt {
+                let p0 = xf.page_to_screen(PagePoint::new(0.0, y));
+                let p1 = xf.page_to_screen(PagePoint::new(xf.width_pt, y));
+                pb.move_to(p0.x, p0.y);
+                pb.line_to(p1.x, p1.y);
+                y += spacing;
+            }
+            if let Some(path) = pb.finish() {
+                pixmap.stroke_path(&path, &paint, &stroke_style, Transform::identity(), None);
+            }
+        }
+        PaperTemplate::DotGrid => {
+            let dot_r = (1.1 * xf.scale).clamp(0.8, 2.5);
+            let mut y = spacing;
+            while y < xf.height_pt {
+                let mut x = spacing;
+                while x < xf.width_pt {
+                    let s = xf.page_to_screen(PagePoint::new(x, y));
+                    if let Some(r) = Rect::from_xywh(s.x - dot_r * 0.5, s.y - dot_r * 0.5, dot_r, dot_r) {
+                        pixmap.fill_rect(r, &paint, Transform::identity(), None);
+                    }
+                    x += spacing;
+                }
+                y += spacing;
+            }
+        }
+        PaperTemplate::Cornell => {
+            draw_paper_pattern(pixmap, PaperTemplate::Ruled, color, spacing_pt, xf);
+            let mut red = Paint::default();
+            red.set_color(Color::from_rgba8(205, 110, 115, 175));
+            stroke_style.width = (1.4 * xf.scale).clamp(1.0, 3.0);
+            let mut pb = PathBuilder::new();
+            let top = xf.page_to_screen(PagePoint::new(155.0, 0.0));
+            let bot = xf.page_to_screen(PagePoint::new(155.0, xf.height_pt - 90.0));
+            pb.move_to(top.x, top.y);
+            pb.line_to(bot.x, bot.y);
+            let sum_l = xf.page_to_screen(PagePoint::new(0.0, xf.height_pt - 90.0));
+            let sum_r = xf.page_to_screen(PagePoint::new(xf.width_pt, xf.height_pt - 90.0));
+            pb.move_to(sum_l.x, sum_l.y);
+            pb.line_to(sum_r.x, sum_r.y);
+            if let Some(path) = pb.finish() {
+                pixmap.stroke_path(&path, &red, &stroke_style, Transform::identity(), None);
+            }
+        }
+        PaperTemplate::Music => {
+            let mut pb = PathBuilder::new();
+            let mut staff_y = 55.0;
+            while staff_y < xf.height_pt - 60.0 {
+                for line in 0..5 {
+                    let y = staff_y + line as f32 * 7.5;
+                    let p0 = xf.page_to_screen(PagePoint::new(36.0, y));
+                    let p1 = xf.page_to_screen(PagePoint::new(xf.width_pt - 36.0, y));
+                    pb.move_to(p0.x, p0.y);
+                    pb.line_to(p1.x, p1.y);
+                }
+                staff_y += 72.0;
+            }
+            if let Some(path) = pb.finish() {
+                pixmap.stroke_path(&path, &paint, &stroke_style, Transform::identity(), None);
+            }
+        }
+    }
+}
+
+fn draw_page_objects(pixmap: &mut Pixmap, page: &Page, xf: &PageTransform) {
+    for shape in &page.shapes {
+        draw_shape_object(pixmap, shape, xf);
+    }
+    for text in &page.texts {
+        let s0 = xf.page_to_screen(PagePoint::new(text.rect_pt[0], text.rect_pt[1]));
+        let s1 = xf.page_to_screen(PagePoint::new(text.rect_pt[2], text.rect_pt[3]));
+        let w = (s1.x - s0.x).abs().max(40.0);
+        draw_text_block(
+            pixmap,
+            s0.x.min(s1.x),
+            s0.y.min(s1.y),
+            w,
+            &text.text,
+            text.color,
+            text.font_size_pt * xf.scale,
+        );
+    }
+    for tape in &page.tapes {
+        draw_tape_object(pixmap, tape, xf);
+    }
+}
+
+fn draw_shape_object(pixmap: &mut Pixmap, shape: &ShapeObject, xf: &PageTransform) {
+    let p0 = xf.page_to_screen(PagePoint::new(shape.rect_pt[0], shape.rect_pt[1]));
+    let p1 = xf.page_to_screen(PagePoint::new(shape.rect_pt[2], shape.rect_pt[3]));
+    let mut pb = PathBuilder::new();
+    match shape.kind {
+        ShapeKind::Line | ShapeKind::Arrow => {
+            pb.move_to(p0.x, p0.y);
+            pb.line_to(p1.x, p1.y);
+        }
+        ShapeKind::Rectangle => {
+            let x = p0.x.min(p1.x);
+            let y = p0.y.min(p1.y);
+            let w = (p1.x - p0.x).abs().max(2.0);
+            let h = (p1.y - p0.y).abs().max(2.0);
+            if let Some(r) = Rect::from_xywh(x, y, w, h) {
+                pb.push_rect(r);
+            }
+        }
+        ShapeKind::Ellipse => {
+            let x = p0.x.min(p1.x);
+            let y = p0.y.min(p1.y);
+            let w = (p1.x - p0.x).abs().max(2.0);
+            let h = (p1.y - p0.y).abs().max(2.0);
+            if let Some(r) = Rect::from_xywh(x, y, w, h) {
+                pb.push_oval(r);
+            }
+        }
+        ShapeKind::Triangle => {
+            let x0 = p0.x.min(p1.x);
+            let x1 = p0.x.max(p1.x);
+            let y0 = p0.y.min(p1.y);
+            let y1 = p0.y.max(p1.y);
+            pb.move_to((x0 + x1) * 0.5, y0);
+            pb.line_to(x1, y1);
+            pb.line_to(x0, y1);
+            pb.close();
+        }
+    }
+    let Some(path) = pb.finish() else {
+        return;
+    };
+    if let Some(fc) = shape.fill_color {
+        let mut fp = Paint::default();
+        fp.set_color(Color::from_rgba8(fc.r, fc.g, fc.b, fc.a));
+        fp.anti_alias = true;
+        pixmap.fill_path(&path, &fp, FillRule::Winding, Transform::identity(), None);
+    }
+    if shape.stroke_width_pt > 0.0 {
+        let mut sp = Paint::default();
+        sp.set_color(Color::from_rgba8(shape.color.r, shape.color.g, shape.color.b, shape.color.a));
+        sp.anti_alias = true;
+        let st = SkiaStroke {
+            width: (shape.stroke_width_pt * xf.scale).max(1.0),
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Default::default()
+        };
+        pixmap.stroke_path(&path, &sp, &st, Transform::identity(), None);
+    }
+}
+
+fn draw_tape_object(pixmap: &mut Pixmap, tape: &TapeObject, xf: &PageTransform) {
+    let p0 = xf.page_to_screen(PagePoint::new(tape.rect_pt[0], tape.rect_pt[1]));
+    let p1 = xf.page_to_screen(PagePoint::new(tape.rect_pt[2], tape.rect_pt[3]));
+    let x = p0.x.min(p1.x);
+    let y = p0.y.min(p1.y);
+    let w = (p1.x - p0.x).abs().max(8.0);
+    let h = (p1.y - p0.y).abs().max(8.0);
+    let Some(r) = Rect::from_xywh(x, y, w, h) else {
+        return;
+    };
+    let mut paint = Paint::default();
+    if tape.revealed {
+        paint.set_color(Color::from_rgba8(tape.color.r, tape.color.g, tape.color.b, 28));
+        pixmap.fill_rect(r, &paint, Transform::identity(), None);
+        let mut pb = PathBuilder::new();
+        pb.push_rect(r);
+        if let Some(path) = pb.finish() {
+            let mut sp = Paint::default();
+            sp.set_color(Color::from_rgba8(tape.color.r, tape.color.g, tape.color.b, 175));
+            let st = SkiaStroke {
+                width: 1.5,
+                dash: StrokeDash::new(vec![5.0, 4.0], 0.0),
+                ..Default::default()
+            };
+            pixmap.stroke_path(&path, &sp, &st, Transform::identity(), None);
+        }
+    } else {
+        paint.set_color(Color::from_rgba8(tape.color.r, tape.color.g, tape.color.b, 240));
+        pixmap.fill_rect(r, &paint, Transform::identity(), None);
+        draw_text_block(
+            pixmap,
+            x + 8.0,
+            y + (h * 0.35),
+            w - 16.0,
+            "TAP TO REVEAL",
+            ColorRgba::WHITE,
+            10.0,
+        );
+    }
+}
+
+fn draw_vector_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &PageTransform, selected: bool) {
+    if stroke.points.len() < 2 {
+        return;
+    }
+
+    let mut paint = Paint::default();
+    let alpha = if stroke.tool == ToolKind::Highlighter {
+        stroke.color.a.min(95)
+    } else {
+        stroke.color.a
+    };
+    paint.set_color(Color::from_rgba8(stroke.color.r, stroke.color.g, stroke.color.b, alpha));
+    paint.anti_alias = true;
+    if stroke.tool == ToolKind::Highlighter {
+        paint.blend_mode = BlendMode::Multiply;
+    }
+
+    if selected {
+        let mut glow = Paint::default();
+        glow.set_color(Color::from_rgba8(211, 50, 64, 90));
+        glow.anti_alias = true;
+        let mut pb = PathBuilder::new();
+        let s0 = xf.page_to_screen(stroke.points[0].pos());
+        pb.move_to(s0.x, s0.y);
+        for p in stroke.points.iter().skip(1) {
+            let sp = xf.page_to_screen(p.pos());
+            pb.line_to(sp.x, sp.y);
+        }
+        if let Some(path) = pb.finish() {
+            let st = SkiaStroke {
+                width: (stroke.base_width_pt * xf.scale + 7.0).max(6.0),
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                ..Default::default()
+            };
+            pixmap.stroke_path(&path, &glow, &st, Transform::identity(), None);
+        }
+    }
+
+    if stroke.tool == ToolKind::BallpointPen || stroke.tool == ToolKind::Highlighter {
+        let mut pb = PathBuilder::new();
+        let s0 = xf.page_to_screen(stroke.points[0].pos());
+        pb.move_to(s0.x, s0.y);
+        for p in stroke.points.iter().skip(1) {
+            let sp = xf.page_to_screen(p.pos());
+            pb.line_to(sp.x, sp.y);
+        }
+        if let Some(path) = pb.finish() {
+            let width_mult = if stroke.tool == ToolKind::Highlighter { 4.2 } else { 1.0 };
+            let st = SkiaStroke {
+                width: (stroke.base_width_pt * width_mult * xf.scale).max(1.0),
+                line_cap: if stroke.tool == ToolKind::Highlighter {
+                    LineCap::Square
+                } else {
+                    LineCap::Round
+                },
+                line_join: LineJoin::Round,
+                ..Default::default()
+            };
+            pixmap.stroke_path(&path, &paint, &st, Transform::identity(), None);
+        }
+        return;
+    }
+
+    // Variable-width ribbon fill for FountainPen, BrushPen, Pencil
+    let contour = build_stroke_contour(stroke);
+    if contour.polygon.len() < 3 {
+        return;
+    }
+    let mut pb = PathBuilder::new();
+    let p0 = xf.page_to_screen(contour.polygon[0]);
+    pb.move_to(p0.x, p0.y);
+    for p in contour.polygon.iter().skip(1) {
+        let sp = xf.page_to_screen(*p);
+        pb.line_to(sp.x, sp.y);
+    }
+    pb.close();
+    if let Some(path) = pb.finish() {
+        pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+fn draw_live_stroke(pixmap: &mut Pixmap, live: &LiveStrokeState, xf: &PageTransform) {
+    let mut pts = live.raw_points.clone();
+    if let Some(pred) = live.predicted_tip {
+        pts.push(pred);
+    }
+    let temp = Stroke::new(
+        minote_core::StrokeId::new(),
+        live.tool,
+        live.color,
+        live.base_width_pt,
+        pts,
+    );
+    draw_vector_stroke(pixmap, &temp, xf, false);
+}
+
+fn draw_laser_trail(
+    pixmap: &mut Pixmap,
+    page_index: usize,
+    trail: &[LaserTrailPoint],
+    xf: &PageTransform,
+) {
+    let pts: Vec<&LaserTrailPoint> = trail.iter().filter(|t| t.page_index == page_index).collect();
+    if pts.len() < 2 {
+        return;
+    }
+    let mut pb = PathBuilder::new();
+    let p0 = xf.page_to_screen(pts[0].pos);
+    pb.move_to(p0.x, p0.y);
+    for p in pts.iter().skip(1) {
+        let sp = xf.page_to_screen(p.pos);
+        pb.line_to(sp.x, sp.y);
+    }
+    if let Some(path) = pb.finish() {
+        let mut glow = Paint::default();
+        glow.set_color(Color::from_rgba8(239, 68, 68, 95));
+        glow.anti_alias = true;
+        pixmap.stroke_path(
+            &path,
+            &glow,
+            &SkiaStroke {
+                width: 9.0,
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                ..Default::default()
+            },
+            Transform::identity(),
+            None,
+        );
+        let mut core = Paint::default();
+        core.set_color(Color::from_rgba8(255, 235, 235, 240));
+        core.anti_alias = true;
+        pixmap.stroke_path(
+            &path,
+            &core,
+            &SkiaStroke {
+                width: 3.0,
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                ..Default::default()
+            },
+            Transform::identity(),
+            None,
+        );
+    }
+}
+
+fn draw_lasso_polygon(pixmap: &mut Pixmap, poly: &[PagePoint], xf: &PageTransform) {
+    if poly.len() < 2 {
+        return;
+    }
+    let mut pb = PathBuilder::new();
+    let p0 = xf.page_to_screen(poly[0]);
+    pb.move_to(p0.x, p0.y);
+    for p in poly.iter().skip(1) {
+        let sp = xf.page_to_screen(*p);
+        pb.line_to(sp.x, sp.y);
+    }
+    if let Some(path) = pb.finish() {
+        let mut sp = Paint::default();
+        sp.set_color(Color::from_rgba8(211, 50, 64, 220));
+        sp.anti_alias = true;
+        let st = SkiaStroke {
+            width: 1.8,
+            dash: StrokeDash::new(vec![6.0, 4.0], 0.0),
+            ..Default::default()
+        };
+        pixmap.stroke_path(&path, &sp, &st, Transform::identity(), None);
+    }
+}
+
+fn draw_selection_box(pixmap: &mut Pixmap, sb: [f32; 4], xf: &PageTransform) {
+    let p0 = xf.page_to_screen(PagePoint::new(sb[0], sb[1]));
+    let p1 = xf.page_to_screen(PagePoint::new(sb[2], sb[3]));
+    let x = p0.x.min(p1.x);
+    let y = p0.y.min(p1.y);
+    let w = (p1.x - p0.x).abs().max(8.0);
+    let h = (p1.y - p0.y).abs().max(8.0);
+    if let Some(r) = Rect::from_xywh(x, y, w, h) {
+        let mut pb = PathBuilder::new();
+        pb.push_rect(r);
+        if let Some(path) = pb.finish() {
+            let mut sp = Paint::default();
+            sp.set_color(Color::from_rgba8(211, 50, 64, 210));
+            let st = SkiaStroke {
+                width: 1.5,
+                dash: StrokeDash::new(vec![5.0, 3.0], 0.0),
+                ..Default::default()
+            };
+            pixmap.stroke_path(&path, &sp, &st, Transform::identity(), None);
+        }
+    }
+}
+
+fn draw_ruler(pixmap: &mut Pixmap, ruler: &RulerState, xf: &PageTransform) {
+    let dir = PagePoint::new(ruler.angle_rad.cos(), ruler.angle_rad.sin());
+    let norm = PagePoint::new(-dir.y, dir.x);
+    let half_l = ruler.length_pt * 0.5;
+    let half_w = 18.0;
+
+    let corners = [
+        PagePoint::new(
+            ruler.center.x - dir.x * half_l - norm.x * half_w,
+            ruler.center.y - dir.y * half_l - norm.y * half_w,
+        ),
+        PagePoint::new(
+            ruler.center.x + dir.x * half_l - norm.x * half_w,
+            ruler.center.y + dir.y * half_l - norm.y * half_w,
+        ),
+        PagePoint::new(
+            ruler.center.x + dir.x * half_l + norm.x * half_w,
+            ruler.center.y + dir.y * half_l + norm.y * half_w,
+        ),
+        PagePoint::new(
+            ruler.center.x - dir.x * half_l + norm.x * half_w,
+            ruler.center.y - dir.y * half_l + norm.y * half_w,
+        ),
+    ];
+
+    let mut pb = PathBuilder::new();
+    let s0 = xf.page_to_screen(corners[0]);
+    pb.move_to(s0.x, s0.y);
+    for c in corners.iter().skip(1) {
+        let s = xf.page_to_screen(*c);
+        pb.line_to(s.x, s.y);
+    }
+    pb.close();
+    if let Some(path) = pb.finish() {
+        let mut fill = Paint::default();
+        fill.set_color(Color::from_rgba8(230, 235, 245, 165));
+        pixmap.fill_path(&path, &fill, FillRule::Winding, Transform::identity(), None);
+
+        let mut border = Paint::default();
+        border.set_color(Color::from_rgba8(80, 90, 110, 210));
+        pixmap.stroke_path(
+            &path,
+            &border,
+            &SkiaStroke {
+                width: 1.5,
+                ..Default::default()
+            },
+            Transform::identity(),
+            None,
+        );
+    }
+}
+
+fn draw_overlay_cursor(pixmap: &mut Pixmap, cur: &OverlayCursor, dpi_scale: f32) {
+    let cx = cur.pos.x * dpi_scale;
+    let cy = cur.pos.y * dpi_scale;
+    let r = (cur.radius_px * dpi_scale).clamp(2.5, 42.0);
+    if let Some(rect) = Rect::from_xywh(cx - r, cy - r, r * 2.0, r * 2.0) {
+        let mut pb = PathBuilder::new();
+        pb.push_oval(rect);
+        if let Some(path) = pb.finish() {
+            let mut sp = Paint::default();
+            let col = match cur.tool {
+                ToolKind::WholeEraser | ToolKind::PartialEraser => Color::from_rgba8(211, 50, 64, 210),
+                ToolKind::LaserPointer => Color::from_rgba8(239, 68, 68, 245),
+                _ => Color::from_rgba8(90, 95, 110, 180),
+            };
+            sp.set_color(col);
+            sp.anti_alias = true;
+            pixmap.stroke_path(
+                &path,
+                &sp,
+                &SkiaStroke {
+                    width: 1.4,
+                    ..Default::default()
+                },
+                Transform::identity(),
+                None,
+            );
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn _keep_placed_used(_: PlacedPage) {}

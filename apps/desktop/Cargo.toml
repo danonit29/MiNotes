@@ -1,0 +1,31 @@
+[package]
+name = "minote-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "MiNote"
+path = "src/main.rs"
+
+[dependencies]
+minote-core = { workspace = true }
+minote-pdf = { workspace = true }
+minote-engine = { workspace = true }
+minote-storage = { workspace = true }
+minote-graphics = { workspace = true }
+minote-platform = { workspace = true }
+slint = { workspace = true }
+raw-window-handle = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+rfd = { workspace = true }
+log = { workspace = true }
+env_logger = { workspace = true }
+crossbeam-channel = { workspace = true }
+
+[build-dependencies]
+slint-build = { workspace = true }

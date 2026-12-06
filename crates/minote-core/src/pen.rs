@@ -1,0 +1,111 @@
+use serde::{Deserialize, Serialize};
+
+use crate::ScreenPoint;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum PointerKind {
+    Pen,
+    Touch,
+    #[default]
+    Mouse,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum PenBackendMode {
+    #[default]
+    Auto,
+    WindowsInk,
+    WinTab,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum PenButtonAction {
+    #[default]
+    TemporaryEraser,
+    TemporaryLasso,
+    ColorCycle,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PenSample {
+    pub pos: ScreenPoint,
+    /// Normalized 0.0..=1.0
+    pub pressure: f32,
+    /// Normalized -1.0..=1.0
+    pub tilt_x: f32,
+    /// Normalized -1.0..=1.0
+    pub tilt_y: f32,
+    pub hover: bool,
+    pub barrel_pressed: bool,
+    pub eraser_inverted: bool,
+    pub kind: PointerKind,
+    pub timestamp_us: u64,
+}
+
+impl Default for PenSample {
+    fn default() -> Self {
+        Self {
+            pos: ScreenPoint { x: 0.0, y: 0.0 },
+            pressure: 0.5,
+            tilt_x: 0.0,
+            tilt_y: 0.0,
+            hover: false,
+            barrel_pressed: false,
+            eraser_inverted: false,
+            kind: PointerKind::Mouse,
+            timestamp_us: 0,
+        }
+    }
+}
+
+/// Customizable pressure response curve: output = clamp((input^gamma) * gain, min_out, 1.0).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PressureCurve {
+    /// Gamma < 1.0 = softer (easier thick strokes); > 1.0 = firmer.
+    pub gamma: f32,
+    pub min_output: f32,
+    pub sensitivity: f32,
+}
+
+impl Default for PressureCurve {
+    fn default() -> Self {
+        Self {
+            gamma: 1.0,
+            min_output: 0.12,
+            sensitivity: 1.0,
+        }
+    }
+}
+
+impl PressureCurve {
+    #[must_use]
+    pub fn evaluate(&self, raw_pressure: f32) -> f32 {
+        let p = raw_pressure.clamp(0.0, 1.0);
+        let curved = p.powf(self.gamma.clamp(0.25, 3.0)) * self.sensitivity.clamp(0.4, 2.0);
+        (self.min_output + (1.0 - self.min_output) * curved).clamp(0.05, 1.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PenConfig {
+    pub backend: PenBackendMode,
+    pub curve: PressureCurve,
+    pub barrel_action: PenButtonAction,
+    pub palm_rejection: bool,
+    pub stroke_prediction: bool,
+    pub smoothing_strength: f32,
+}
+
+impl Default for PenConfig {
+    fn default() -> Self {
+        Self {
+            backend: PenBackendMode::Auto,
+            curve: PressureCurve::default(),
+            barrel_action: PenButtonAction::TemporaryEraser,
+            palm_rejection: true,
+            stroke_prediction: true,
+            smoothing_strength: 0.55,
+        }
+    }
+}

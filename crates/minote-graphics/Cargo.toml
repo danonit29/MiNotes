@@ -1,0 +1,16 @@
+[package]
+name = "minote-graphics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+minote-core = { workspace = true }
+minote-engine = { workspace = true }
+minote-pdf = { workspace = true }
+minote-storage = { workspace = true }
+tiny-skia = { workspace = true }
+image = { workspace = true }

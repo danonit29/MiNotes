@@ -1,0 +1,56 @@
+export global Theme {
+    in-out property <bool> is-dark: true;
+    out property <color> app-bg: is-dark ? #141416 : #FAFAFC;
+    out property <color> sidebar: is-dark ? #1C1C1F : #F2F2F5;
+    out property <color> surface: is-dark ? #242427 : #FFFFFF;
+    out property <color> accent: is-dark ? #D33240 : #C92332;
+    out property <color> text-primary: is-dark ? #F5F5F5 : #161618;
+    out property <color> text-secondary: is-dark ? #A1A1AA : #71717A;
+    out property <color> border: is-dark ? #343438 : #E4E4E7;
+    out property <color> hover: is-dark ? #2C2C30 : #EDEDF0;
+    out property <color> selection: is-dark ? #54252B : #F9DFE2;
+    out property <color> folder-yellow: #F5B841;
+}
+
+export struct DocumentCardData {
+    id: string,
+    title: string,
+    subtitle: string,
+    kind: string,
+    is-pdf: bool,
+    is-favorite: bool,
+    is-trashed: bool,
+    spine-color: color,
+}
+
+export struct FolderItemData {
+    id: string,
+    name: string,
+    count: int,
+}
+
+export struct OpenTabData {
+    id: string,
+    title: string,
+    is-pdf: bool,
+    active: bool,
+}
+
+export struct PageThumbData {
+    index: int,
+    label: string,
+    is-pdf: bool,
+    bookmarked: bool,
+    thumb: image,
+}
+
+export struct OutlineRowData {
+    title: string,
+    page-index: int,
+    indent: int,
+}
+
+export struct SearchHitRowData {
+    page-index: int,
+    snippet: string,
+}

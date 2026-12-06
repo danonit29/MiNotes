@@ -1,0 +1,17 @@
+[package]
+name = "minote-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+minote-core = { workspace = true }
+crossbeam-channel = { workspace = true }
+raw-window-handle = { workspace = true }
+log = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }

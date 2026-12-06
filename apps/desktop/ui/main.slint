@@ -1,0 +1,1349 @@
+import { LineEdit, ScrollView, Slider, StandardButton, TextEdit } from "std-widgets.slint";
+import {
+    DocumentCardData,
+    FolderItemData,
+    OpenTabData,
+    OutlineRowData,
+    PageThumbData,
+    SearchHitRowData,
+    Theme,
+} from "theme.slint";
+
+component ToolBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 30px;
+    min-width: 34px;
+    border-radius: 6px;
+    background: active ? Theme.selection : (ta.has-hover && enabled ? Theme.hover : transparent);
+    border-width: active ? 1px : 0px;
+    border-color: Theme.accent;
+
+    Text {
+        text: root.label;
+        color: !root.enabled ? Theme.text-secondary : (root.active ? Theme.accent : Theme.text-primary);
+        font-size: 12px;
+        font-weight: root.active ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component SwatchBtn inherits Rectangle {
+    in property <color> swatch-color;
+    in property <bool> active: false;
+    callback clicked();
+
+    width: 22px;
+    height: 22px;
+    border-radius: 11px;
+    border-width: active ? 2px : 1px;
+    border-color: active ? Theme.text-primary : Theme.border;
+    background: transparent;
+
+    Rectangle {
+        x: 3px;
+        y: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.swatch-color;
+    }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "MiNote";
+    preferred-width: 1360px;
+    preferred-height: 860px;
+    min-width: 960px;
+    min-height: 620px;
+    background: Theme.app-bg;
+
+    // --- Global Navigation & Theme ---
+    in-out property <bool> is-dark: true;
+    in-out property <int> theme-mode-index: 1; // 0=System, 1=Dark, 2=Light
+    in-out property <bool> in-editor: false;
+    in-out property <bool> focus-mode: false;
+    in-out property <bool> sidebar-collapsed: false;
+    in-out property <bool> show-new-menu: false;
+    in-out property <bool> show-settings: false;
+    in-out property <bool> show-new-folder-dialog: false;
+    in-out property <string> new-folder-name: "";
+
+    // --- Library State (4-State Contract) ---
+    in-out property <string> library-status: "success"; // loading | empty | success | error
+    in-out property <string> library-error: "";
+    in-out property <string> library-filter: "all"; // all | favorites | trash | folder
+    in-out property <string> active-folder-id: "";
+    in-out property <string> library-title: "Documents";
+    in-out property <string> search-query: "";
+    in-out property <[DocumentCardData]> documents: [];
+    in-out property <[FolderItemData]> folders: [];
+
+    // --- Tabs & Editor State ---
+    in-out property <[OpenTabData]> open-tabs: [];
+    in-out property <string> active-doc-id: "";
+    in-out property <string> active-doc-title: "";
+    in-out property <bool> active-is-pdf: false;
+    in-out property <bool> active-is-text-doc: false;
+    in-out property <string> text-doc-body: "";
+    in-out property <string> status-message: "Ready";
+
+    // --- Toolbar & Tool State ---
+    in-out property <string> active-tool: "fountain";
+    in-out property <int> active-color-index: 1;
+    in-out property <float> stroke-width-px: 3.0;
+    in-out property <bool> can-undo: false;
+    in-out property <bool> can-redo: false;
+    in-out property <bool> ruler-visible: false;
+    in-out property <string> zoom-label: "100%";
+    in-out property <string> page-counter: "1 / 1";
+    in-out property <int> current-page-index: 0;
+    in-out property <int> page-count: 1;
+    in-out property <string> layout-mode: "continuous"; // continuous | single | two
+    in-out property <bool> show-page-gaps: true;
+    in-out property <string> reading-mode: "original"; // original | sepia | night
+
+    // --- Editor Sidebar ---
+    in-out property <bool> editor-sidebar-open: true;
+    in-out property <string> editor-sidebar-tab: "pages"; // pages | bookmarks | outline | search
+    in-out property <[PageThumbData]> page-thumbs: [];
+    in-out property <[OutlineRowData]> pdf-outline: [];
+    in-out property <string> pdf-search-query: "";
+    in-out property <[SearchHitRowData]> pdf-search-hits: [];
+
+    // --- Canvas & Live Text Overlay ---
+    in-out property <image> canvas-frame;
+    in-out property <float> canvas-width-px: 900.0;
+    in-out property <float> canvas-height-px: 640.0;
+    in-out property <bool> text-overlay-open: false;
+    in-out property <length> text-overlay-x: 100px;
+    in-out property <length> text-overlay-y: 100px;
+    in-out property <string> text-overlay-value: "";
+
+    // --- Settings & XP-Pen Calibration ---
+    in-out property <int> pen-backend-index: 0; // 0=Auto, 1=WindowsInk, 2=WinTab
+    in-out property <float> pressure-gamma: 1.0;
+    in-out property <bool> palm-rejection: true;
+    in-out property <bool> stroke-prediction: true;
+    in-out property <bool> windows-ink-available: true;
+    in-out property <bool> wintab-detected: false;
+    in-out property <string> live-pen-readout: "Pressure: 0% | Tilt: (0.00, 0.00) | Hover: No";
+
+    // --- Callbacks ---
+    callback toggle-theme();
+    callback set-theme-mode(int);
+    callback select-library-filter(string, string);
+    callback library-search-changed(string);
+    callback open-document(string);
+    callback close-tab(string);
+    callback switch-tab(string);
+    callback go-home();
+    callback create-new(string); // notebook | text | whiteboard | quick_note | image | folder | import
+    callback create-folder-confirm(string);
+    callback toggle-favorite(string);
+    callback move-to-trash(string);
+    callback restore-from-trash(string);
+    callback delete-forever(string);
+    callback export-doc-pdf(string);
+    callback export-doc-minote(string);
+    callback retry-load-library();
+
+    callback select-tool(string);
+    callback select-color(int);
+    callback set-stroke-width(float);
+    callback undo();
+    callback redo();
+    callback zoom-in();
+    callback zoom-out();
+    callback zoom-fit-width();
+    callback cycle-layout-mode();
+    callback toggle-page-gaps();
+    callback cycle-reading-mode();
+    callback insert-blank-page();
+    callback rotate-current-page();
+    callback go-to-page(int);
+    callback prev-page();
+    callback next-page();
+    callback toggle-bookmark(int);
+    callback pdf-search-submit(string);
+    callback merge-pdf-action();
+    callback split-pdf-action();
+    callback update-text-doc-body(string);
+    callback commit-text-overlay(string);
+
+    callback canvas-pointer-event(string, float, float, float); // kind: down|move|up|hover, x, y, pressure
+    callback canvas-scroll-event(float, float, bool, float, float); // dx, dy, ctrl, x, y
+    callback canvas-resized(float, float);
+
+    callback set-pen-backend(int);
+    callback set-pressure-gamma(float);
+    callback set-palm-rejection(bool);
+    callback set-stroke-prediction(bool);
+    callback pen-test-sample(float, float, float); // x, y, pressure
+
+    changed is-dark => { Theme.is-dark = root.is-dark; }
+    init => { Theme.is-dark = root.is-dark; }
+
+    VerticalLayout {
+        // ==================== TOP BAR (when in editor, shows Home + Tabs) ====================
+        if root.in-editor && !root.focus-mode : Rectangle {
+            height: 40px;
+            background: Theme.sidebar;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 8px;
+                alignment: start;
+
+                // Brand Badge + Home button
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    y: 7px;
+                    border-radius: 6px;
+                    background: Theme.accent;
+                    Text {
+                        text: "M";
+                        color: white;
+                        font-weight: 800;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea { clicked => { root.go-home(); } }
+                }
+
+                ToolBtn {
+                    y: 5px;
+                    label: "Home";
+                    clicked => { root.go-home(); }
+                }
+
+                // Multi-Document Tabs
+                for tab in root.open-tabs : Rectangle {
+                    y: 4px;
+                    height: 32px;
+                    min-width: 150px;
+                    max-width: 230px;
+                    border-radius: 7px;
+                    background: tab.active ? Theme.selection : Theme.surface;
+                    border-width: 1px;
+                    border-color: tab.active ? Theme.accent : Theme.border;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 6px;
+                        spacing: 6px;
+                        Text {
+                            text: (tab.is-pdf ? "[PDF] " : "") + tab.title;
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            font-weight: tab.active ? 600 : 400;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Rectangle {
+                            width: 18px;
+                            height: 18px;
+                            y: 7px;
+                            border-radius: 4px;
+                            background: close-ta.has-hover ? Theme.hover : transparent;
+                            Text {
+                                text: "x";
+                                color: Theme.text-secondary;
+                                font-size: 11px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            close-ta := TouchArea {
+                                clicked => { root.close-tab(tab.id); }
+                            }
+                        }
+                    }
+
+                    TouchArea {
+                        x: 0px;
+                        width: parent.width - 24px;
+                        clicked => { root.switch-tab(tab.id); }
+                    }
+                }
+
+                ToolBtn {
+                    y: 5px;
+                    label: "+";
+                    clicked => { root.create-new("notebook"); }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                Text {
+                    text: root.status-message;
+                    color: Theme.text-secondary;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                ToolBtn {
+                    y: 5px;
+                    label: root.is-dark ? "Light" : "Dark";
+                    clicked => { root.toggle-theme(); }
+                }
+
+                ToolBtn {
+                    y: 5px;
+                    label: "Settings";
+                    clicked => { root.show-settings = true; }
+                }
+            }
+        }
+
+        // ==================== LIBRARY VIEW ====================
+        if !root.in-editor : HorizontalLayout {
+            vertical-stretch: 1;
+
+            // Left Navigation Sidebar
+            Rectangle {
+                width: root.sidebar-collapsed ? 64px : 236px;
+                background: Theme.sidebar;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+
+                    // Brand Header
+                    HorizontalLayout {
+                        height: 36px;
+                        spacing: 10px;
+                        Rectangle {
+                            width: 30px;
+                            height: 30px;
+                            y: 3px;
+                            border-radius: 8px;
+                            background: Theme.accent;
+                            Text {
+                                text: "M";
+                                color: white;
+                                font-size: 17px;
+                                font-weight: 800;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        if !root.sidebar-collapsed : Text {
+                            text: "MiNote";
+                            color: Theme.text-primary;
+                            font-size: 18px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        ToolBtn {
+                            y: 3px;
+                            label: root.sidebar-collapsed ? ">>" : "<<";
+                            clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
+                        }
+                    }
+
+                    // Primary Nav Items
+                    Rectangle { height: 6px; }
+                    for item in [
+                        { id: "all", label: "Documents" },
+                        { id: "favorites", label: "Favorites" },
+                        { id: "trash", label: "Trash" },
+                    ] : Rectangle {
+                        height: 36px;
+                        border-radius: 8px;
+                        background: root.library-filter == item.id ? Theme.selection : (nav-ta.has-hover ? Theme.hover : transparent);
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            Text {
+                                text: root.sidebar-collapsed ? "" : item.label;
+                                color: root.library-filter == item.id ? Theme.accent : Theme.text-primary;
+                                font-size: 13px;
+                                font-weight: root.library-filter == item.id ? 600 : 500;
+                                vertical-alignment: center;
+                            }
+                        }
+                        nav-ta := TouchArea {
+                            clicked => { root.select-library-filter(item.id, ""); }
+                        }
+                    }
+
+                    // Folders Section
+                    Rectangle { height: 8px; }
+                    if !root.sidebar-collapsed : HorizontalLayout {
+                        height: 24px;
+                        Text {
+                            text: "Folders";
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        ToolBtn {
+                            label: "+";
+                            clicked => { root.show-new-folder-dialog = true; }
+                        }
+                    }
+
+                    if !root.sidebar-collapsed : ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 4px;
+                            for f in root.folders : Rectangle {
+                                height: 32px;
+                                border-radius: 7px;
+                                background: (root.library-filter == "folder" && root.active-folder-id == f.id) ? Theme.selection : (fta.has-hover ? Theme.hover : transparent);
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+                                    Rectangle {
+                                        width: 10px;
+                                        height: 10px;
+                                        y: 11px;
+                                        border-radius: 2px;
+                                        background: Theme.folder-yellow;
+                                    }
+                                    Text {
+                                        text: f.name;
+                                        color: Theme.text-primary;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: f.count;
+                                        color: Theme.text-secondary;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                fta := TouchArea {
+                                    clicked => { root.select-library-filter("folder", f.id); }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.sidebar-collapsed : Rectangle { vertical-stretch: 1; }
+
+                    // Bottom Settings + Theme Toggle
+                    Rectangle { height: 1px; background: Theme.border; }
+                    HorizontalLayout {
+                        height: 36px;
+                        spacing: 8px;
+                        ToolBtn {
+                            horizontal-stretch: 1;
+                            label: root.sidebar-collapsed ? "Set" : "Settings";
+                            clicked => { root.show-settings = true; }
+                        }
+                        ToolBtn {
+                            label: root.is-dark ? "Sun" : "Moon";
+                            clicked => { root.toggle-theme(); }
+                        }
+                    }
+                }
+            }
+
+            // Right Documents Area
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.app-bg;
+
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 18px;
+
+                    // Header Row
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: root.library-title;
+                            color: Theme.text-primary;
+                            font-size: 26px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Rectangle {
+                            width: 116px;
+                            height: 36px;
+                            border-radius: 8px;
+                            background: Theme.accent;
+                            Text {
+                                text: "+ New  v";
+                                color: white;
+                                font-size: 13px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                clicked => { root.show-new-menu = !root.show-new-menu; }
+                            }
+                        }
+                    }
+
+                    // Search Bar
+                    Rectangle {
+                        height: 40px;
+                        border-radius: 10px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            Text {
+                                text: "Search:";
+                                color: Theme.text-secondary;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                placeholder-text: "Search documents, notes, PDF text... (Ctrl+K)";
+                                text <=> root.search-query;
+                                edited(txt) => { root.library-search-changed(txt); }
+                            }
+                        }
+                    }
+
+                    // 4-State UI Body
+                    if root.library-status == "loading" : Rectangle {
+                        vertical-stretch: 1;
+                        Text {
+                            text: "Loading library...";
+                            color: Theme.text-secondary;
+                            font-size: 14px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.library-status == "error" : Rectangle {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            Text {
+                                text: "Failed to load documents: " + root.library-error;
+                                color: Theme.accent;
+                                horizontal-alignment: center;
+                            }
+                            ToolBtn {
+                                label: "Retry";
+                                clicked => { root.retry-load-library(); }
+                            }
+                        }
+                    }
+
+                    if root.library-status == "empty" : Rectangle {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            Text {
+                                text: "No documents in this view yet.";
+                                color: Theme.text-secondary;
+                                font-size: 15px;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "Click '+ New' to create a Notebook, Whiteboard, or Import PDF.";
+                                color: Theme.text-secondary;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.library-status == "success" : ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 14px;
+                            alignment: start;
+
+                            // Document Cards (wrapped rows via clean 4-column chunks or list)
+                            for doc in root.documents : Rectangle {
+                                height: 92px;
+                                border-radius: 10px;
+                                background: Theme.surface;
+                                border-width: 1px;
+                                border-color: card-ta.has-hover ? Theme.accent : Theme.border;
+
+                                HorizontalLayout {
+                                    padding: 12px;
+                                    spacing: 14px;
+
+                                    // Notebook Cover Thumbnail with colored spine
+                                    Rectangle {
+                                        width: 56px;
+                                        height: 68px;
+                                        border-radius: 6px;
+                                        background: doc.is-pdf ? #244C7E : #F6F7FB;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+
+                                        Rectangle {
+                                            x: 0px;
+                                            y: 0px;
+                                            width: 8px;
+                                            height: parent.height;
+                                            border-radius: 3px;
+                                            background: doc.spine-color;
+                                        }
+
+                                        if doc.is-pdf : Rectangle {
+                                            x: 24px;
+                                            y: 4px;
+                                            width: 28px;
+                                            height: 14px;
+                                            border-radius: 3px;
+                                            background: Theme.accent;
+                                            Text {
+                                                text: "PDF";
+                                                color: white;
+                                                font-size: 9px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        if !doc.is-pdf : Text {
+                                            x: 10px;
+                                            width: 42px;
+                                            text: doc.kind;
+                                            color: #333338;
+                                            font-size: 9px;
+                                            font-weight: 600;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 4px;
+                                        Text {
+                                            text: doc.title;
+                                            color: Theme.text-primary;
+                                            font-size: 15px;
+                                            font-weight: 600;
+                                        }
+                                        Text {
+                                            text: doc.subtitle;
+                                            color: Theme.text-secondary;
+                                            font-size: 12px;
+                                        }
+                                    }
+
+                                    // Quick Card Actions
+                                    HorizontalLayout {
+                                        y: 18px;
+                                        height: 32px;
+                                        spacing: 6px;
+                                        ToolBtn {
+                                            label: doc.is-favorite ? "Unstar" : "Star";
+                                            active: doc.is-favorite;
+                                            clicked => { root.toggle-favorite(doc.id); }
+                                        }
+                                        ToolBtn {
+                                            label: "PDF";
+                                            clicked => { root.export-doc-pdf(doc.id); }
+                                        }
+                                        ToolBtn {
+                                            label: ".minote";
+                                            clicked => { root.export-doc-minote(doc.id); }
+                                        }
+                                        if !doc.is-trashed : ToolBtn {
+                                            label: "Trash";
+                                            clicked => { root.move-to-trash(doc.id); }
+                                        }
+                                        if doc.is-trashed : ToolBtn {
+                                            label: "Restore";
+                                            clicked => { root.restore-from-trash(doc.id); }
+                                        }
+                                        if doc.is-trashed : ToolBtn {
+                                            label: "Delete";
+                                            clicked => { root.delete-forever(doc.id); }
+                                        }
+                                    }
+                                }
+
+                                card-ta := TouchArea {
+                                    x: 0px;
+                                    width: parent.width - 280px;
+                                    clicked => { root.open-document(doc.id); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Floating "+ New" 7-Item Menu
+                if root.show-new-menu : Rectangle {
+                    x: parent.width - 246px;
+                    y: 66px;
+                    width: 222px;
+                    height: 274px;
+                    border-radius: 10px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    drop-shadow-blur: 16px;
+                    drop-shadow-color: #00000060;
+
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 3px;
+                        for entry in [
+                            { id: "notebook", label: "Notebook", badge: "" },
+                            { id: "text", label: "Text Document", badge: "BETA" },
+                            { id: "whiteboard", label: "Whiteboard", badge: "NEW" },
+                            { id: "quick_note", label: "Quick note", badge: "" },
+                            { id: "image", label: "Image", badge: "" },
+                            { id: "folder", label: "Folder", badge: "" },
+                            { id: "import", label: "Import PDF / .minote", badge: "" },
+                        ] : Rectangle {
+                            height: 34px;
+                            border-radius: 6px;
+                            background: mta.has-hover ? Theme.hover : transparent;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text {
+                                    text: entry.label;
+                                    color: Theme.text-primary;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                if entry.badge != "" : Rectangle {
+                                    y: 8px;
+                                    width: 42px;
+                                    height: 18px;
+                                    border-radius: 4px;
+                                    background: Theme.selection;
+                                    Text {
+                                        text: entry.badge;
+                                        color: Theme.accent;
+                                        font-size: 9px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            mta := TouchArea {
+                                clicked => {
+                                    root.show-new-menu = false;
+                                    root.create-new(entry.id);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== UNIFIED EDITOR SHELL ====================
+        if root.in-editor : VerticalLayout {
+            vertical-stretch: 1;
+
+            // Main Toolbar
+            if !root.focus-mode : Rectangle {
+                height: 44px;
+                background: Theme.sidebar;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 4px;
+                    alignment: start;
+
+                    ToolBtn {
+                        y: 7px;
+                        label: "Panel";
+                        active: root.editor-sidebar-open;
+                        clicked => { root.editor-sidebar-open = !root.editor-sidebar-open; }
+                    }
+                    ToolBtn { y: 7px; label: "Undo"; enabled: root.can-undo; clicked => { root.undo(); } }
+                    ToolBtn { y: 7px; label: "Redo"; enabled: root.can-redo; clicked => { root.redo(); } }
+
+                    Rectangle { width: 1px; height: 24px; y: 10px; background: Theme.border; }
+
+                    // 15 Writing & Study Tools
+                    for tl in [
+                        { id: "hand", label: "Hand" },
+                        { id: "fountain", label: "Fountain" },
+                        { id: "ballpoint", label: "Ball" },
+                        { id: "pencil", label: "Pencil" },
+                        { id: "brush", label: "Brush" },
+                        { id: "highlighter", label: "HiLite" },
+                        { id: "partial_eraser", label: "Erase" },
+                        { id: "lasso", label: "Lasso" },
+                        { id: "smart_shape", label: "Shape" },
+                        { id: "ruler", label: "Ruler" },
+                        { id: "tape", label: "Tape" },
+                        { id: "laser", label: "Laser" },
+                        { id: "text", label: "Text" },
+                    ] : ToolBtn {
+                        y: 7px;
+                        label: tl.label;
+                        active: root.active-tool == tl.id || (tl.id == "ruler" && root.ruler-visible);
+                        clicked => { root.select-tool(tl.id); }
+                    }
+
+                    Rectangle { width: 1px; height: 24px; y: 10px; background: Theme.border; }
+
+                    // Color Palette
+                    SwatchBtn { y: 11px; swatch-color: #161618; active: root.active-color-index == 0; clicked => { root.select-color(0); } }
+                    SwatchBtn { y: 11px; swatch-color: #D33240; active: root.active-color-index == 1; clicked => { root.select-color(1); } }
+                    SwatchBtn { y: 11px; swatch-color: #2563EB; active: root.active-color-index == 2; clicked => { root.select-color(2); } }
+                    SwatchBtn { y: 11px; swatch-color: #16A34A; active: root.active-color-index == 3; clicked => { root.select-color(3); } }
+                    SwatchBtn { y: 11px; swatch-color: #FACC15; active: root.active-color-index == 4; clicked => { root.select-color(4); } }
+                    SwatchBtn { y: 11px; swatch-color: #9333EA; active: root.active-color-index == 5; clicked => { root.select-color(5); } }
+
+                    Rectangle { width: 1px; height: 24px; y: 10px; background: Theme.border; }
+
+                    ToolBtn {
+                        y: 7px;
+                        label: root.stroke-width-px == 1.5 ? "1.5px" : (root.stroke-width-px == 3.0 ? "3px" : (root.stroke-width-px == 5.5 ? "5.5px" : "9px"));
+                        clicked => {
+                            if (root.stroke-width-px < 2.0) { root.set-stroke-width(3.0); }
+                            else if (root.stroke-width-px < 4.0) { root.set-stroke-width(5.5); }
+                            else if (root.stroke-width-px < 7.0) { root.set-stroke-width(9.0); }
+                            else { root.set-stroke-width(1.5); }
+                        }
+                    }
+
+                    ToolBtn { y: 7px; label: "+Page"; clicked => { root.insert-blank-page(); } }
+                    if root.active-is-pdf : ToolBtn { y: 7px; label: "Rot"; clicked => { root.rotate-current-page(); } }
+                    if root.active-is-pdf : ToolBtn {
+                        y: 7px;
+                        label: root.reading-mode == "original" ? "Orig" : (root.reading-mode == "sepia" ? "Sepia" : "Night");
+                        clicked => { root.cycle-reading-mode(); }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    ToolBtn {
+                        y: 7px;
+                        label: root.layout-mode == "continuous" ? "Cont" : (root.layout-mode == "single" ? "1-Pg" : "2-Pg");
+                        clicked => { root.cycle-layout-mode(); }
+                    }
+                    ToolBtn {
+                        y: 7px;
+                        label: root.show-page-gaps ? "Gaps" : "Join";
+                        clicked => { root.toggle-page-gaps(); }
+                    }
+                    ToolBtn { y: 7px; label: "-"; clicked => { root.zoom-out(); } }
+                    ToolBtn { y: 7px; label: root.zoom-label; clicked => { root.zoom-fit-width(); } }
+                    ToolBtn { y: 7px; label: "+"; clicked => { root.zoom-in(); } }
+                    ToolBtn { y: 7px; label: "ExpPDF"; clicked => { root.export-doc-pdf(root.active-doc-id); } }
+                    ToolBtn {
+                        y: 7px;
+                        label: "Focus";
+                        active: root.focus-mode;
+                        clicked => { root.focus-mode = !root.focus-mode; }
+                    }
+                }
+            }
+
+            // Editor Main Body: Left Sidebar + Document Canvas
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                if root.editor-sidebar-open && !root.focus-mode && !root.active-is-text-doc : Rectangle {
+                    width: 240px;
+                    background: Theme.sidebar;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        // Top Sidebar Mode Tabs
+                        Rectangle {
+                            height: 36px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            HorizontalLayout {
+                                padding: 4px;
+                                spacing: 4px;
+                                ToolBtn { horizontal-stretch: 1; label: "Pages"; active: root.editor-sidebar-tab == "pages"; clicked => { root.editor-sidebar-tab = "pages"; } }
+                                ToolBtn { horizontal-stretch: 1; label: "Mark"; active: root.editor-sidebar-tab == "bookmarks"; clicked => { root.editor-sidebar-tab = "bookmarks"; } }
+                                if root.active-is-pdf : ToolBtn { horizontal-stretch: 1; label: "TOC"; active: root.editor-sidebar-tab == "outline"; clicked => { root.editor-sidebar-tab = "outline"; } }
+                                if root.active-is-pdf : ToolBtn { horizontal-stretch: 1; label: "Find"; active: root.editor-sidebar-tab == "search"; clicked => { root.editor-sidebar-tab = "search"; } }
+                            }
+                        }
+
+                        // Pages Thumbnail Strip
+                        if root.editor-sidebar-tab == "pages" || root.editor-sidebar-tab == "bookmarks" : ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 10px;
+                                for pg in root.page-thumbs : Rectangle {
+                                    if root.editor-sidebar-tab == "pages" || pg.bookmarked : Rectangle {
+                                        height: 158px;
+                                        border-radius: 8px;
+                                        background: pg.index == root.current-page-index ? Theme.selection : Theme.surface;
+                                        border-width: pg.index == root.current-page-index ? 2px : 1px;
+                                        border-color: pg.index == root.current-page-index ? Theme.accent : Theme.border;
+
+                                        VerticalLayout {
+                                            padding: 6px;
+                                            spacing: 4px;
+                                            Image {
+                                                vertical-stretch: 1;
+                                                source: pg.thumb;
+                                                image-fit: contain;
+                                            }
+                                            HorizontalLayout {
+                                                height: 20px;
+                                                Text {
+                                                    text: pg.label;
+                                                    color: Theme.text-primary;
+                                                    font-size: 11px;
+                                                    horizontal-stretch: 1;
+                                                    vertical-alignment: center;
+                                                }
+                                                ToolBtn {
+                                                    label: pg.bookmarked ? "*" : "o";
+                                                    active: pg.bookmarked;
+                                                    clicked => { root.toggle-bookmark(pg.index); }
+                                                }
+                                            }
+                                        }
+                                        TouchArea {
+                                            x: 0px;
+                                            width: parent.width - 40px;
+                                            clicked => { root.go-to-page(pg.index); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // PDF Outline Tree
+                        if root.editor-sidebar-tab == "outline" : ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                if root.pdf-outline.length == 0 : Text {
+                                    text: "No PDF outline found.";
+                                    color: Theme.text-secondary;
+                                    font-size: 12px;
+                                }
+                                for item in root.pdf-outline : Rectangle {
+                                    height: 32px;
+                                    border-radius: 6px;
+                                    background: ota.has-hover ? Theme.hover : transparent;
+                                    HorizontalLayout {
+                                        padding-left: 8px + item.indent * 12px;
+                                        padding-right: 8px;
+                                        Text {
+                                            text: item.title;
+                                            color: Theme.text-primary;
+                                            font-size: 12px;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    ota := TouchArea {
+                                        clicked => {
+                                            if (item.page-index >= 0) {
+                                                root.go-to-page(item.page-index);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // PDF Text Search Panel
+                        if root.editor-sidebar-tab == "search" : VerticalLayout {
+                            vertical-stretch: 1;
+                            padding: 8px;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                LineEdit {
+                                    horizontal-stretch: 1;
+                                    placeholder-text: "Search PDF text...";
+                                    text <=> root.pdf-search-query;
+                                    accepted(txt) => { root.pdf-search-submit(txt); }
+                                }
+                                ToolBtn {
+                                    label: "Go";
+                                    clicked => { root.pdf-search-submit(root.pdf-search-query); }
+                                }
+                            }
+                            if root.active-is-pdf : HorizontalLayout {
+                                spacing: 4px;
+                                ToolBtn { horizontal-stretch: 1; label: "Merge PDF"; clicked => { root.merge-pdf-action(); } }
+                                ToolBtn { horizontal-stretch: 1; label: "Split PDF"; clicked => { root.split-pdf-action(); } }
+                            }
+                            ScrollView {
+                                vertical-stretch: 1;
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    for hit in root.pdf-search-hits : Rectangle {
+                                        height: 44px;
+                                        border-radius: 6px;
+                                        background: Theme.surface;
+                                        border-width: 1px;
+                                        border-color: hta.has-hover ? Theme.accent : Theme.border;
+                                        VerticalLayout {
+                                            padding: 6px;
+                                            Text {
+                                                text: "Page " + (hit.page-index + 1);
+                                                color: Theme.accent;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: hit.snippet;
+                                                color: Theme.text-primary;
+                                                font-size: 11px;
+                                                overflow: elide;
+                                            }
+                                        }
+                                        hta := TouchArea {
+                                            clicked => { root.go-to-page(hit.page-index); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Bottom Page Navigation Footer
+                        Rectangle {
+                            height: 36px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                ToolBtn { label: "<"; clicked => { root.prev-page(); } }
+                                Text {
+                                    text: root.page-counter;
+                                    color: Theme.text-primary;
+                                    font-size: 12px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                ToolBtn { label: ">"; clicked => { root.next-page(); } }
+                            }
+                        }
+                    }
+                }
+
+                // Document Canvas or Rich Text Document Area
+                if root.active-is-text-doc : Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.app-bg;
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 12px;
+                        Text {
+                            text: root.active-doc-title + " (Text Document BETA - Full IME Support)";
+                            color: Theme.text-secondary;
+                            font-size: 13px;
+                        }
+                        TextEdit {
+                            vertical-stretch: 1;
+                            text <=> root.text-doc-body;
+                            edited(txt) => { root.update-text-doc-body(txt); }
+                        }
+                    }
+                }
+
+                if !root.active-is-text-doc : Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.app-bg;
+                    clip: true;
+
+                    canvas-img := Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.canvas-frame;
+                        image-fit: fill;
+                    }
+
+                    canvas-ta := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down) {
+                                root.canvas-pointer-event("down", self.mouse-x / 1px, self.mouse-y / 1px, 0.72);
+                            } else if (event.kind == PointerEventKind.move) {
+                                if (self.pressed) {
+                                    root.canvas-pointer-event("move", self.mouse-x / 1px, self.mouse-y / 1px, 0.72);
+                                } else {
+                                    root.canvas-pointer-event("hover", self.mouse-x / 1px, self.mouse-y / 1px, 0.0);
+                                }
+                            } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                                root.canvas-pointer-event("up", self.mouse-x / 1px, self.mouse-y / 1px, 0.0);
+                            }
+                        }
+
+                        scroll-event(event) => {
+                            root.canvas-scroll-event(
+                                event.delta-x / 1px,
+                                event.delta-y / 1px,
+                                event.modifiers.control,
+                                self.mouse-x / 1px,
+                                self.mouse-y / 1px
+                            );
+                            return accept;
+                        }
+                    }
+
+                    // Exit Focus Mode floating button
+                    if root.focus-mode : ToolBtn {
+                        x: parent.width - 96px;
+                        y: 12px;
+                        label: "Exit Focus";
+                        active: true;
+                        clicked => { root.focus-mode = false; }
+                    }
+
+                    // Hybrid IME Text Tool Overlay (Native Vietnamese IME support!)
+                    if root.text-overlay-open : Rectangle {
+                        x: root.text-overlay-x;
+                        y: root.text-overlay-y;
+                        width: 260px;
+                        height: 38px;
+                        border-radius: 6px;
+                        background: white;
+                        border-width: 2px;
+                        border-color: Theme.accent;
+                        HorizontalLayout {
+                            padding: 4px;
+                            spacing: 4px;
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                placeholder-text: "Type text (IME)...";
+                                text <=> root.text-overlay-value;
+                                accepted(txt) => { root.commit-text-overlay(txt); }
+                            }
+                            ToolBtn {
+                                label: "OK";
+                                active: true;
+                                clicked => { root.commit-text-overlay(root.text-overlay-value); }
+                            }
+                        }
+                    }
+
+                    // Notify Rust when canvas dimensions change
+                    changed width => {
+                        root.canvas-width-px = self.width / 1px;
+                        root.canvas-resized(self.width / 1px, self.height / 1px);
+                    }
+                    changed height => {
+                        root.canvas-height-px = self.height / 1px;
+                        root.canvas-resized(self.width / 1px, self.height / 1px);
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== NEW FOLDER DIALOG ====================
+    if root.show-new-folder-dialog : Rectangle {
+        background: #00000080;
+        TouchArea { }
+        Rectangle {
+            width: 360px;
+            height: 165px;
+            border-radius: 12px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                Text {
+                    text: "Create New Folder";
+                    color: Theme.text-primary;
+                    font-size: 16px;
+                    font-weight: 700;
+                }
+                LineEdit {
+                    placeholder-text: "Folder name...";
+                    text <=> root.new-folder-name;
+                    accepted(txt) => {
+                        root.show-new-folder-dialog = false;
+                        root.create-folder-confirm(txt);
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    ToolBtn { label: "Cancel"; clicked => { root.show-new-folder-dialog = false; } }
+                    ToolBtn {
+                        label: "Create";
+                        active: true;
+                        clicked => {
+                            root.show-new-folder-dialog = false;
+                            root.create-folder-confirm(root.new-folder-name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== SETTINGS & XP-PEN CALIBRATION MODAL ====================
+    if root.show-settings : Rectangle {
+        background: #00000088;
+        TouchArea { }
+        Rectangle {
+            width: 620px;
+            height: 500px;
+            border-radius: 14px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    Text {
+                        text: "MiNote Settings & XP-Pen Calibration";
+                        color: Theme.text-primary;
+                        font-size: 18px;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
+                    }
+                    ToolBtn { label: "Close"; active: true; clicked => { root.show-settings = false; } }
+                }
+
+                Rectangle { height: 1px; background: Theme.border; }
+
+                // Theme Engine Mode
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "Theme Mode:"; color: Theme.text-primary; font-size: 13px; width: 150px; vertical-alignment: center; }
+                    ToolBtn { label: "System"; active: root.theme-mode-index == 0; clicked => { root.set-theme-mode(0); } }
+                    ToolBtn { label: "Dark"; active: root.theme-mode-index == 1; clicked => { root.set-theme-mode(1); } }
+                    ToolBtn { label: "Light"; active: root.theme-mode-index == 2; clicked => { root.set-theme-mode(2); } }
+                }
+
+                // XP-Pen Backend Selection
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "Pen Input Backend:"; color: Theme.text-primary; font-size: 13px; width: 150px; vertical-alignment: center; }
+                    ToolBtn { label: "Auto"; active: root.pen-backend-index == 0; clicked => { root.set-pen-backend(0); } }
+                    ToolBtn { label: "Windows Ink"; active: root.pen-backend-index == 1; clicked => { root.set-pen-backend(1); } }
+                    ToolBtn { label: "WinTab"; active: root.pen-backend-index == 2; clicked => { root.set-pen-backend(2); } }
+                }
+
+                Text {
+                    text: "Detected Hardware APIs -> Windows Ink: " + (root.windows-ink-available ? "Ready" : "Unavailable")
+                        + " | WinTab Driver: " + (root.wintab-detected ? "Detected (Wintab32.dll)" : "Not installed");
+                    color: Theme.text-secondary;
+                    font-size: 12px;
+                }
+
+                // Pressure Curve Gamma
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "Pressure Curve Gamma:"; color: Theme.text-primary; font-size: 13px; width: 150px; vertical-alignment: center; }
+                    Slider {
+                        horizontal-stretch: 1;
+                        minimum: 0.4;
+                        maximum: 2.2;
+                        value <=> root.pressure-gamma;
+                        changed(v) => { root.set-pressure-gamma(v); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "Ink Pipeline Flags:"; color: Theme.text-primary; font-size: 13px; width: 150px; vertical-alignment: center; }
+                    ToolBtn {
+                        label: root.palm-rejection ? "Palm Rejection: ON" : "Palm Rejection: OFF";
+                        active: root.palm-rejection;
+                        clicked => { root.set-palm-rejection(!root.palm-rejection); }
+                    }
+                    ToolBtn {
+                        label: root.stroke-prediction ? "Stroke Prediction: ON" : "Stroke Prediction: OFF";
+                        active: root.stroke-prediction;
+                        clicked => { root.set-stroke-prediction(!root.stroke-prediction); }
+                    }
+                }
+
+                // Live Pen Pressure Test Pad
+                Text {
+                    text: "XP-Pen Live Pressure & Tilt Test Pad";
+                    color: Theme.text-primary;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 10px;
+                    background: Theme.app-bg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding: 12px;
+                        Text {
+                            text: root.live-pen-readout;
+                            color: Theme.accent;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: "Draw or hover with your XP-Pen stylus here (or drag mouse) to inspect live pressure & curve response.";
+                            color: Theme.text-secondary;
+                            font-size: 11px;
+                        }
+                    }
+                    TouchArea {
+                        pointer-event(ev) => {
+                            if (self.pressed) {
+                                root.pen-test-sample(self.mouse-x / 1px, self.mouse-y / 1px, 0.65);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

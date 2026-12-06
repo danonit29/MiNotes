@@ -1,0 +1,19 @@
+[package]
+name = "minote-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+minote-core = { workspace = true }
+minote-pdf = { workspace = true }
+glam = { workspace = true }
+kurbo = { workspace = true }
+rstar = { workspace = true }
+serde = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+thiserror = { workspace = true }

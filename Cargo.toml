@@ -1,0 +1,72 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/minote-core",
+    "crates/minote-pdf",
+    "crates/minote-engine",
+    "crates/minote-storage",
+    "crates/minote-graphics",
+    "crates/minote-platform",
+    "apps/desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+minote-core = { path = "crates/minote-core" }
+minote-pdf = { path = "crates/minote-pdf" }
+minote-engine = { path = "crates/minote-engine" }
+minote-storage = { path = "crates/minote-storage" }
+minote-graphics = { path = "crates/minote-graphics" }
+minote-platform = { path = "crates/minote-platform" }
+
+glam = "0.29"
+kurbo = "0.13"
+rstar = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+log = "0.4"
+env_logger = "0.11"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde", "clock"] }
+hayro = "0.9.0"
+lopdf = "0.48.0"
+memmap2 = "0.9"
+tiny-skia = "0.12.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+zstd = "0.13"
+crc32fast = "1.4"
+crossbeam-channel = "0.5"
+rfd = "0.15"
+slint = { version = "1.19.1", features = ["raw-window-handle-06"] }
+slint-build = "1.19.1"
+raw-window-handle = "0.6"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_UI_Input_Pointer",
+    "Win32_UI_HiDpi",
+    "Win32_System_LibraryLoader",
+] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

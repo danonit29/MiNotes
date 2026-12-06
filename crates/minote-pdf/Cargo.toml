@@ -1,0 +1,19 @@
+[package]
+name = "minote-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+minote-core = { workspace = true }
+hayro = { workspace = true }
+kurbo = { workspace = true }
+lopdf = { workspace = true }
+memmap2 = { workspace = true }
+crossbeam-channel = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+log = { workspace = true }
