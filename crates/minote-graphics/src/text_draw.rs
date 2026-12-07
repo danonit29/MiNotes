@@ -1,9 +1,219 @@
-use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
+use std::sync::OnceLock;
+
+use skrifa::{
+    FontRef, MetadataProvider,
+    instance::{LocationRef, Size},
+    outline::{DrawSettings, OutlinePen},
+};
+use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
 
 use minote_core::ColorRgba;
 
-/// Compact built-in 5x7 crisp bitmap font renderer for canvas `TextObject` labels.
+struct FontStore {
+    handwriting: Option<Vec<u8>>,
+    sans: Option<Vec<u8>>,
+}
+
+static FONTS: OnceLock<FontStore> = OnceLock::new();
+
+fn font_store() -> &'static FontStore {
+    FONTS.get_or_init(|| FontStore {
+        handwriting: std::fs::read(r"C:\Windows\Fonts\segoepr.ttf")
+            .or_else(|_| std::fs::read(r"C:\Windows\Fonts\segoeui.ttf"))
+            .ok(),
+        sans: std::fs::read(r"C:\Windows\Fonts\segoeui.ttf").ok(),
+    })
+}
+
+struct TinySkiaPen {
+    pb: PathBuilder,
+    ox: f32,
+    oy: f32,
+}
+
+impl OutlinePen for TinySkiaPen {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.pb.move_to(self.ox + x, self.oy - y);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.pb.line_to(self.ox + x, self.oy - y);
+    }
+
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        self.pb
+            .quad_to(self.ox + cx0, self.oy - cy0, self.ox + x, self.oy - y);
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        self.pb.cubic_to(
+            self.ox + cx0,
+            self.oy - cy0,
+            self.ox + cx1,
+            self.oy - cy1,
+            self.ox + x,
+            self.oy - y,
+        );
+    }
+
+    fn close(&mut self) {
+        self.pb.close();
+    }
+}
+
+/// Renders anti-aliased TrueType vector text (with word wrap), falling back to 5x7 bitmap glyphs.
 pub fn draw_text_block(
+    pixmap: &mut Pixmap,
+    x_px: f32,
+    y_px: f32,
+    max_w_px: f32,
+    text: &str,
+    color: ColorRgba,
+    font_size_px: f32,
+) {
+    let store = font_store();
+    let primary_bytes = store.handwriting.as_deref().or(store.sans.as_deref());
+    if let Some(bytes) = primary_bytes
+        && let Ok(font) = FontRef::new(bytes)
+    {
+        let fallback_font = store
+            .sans
+            .as_deref()
+            .and_then(|b| FontRef::new(b).ok());
+        draw_truetype_block(
+            pixmap,
+            &font,
+            fallback_font.as_ref(),
+            x_px,
+            y_px,
+            max_w_px,
+            text,
+            color,
+            font_size_px,
+        );
+        return;
+    }
+
+    draw_bitmap_fallback(pixmap, x_px, y_px, max_w_px, text, color, font_size_px);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_truetype_block(
+    pixmap: &mut Pixmap,
+    font: &FontRef<'_>,
+    fallback: Option<&FontRef<'_>>,
+    x_px: f32,
+    y_px: f32,
+    max_w_px: f32,
+    text: &str,
+    color: ColorRgba,
+    font_size_px: f32,
+) {
+    let size_px = font_size_px.clamp(6.0, 96.0);
+    let size = Size::new(size_px);
+    let loc = LocationRef::default();
+    let metrics = font.metrics(size, loc);
+    let line_h = (metrics.ascent - metrics.descent + metrics.leading)
+        .max(size_px * 1.25);
+    let ascent = if metrics.ascent > 0.0 {
+        metrics.ascent
+    } else {
+        size_px * 0.85
+    };
+
+    let mut paint = Paint::default();
+    paint.set_color(Color::from_rgba8(color.r, color.g, color.b, color.a));
+    paint.anti_alias = true;
+
+    let wrap_w = max_w_px.max(40.0);
+    let mut cy = y_px + ascent;
+
+    for raw_line in text.split('\n') {
+        let mut cx = x_px;
+        let words: Vec<&str> = raw_line.split(' ').collect();
+        for (wi, word) in words.iter().enumerate() {
+            let word_w = measure_word_width(font, fallback, size, loc, word);
+            if wi > 0 {
+                let space_w = glyph_advance(font, fallback, size, loc, ' ');
+                if cx + space_w + word_w > x_px + wrap_w {
+                    cx = x_px;
+                    cy += line_h;
+                } else {
+                    cx += space_w;
+                }
+            }
+            for ch in word.chars() {
+                let (active_font, gid) = resolve_glyph(font, fallback, ch);
+                let adv = active_font
+                    .glyph_metrics(size, loc)
+                    .advance_width(gid)
+                    .unwrap_or(size_px * 0.45);
+                if let Some(glyph) = active_font.outline_glyphs().get(gid) {
+                    let mut pen = TinySkiaPen {
+                        pb: PathBuilder::new(),
+                        ox: cx,
+                        oy: cy,
+                    };
+                    let _ = glyph.draw(DrawSettings::unhinted(size, loc), &mut pen);
+                    if let Some(path) = pen.pb.finish() {
+                        pixmap.fill_path(
+                            &path,
+                            &paint,
+                            FillRule::Winding,
+                            Transform::identity(),
+                            None,
+                        );
+                    }
+                }
+                cx += adv;
+            }
+        }
+        cy += line_h;
+    }
+}
+
+fn resolve_glyph<'a>(
+    font: &'a FontRef<'a>,
+    fallback: Option<&'a FontRef<'a>>,
+    ch: char,
+) -> (&'a FontRef<'a>, skrifa::GlyphId) {
+    if let Some(gid) = font.charmap().map(ch) {
+        return (font, gid);
+    }
+    if let Some(fb) = fallback
+        && let Some(gid) = fb.charmap().map(ch)
+    {
+        return (fb, gid);
+    }
+    (font, skrifa::GlyphId::NOTDEF)
+}
+
+fn glyph_advance(
+    font: &FontRef<'_>,
+    fallback: Option<&FontRef<'_>>,
+    size: Size,
+    loc: LocationRef<'_>,
+    ch: char,
+) -> f32 {
+    let (f, gid) = resolve_glyph(font, fallback, ch);
+    f.glyph_metrics(size, loc)
+        .advance_width(gid)
+        .unwrap_or(size.ppem().unwrap_or(14.0) * 0.35)
+}
+
+fn measure_word_width(
+    font: &FontRef<'_>,
+    fallback: Option<&FontRef<'_>>,
+    size: Size,
+    loc: LocationRef<'_>,
+    word: &str,
+) -> f32 {
+    word.chars()
+        .map(|ch| glyph_advance(font, fallback, size, loc, ch))
+        .sum()
+}
+
+fn draw_bitmap_fallback(
     pixmap: &mut Pixmap,
     x_px: f32,
     y_px: f32,

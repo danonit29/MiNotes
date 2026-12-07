@@ -650,6 +650,13 @@ impl MiNoteEngineHandle {
                 return;
             };
             let mut viewport = ViewportEngine::default();
+            if doc
+                .pages
+                .first()
+                .is_some_and(|p| p.width_pt > p.height_pt)
+            {
+                viewport.fit = ZoomFit::FitPage;
+            }
             viewport.set_viewport_size(&doc.pages, self.last_canvas_w, self.last_canvas_h);
             if let Ok(Some(saved_pos)) = self.workspace.db.load_reading_position(doc_id) {
                 viewport.go_to_page(&doc.pages, saved_pos.page_index, false);
@@ -1342,7 +1349,7 @@ impl MiNoteEngineHandle {
     }
 
     fn snapshot_json(&self) -> String {
-        let folders = self
+        let mut folders: Vec<FolderDto> = self
             .workspace
             .db
             .list_folders()
@@ -1354,7 +1361,14 @@ impl MiNoteEngineHandle {
                 count: f.item_count,
             })
             .collect();
+        folders.sort_by_key(|f| match f.name.as_str() {
+            "Mathematics" => (0, f.name.clone()),
+            "Physics" => (1, f.name.clone()),
+            "Personal" => (2, f.name.clone()),
+            _ => (3, f.name.clone()),
+        });
 
+        let now = chrono::Utc::now();
         let documents = self
             .workspace
             .db
@@ -1371,10 +1385,21 @@ impl MiNoteEngineHandle {
                     DocumentKind::QuickNote => "quick_note",
                     DocumentKind::ImageAnnotation => "image",
                 };
+                let age = now.signed_duration_since(d.updated_at);
+                let rel = if age.num_days() >= 1 {
+                    format!("{} d ago", age.num_days())
+                } else if age.num_hours() >= 1 {
+                    format!("{} h ago", age.num_hours())
+                } else if age.num_minutes() >= 1 {
+                    format!("{} m ago", age.num_minutes())
+                } else {
+                    "just now".to_string()
+                };
+                let unit = if d.page_count == 1 { "page" } else { "pages" };
                 DocCardDto {
                     id: d.id.as_str_hyphenated(),
                     title: d.title,
-                    subtitle: format!("{} pages", d.page_count),
+                    subtitle: format!("{} {} • {}", d.page_count, unit, rel),
                     kind: kind.to_string(),
                     is_pdf,
                     is_favorite: d.is_favorite,
@@ -1587,7 +1612,8 @@ fn flatten_outline(items: &[OutlineItem], indent: usize) -> Vec<OutlineDto> {
 fn seed_sample_data_if_empty(ws: &MiNoteWorkspace) -> minote_core::Result<()> {
     let existing = ws.db.list_documents(LibraryFilter::AllDocuments, "")?;
     let trash = ws.db.list_documents(LibraryFilter::Trash, "")?;
-    if !existing.is_empty() || !trash.is_empty() {
+    let folders = ws.db.list_folders()?;
+    if !existing.is_empty() || !trash.is_empty() || !folders.is_empty() {
         return Ok(());
     }
 
@@ -1613,17 +1639,21 @@ fn seed_sample_data_if_empty(ws: &MiNoteWorkspace) -> minote_core::Result<()> {
     ws.db.upsert_folder(&physics)?;
     ws.db.upsert_folder(&personal)?;
 
-    let calc = create_sample_calculus_notebook(Some(math.id));
+    let now = chrono::Utc::now();
+
+    let mut calc = create_sample_calculus_notebook(Some(math.id));
+    calc.modified_at = now - chrono::Duration::hours(2);
     ws.save_document(&calc)?;
 
-    let em = NoteDocument::new_notebook(
+    let mut em = NoteDocument::new_notebook(
         "Electromagnetism".into(),
-        PaperSize::A4Portrait,
+        PaperSize::A4Landscape,
         PaperTemplate::Ruled,
         PaperColor::PureWhite,
         ColorRgba::rgb(139, 92, 246),
         Some(physics.id),
     );
+    em.modified_at = now - chrono::Duration::hours(5);
     ws.save_document(&em)?;
 
     let pdf_doc_id = DocId::new();
@@ -1640,7 +1670,7 @@ fn seed_sample_data_if_empty(ws: &MiNoteWorkspace) -> minote_core::Result<()> {
                 pages.push(Page::new_pdf(i, w, h));
             }
             backend.close(handle);
-            let now = chrono::Utc::now();
+            let pdf_time = now - chrono::Duration::days(1);
             let mut pdf_doc = NoteDocument {
                 id: pdf_doc_id,
                 title: "University Physics.pdf".into(),
@@ -1651,8 +1681,8 @@ fn seed_sample_data_if_empty(ws: &MiNoteWorkspace) -> minote_core::Result<()> {
                 pdf_asset_path: Some(pdf_asset),
                 reading_colors: ReadingColors::default(),
                 text_body: "Kinematics Newton Laws Gauss Electrostatics".into(),
-                created_at: now,
-                modified_at: now,
+                created_at: pdf_time,
+                modified_at: pdf_time,
                 revisions: Default::default(),
             };
             if let Some(first) = pdf_doc.pages.first_mut() {
@@ -1662,24 +1692,26 @@ fn seed_sample_data_if_empty(ws: &MiNoteWorkspace) -> minote_core::Result<()> {
         }
     }
 
-    let la = NoteDocument::new_notebook(
+    let mut la = NoteDocument::new_notebook(
         "Linear Algebra".into(),
-        PaperSize::A4Portrait,
+        PaperSize::A4Landscape,
         PaperTemplate::DotGrid,
         PaperColor::PureWhite,
         ColorRgba::rgb(74, 185, 112),
         Some(math.id),
     );
+    la.modified_at = now - chrono::Duration::days(2);
     ws.save_document(&la)?;
 
-    let de = NoteDocument::new_notebook(
+    let mut de = NoteDocument::new_notebook(
         "Differential Equations".into(),
-        PaperSize::A4Portrait,
+        PaperSize::A4Landscape,
         PaperTemplate::Grid,
         PaperColor::PureWhite,
         ColorRgba::rgb(168, 132, 232),
-        Some(math.id),
+        Some(personal.id),
     );
+    de.modified_at = now - chrono::Duration::days(3);
     ws.save_document(&de)?;
 
     Ok(())

@@ -27,6 +27,7 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _showPenFlyout = false;
   bool _showMoreTools = false;
   bool _showWidthFlyout = false;
+  bool _showColorFlyout = false;
 
   @override
   void dispose() {
@@ -56,78 +57,86 @@ class _EditorScreenState extends State<EditorScreen> {
             curve: Curves.easeOutCubic,
             child: c.focusMode
                 ? const SizedBox.shrink()
-                : GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onPanStart: (_) => Win32WindowControls.startDrag(),
-                    onDoubleTap: Win32WindowControls.toggleMaximize,
-                    child: Container(
-                      height: 44,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      decoration: BoxDecoration(
-                        color: t.sidebar,
-                        border: Border(bottom: BorderSide(color: t.border)),
-                      ),
-                      child: Row(
-                        children: [
-                          MiNoteBrandMark(size: 26, tokens: t),
-                          const SizedBox(width: 8),
-                          Text(
-                            'MiNote',
-                            style: TextStyle(
-                              color: t.textPrimary,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          AnimatedIconBtn(
-                            icon: Icons.home_outlined,
-                            tokens: t,
-                            tooltip: 'Back to Library',
-                            onTap: () => c.dispatch({'cmd': 'go_home'}),
-                          ),
-                          const SizedBox(width: 6),
-                          // Multi-Document Tabs
-                          Expanded(
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: [
-                                  for (final tab in c.openTabs)
-                                    _DocumentTabChip(
-                                      tab: tab,
-                                      tokens: t,
-                                      onTap: () => c.dispatch({'cmd': 'switch_tab', 'id': tab.id}),
-                                      onClose: () => c.dispatch({'cmd': 'close_tab', 'id': tab.id}),
-                                    ),
-                                  const SizedBox(width: 4),
-                                  AnimatedIconBtn(
-                                    icon: Icons.add_rounded,
-                                    tokens: t,
-                                    size: 28,
-                                    tooltip: 'New Notebook Tab',
-                                    onTap: () => c.dispatch({'cmd': 'create_new', 'kind': 'notebook'}),
-                                  ),
-                                ],
+                : Container(
+                    height: 44,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: t.sidebar,
+                      border: Border(bottom: BorderSide(color: t.border)),
+                    ),
+                    child: Row(
+                      children: [
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onPanStart: (_) => Win32WindowControls.startDrag(),
+                          onDoubleTap: Win32WindowControls.toggleMaximize,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              MiNoteBrandMark(size: 26, tokens: t),
+                              const SizedBox(width: 8),
+                              Text(
+                                'MiNote',
+                                style: TextStyle(
+                                  color: t.textPrimary,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                            ),
+                            ],
                           ),
-                          AnimatedIconBtn(
-                            icon: c.isDark ? Icons.wb_sunny_outlined : Icons.nightlight_round,
-                            tokens: t,
-                            tooltip: 'Toggle Light / Dark',
-                            onTap: () => c.dispatch({'cmd': 'toggle_theme'}),
+                        ),
+                        const SizedBox(width: 8),
+                        AnimatedIconBtn(
+                          icon: Icons.home_outlined,
+                          tokens: t,
+                          tooltip: 'Back to Library',
+                          onTap: () => c.dispatch({'cmd': 'go_home'}),
+                        ),
+                        const SizedBox(width: 6),
+                        // Multi-Document Tabs + drag region in remaining empty space
+                        Expanded(
+                          child: Stack(
+                            alignment: Alignment.centerLeft,
+                            children: [
+                              Positioned.fill(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onPanStart: (_) => Win32WindowControls.startDrag(),
+                                  onDoubleTap: Win32WindowControls.toggleMaximize,
+                                  child: const SizedBox.expand(),
+                                ),
+                              ),
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: [
+                                    for (final tab in c.openTabs)
+                                      _DocumentTabChip(
+                                        tab: tab,
+                                        tokens: t,
+                                        onTap: () =>
+                                            c.dispatch({'cmd': 'switch_tab', 'id': tab.id}),
+                                        onClose: () =>
+                                            c.dispatch({'cmd': 'close_tab', 'id': tab.id}),
+                                      ),
+                                    const SizedBox(width: 4),
+                                    AnimatedIconBtn(
+                                      icon: Icons.add_rounded,
+                                      tokens: t,
+                                      size: 28,
+                                      tooltip: 'New Notebook Tab',
+                                      onTap: () =>
+                                          c.dispatch({'cmd': 'create_new', 'kind': 'notebook'}),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                          AnimatedIconBtn(
-                            icon: Icons.settings_outlined,
-                            tokens: t,
-                            tooltip: 'Settings & XP-Pen',
-                            onTap: () => _openSettings(context),
-                          ),
-                          const SizedBox(width: 6),
-                          WindowControlsBar(tokens: t),
-                        ],
-                      ),
+                        ),
+                        WindowControlsBar(tokens: t),
+                      ],
                     ),
                   ),
           ),
@@ -138,210 +147,220 @@ class _EditorScreenState extends State<EditorScreen> {
             curve: Curves.easeOutCubic,
             child: c.focusMode
                 ? const SizedBox.shrink()
-                : Container(
-                    height: 46,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: BoxDecoration(
-                      color: t.sidebar,
-                      border: Border(bottom: BorderSide(color: t.border)),
-                    ),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          AnimatedIconBtn(
-                            icon: Icons.chrome_reader_mode_outlined,
+                : LayoutBuilder(
+                    builder: (context, constraints) {
+                      final toolbarItems = <Widget>[
+                        AnimatedIconBtn(
+                          icon: Icons.chrome_reader_mode_outlined,
+                          tokens: t,
+                          active: c.editorDrawerOpen,
+                          tooltip: 'Toggle Left Drawer',
+                          onTap: c.toggleEditorDrawer,
+                        ),
+                        const SizedBox(width: 4),
+                        AnimatedIconBtn(
+                          icon: Icons.undo_rounded,
+                          tokens: t,
+                          enabled: c.canUndo,
+                          tooltip: 'Undo (Ctrl+Z)',
+                          onTap: () => c.dispatch({'cmd': 'undo'}),
+                        ),
+                        AnimatedIconBtn(
+                          icon: Icons.redo_rounded,
+                          tokens: t,
+                          enabled: c.canRedo,
+                          tooltip: 'Redo (Ctrl+Y)',
+                          onTap: () => c.dispatch({'cmd': 'redo'}),
+                        ),
+                        _ToolbarDivider(tokens: t),
+                        AnimatedIconBtn(
+                          icon: Icons.pan_tool_outlined,
+                          tokens: t,
+                          active: c.activeTool == 'hand',
+                          tooltip: 'Hand (Pan)',
+                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'hand'}),
+                        ),
+                        const SizedBox(width: 2),
+                        // Active Pen Pill (opens Pen Type selector when tapped again)
+                        _PrimaryPenButton(
+                          activeTool: c.activeTool,
+                          tokens: t,
+                          onTap: () {
+                            if (_isPenFamily(c.activeTool)) {
+                              setState(() {
+                                _showPenFlyout = !_showPenFlyout;
+                                _showMoreTools = false;
+                                _showWidthFlyout = false;
+                                _showColorFlyout = false;
+                              });
+                            } else {
+                              c.dispatch({'cmd': 'select_tool', 'tool': 'fountain'});
+                            }
+                          },
+                        ),
+                        const SizedBox(width: 2),
+                        AnimatedIconBtn(
+                          icon: Icons.brush_outlined,
+                          tokens: t,
+                          active: c.activeTool == 'brush',
+                          tooltip: 'Brush Pen',
+                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'brush'}),
+                        ),
+                        AnimatedIconBtn(
+                          icon: Icons.highlight_outlined,
+                          tokens: t,
+                          active: c.activeTool == 'highlighter',
+                          tooltip: 'Highlighter',
+                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'highlighter'}),
+                        ),
+                        AnimatedIconBtn(
+                          icon: Icons.cleaning_services_outlined,
+                          tokens: t,
+                          active:
+                              c.activeTool == 'partial_eraser' || c.activeTool == 'whole_eraser',
+                          tooltip: 'Eraser (Partial / Whole)',
+                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'partial_eraser'}),
+                        ),
+                        _ToolbarDivider(tokens: t),
+                        AnimatedIconBtn(
+                          icon: Icons.gesture_rounded,
+                          tokens: t,
+                          active: c.activeTool == 'lasso',
+                          tooltip: 'Lasso Selection',
+                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'lasso'}),
+                        ),
+                        AnimatedIconBtn(
+                          icon: Icons.image_outlined,
+                          tokens: t,
+                          active: c.activeTool == 'image',
+                          tooltip: 'Image Tool',
+                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'image'}),
+                        ),
+                        AnimatedIconBtn(
+                          icon: Icons.text_fields_rounded,
+                          tokens: t,
+                          active: c.activeTool == 'text',
+                          tooltip: 'Text Tool (IME)',
+                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'text'}),
+                        ),
+                        AnimatedIconBtn(
+                          icon: Icons.more_horiz_rounded,
+                          tokens: t,
+                          active: _showMoreTools,
+                          tooltip: 'Smart Shape, Ruler, Tape, Laser & PDF',
+                          onTap: () => setState(() {
+                            _showMoreTools = !_showMoreTools;
+                            _showPenFlyout = false;
+                            _showWidthFlyout = false;
+                            _showColorFlyout = false;
+                          }),
+                        ),
+                        _ToolbarDivider(tokens: t),
+                        // 6 Quick Color Swatches + "+" Custom Color
+                        for (var i = 0; i < kInkPalette.length; i++)
+                          _ColorSwatchDot(
+                            color: i == 0 ? Colors.white : kInkPalette[i],
+                            active: c.activeColorIndex == i,
                             tokens: t,
-                            active: c.editorDrawerOpen,
-                            tooltip: 'Toggle Left Drawer',
-                            onTap: c.toggleEditorDrawer,
+                            onTap: () => c.dispatch({'cmd': 'select_color', 'index': i}),
                           ),
-                          const SizedBox(width: 4),
-                          AnimatedIconBtn(
-                            icon: Icons.undo_rounded,
-                            tokens: t,
-                            enabled: c.canUndo,
-                            tooltip: 'Undo (Ctrl+Z)',
-                            onTap: () => c.dispatch({'cmd': 'undo'}),
+                        _AddColorBtn(
+                          tokens: t,
+                          active: _showColorFlyout,
+                          onTap: () => setState(() {
+                            _showColorFlyout = !_showColorFlyout;
+                            _showPenFlyout = false;
+                            _showMoreTools = false;
+                            _showWidthFlyout = false;
+                          }),
+                        ),
+                        _ToolbarDivider(tokens: t),
+                        // Sine-wave stroke preview pill
+                        Container(
+                          width: 58,
+                          height: 28,
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: t.surface,
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(color: t.border),
                           ),
-                          AnimatedIconBtn(
-                            icon: Icons.redo_rounded,
-                            tokens: t,
-                            enabled: c.canRedo,
-                            tooltip: 'Redo (Ctrl+Y)',
-                            onTap: () => c.dispatch({'cmd': 'redo'}),
-                          ),
-                          _ToolbarDivider(tokens: t),
-                          AnimatedIconBtn(
-                            icon: Icons.pan_tool_outlined,
-                            tokens: t,
-                            active: c.activeTool == 'hand',
-                            tooltip: 'Hand (Pan)',
-                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'hand'}),
-                          ),
-                          const SizedBox(width: 2),
-                          // Active Pen Pill (opens Pen Type selector when tapped again)
-                          _PrimaryPenButton(
-                            activeTool: c.activeTool,
-                            tokens: t,
-                            onTap: () {
-                              if (_isPenFamily(c.activeTool)) {
-                                setState(() {
-                                  _showPenFlyout = !_showPenFlyout;
-                                  _showMoreTools = false;
-                                  _showWidthFlyout = false;
-                                });
-                              } else {
-                                c.dispatch({'cmd': 'select_tool', 'tool': 'fountain'});
-                              }
-                            },
-                          ),
-                          const SizedBox(width: 2),
-                          AnimatedIconBtn(
-                            icon: Icons.brush_outlined,
-                            tokens: t,
-                            active: c.activeTool == 'brush',
-                            tooltip: 'Brush Pen',
-                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'brush'}),
-                          ),
-                          AnimatedIconBtn(
-                            icon: Icons.highlight_outlined,
-                            tokens: t,
-                            active: c.activeTool == 'highlighter',
-                            tooltip: 'Highlighter',
-                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'highlighter'}),
-                          ),
-                          AnimatedIconBtn(
-                            icon: Icons.cleaning_services_outlined,
-                            tokens: t,
-                            active: c.activeTool == 'partial_eraser' || c.activeTool == 'whole_eraser',
-                            tooltip: 'Eraser (Partial / Whole)',
-                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'partial_eraser'}),
-                          ),
-                          AnimatedIconBtn(
-                            icon: Icons.gesture_rounded,
-                            tokens: t,
-                            active: c.activeTool == 'lasso',
-                            tooltip: 'Lasso Selection',
-                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'lasso'}),
-                          ),
-                          AnimatedIconBtn(
-                            icon: Icons.category_outlined,
-                            tokens: t,
-                            active: c.activeTool == 'smart_shape',
-                            tooltip: 'Smart Shape',
-                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'smart_shape'}),
-                          ),
-                          AnimatedIconBtn(
-                            icon: Icons.text_fields_rounded,
-                            tokens: t,
-                            active: c.activeTool == 'text',
-                            tooltip: 'Text Tool (IME)',
-                            onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'text'}),
-                          ),
-                          AnimatedIconBtn(
-                            icon: Icons.more_horiz_rounded,
-                            tokens: t,
-                            active: _showMoreTools,
-                            tooltip: 'Ruler, Tape, Laser & PDF Tools',
-                            onTap: () => setState(() {
-                              _showMoreTools = !_showMoreTools;
-                              _showPenFlyout = false;
-                              _showWidthFlyout = false;
-                            }),
-                          ),
-                          _ToolbarDivider(tokens: t),
-                          // 6 Quick Color Swatches
-                          for (var i = 0; i < kInkPalette.length; i++)
-                            _ColorSwatchDot(
-                              color: kInkPalette[i],
-                              active: c.activeColorIndex == i,
-                              tokens: t,
-                              onTap: () => c.dispatch({'cmd': 'select_color', 'index': i}),
+                          child: CustomPaint(
+                            painter: _StrokePreviewWavePainter(
+                              kInkPalette[c.activeColorIndex],
+                              c.strokeWidthPt,
                             ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        // Width dropdown pill ("3.0 px v")
+                        _PillDropdown(
+                          label: '${c.strokeWidthPt.toStringAsFixed(1)} px',
+                          tokens: t,
+                          onTap: () => setState(() {
+                            _showWidthFlyout = !_showWidthFlyout;
+                            _showPenFlyout = false;
+                            _showMoreTools = false;
+                            _showColorFlyout = false;
+                          }),
+                        ),
+                        const SizedBox(width: 6),
+                        // Pen Settings Slider button with subtle caret
+                        _TuneDropdownBtn(
+                          tokens: t,
+                          tooltip: 'Pen Pressure, Theme & XP-Pen Settings',
+                          onTap: () => _openSettings(context),
+                        ),
+                        if (constraints.maxWidth >= 1060)
+                          const Spacer()
+                        else
                           _ToolbarDivider(tokens: t),
-                          // Sine-wave stroke preview pill
-                          Container(
-                            width: 58,
-                            height: 28,
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: t.surface,
-                              borderRadius: BorderRadius.circular(7),
-                              border: Border.all(color: t.border),
-                            ),
-                            child: CustomPaint(
-                              painter: _StrokePreviewWavePainter(
-                                kInkPalette[c.activeColorIndex],
-                                c.strokeWidthPt,
+                        AnimatedIconBtn(
+                          icon: Icons.layers_outlined,
+                          tokens: t,
+                          active: c.editorSidebarTab == 'outline',
+                          tooltip: 'Layers & Outline',
+                          onTap: () => c.setEditorSidebarTab('outline'),
+                        ),
+                        AnimatedIconBtn(
+                          icon: Icons.note_add_outlined,
+                          tokens: t,
+                          tooltip: 'Insert Blank Page',
+                          onTap: () => c.dispatch(
+                            {'cmd': 'insert_blank_page'},
+                            refreshThumbs: true,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        _PillDropdown(
+                          label: '${c.zoomPercent}%',
+                          tokens: t,
+                          onTap: () => c.dispatch({'cmd': 'zoom_fit_page'}),
+                        ),
+                        const SizedBox(width: 4),
+                        AnimatedIconBtn(
+                          icon: Icons.fullscreen_rounded,
+                          tokens: t,
+                          tooltip: 'Focus Mode (F11)',
+                          onTap: c.toggleFocusMode,
+                        ),
+                      ];
+
+                      return Container(
+                        height: 46,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: t.sidebar,
+                          border: Border(bottom: BorderSide(color: t.border)),
+                        ),
+                        child: constraints.maxWidth >= 1060
+                            ? Row(children: toolbarItems)
+                            : SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(children: toolbarItems),
                               ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          // Width dropdown pill ("3.0 px v")
-                          _PillDropdown(
-                            label: '${c.strokeWidthPt.toStringAsFixed(1)} px',
-                            tokens: t,
-                            onTap: () => setState(() {
-                              _showWidthFlyout = !_showWidthFlyout;
-                              _showPenFlyout = false;
-                              _showMoreTools = false;
-                            }),
-                          ),
-                          const SizedBox(width: 6),
-                          // Pen Settings Slider button
-                          AnimatedIconBtn(
-                            icon: Icons.tune_rounded,
-                            tokens: t,
-                            tooltip: 'Pen Pressure & XP-Pen Settings',
-                            onTap: () => _openSettings(context),
-                          ),
-                          _ToolbarDivider(tokens: t),
-                          AnimatedIconBtn(
-                            icon: Icons.note_add_outlined,
-                            tokens: t,
-                            tooltip: 'Insert Blank Page',
-                            onTap: () => c.dispatch(
-                              {'cmd': 'insert_blank_page'},
-                              refreshThumbs: true,
-                            ),
-                          ),
-                          if (c.activeIsPdf)
-                            AnimatedIconBtn(
-                              icon: Icons.rotate_right_rounded,
-                              tokens: t,
-                              tooltip: 'Rotate Page 90°',
-                              onTap: () => c.dispatch(
-                                {'cmd': 'rotate_current_page'},
-                                refreshThumbs: true,
-                              ),
-                            ),
-                          AnimatedIconBtn(
-                            icon: Icons.ios_share_rounded,
-                            tokens: t,
-                            tooltip: 'Export Annotated PDF',
-                            onTap: () {
-                              if (c.activeDocId != null) {
-                                c.dispatch({'cmd': 'export_pdf', 'id': c.activeDocId});
-                              }
-                            },
-                          ),
-                          const SizedBox(width: 6),
-                          _PillDropdown(
-                            label: '${c.zoomPercent}%',
-                            tokens: t,
-                            onTap: () => c.dispatch({'cmd': 'zoom_fit_width'}),
-                          ),
-                          const SizedBox(width: 4),
-                          AnimatedIconBtn(
-                            icon: Icons.fullscreen_rounded,
-                            tokens: t,
-                            tooltip: 'Focus Mode (F11)',
-                            onTap: c.toggleFocusMode,
-                          ),
-                        ],
-                      ),
-                    ),
+                      );
+                    },
                   ),
           ),
 
@@ -397,26 +416,29 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                       ),
 
-                    // Collapsible Left Drawer (Thumbnails / Bookmarks / Outline / Search)
+                    // Collapsible Left Drawer (Synchronized theme color; animated width only)
                     if (!c.focusMode && !c.activeIsTextDoc)
                       AnimatedContainer(
                         duration: const Duration(milliseconds: 220),
                         curve: Curves.easeOutCubic,
-                        width: c.editorDrawerOpen ? 188 : 0,
+                        width: c.editorDrawerOpen ? 172 : 0,
+                        decoration: const BoxDecoration(),
                         clipBehavior: Clip.hardEdge,
-                        decoration: BoxDecoration(
-                          color: t.sidebar,
-                          border: c.editorDrawerOpen
-                              ? Border(right: BorderSide(color: t.border))
-                              : null,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: t.sidebar,
+                            border: c.editorDrawerOpen
+                                ? Border(right: BorderSide(color: t.border))
+                                : null,
+                          ),
+                          child: c.editorDrawerOpen
+                              ? _EditorLeftDrawer(
+                                  controller: c,
+                                  tokens: t,
+                                  searchCtrl: _pdfSearchCtrl,
+                                )
+                              : const SizedBox.shrink(),
                         ),
-                        child: c.editorDrawerOpen
-                            ? _EditorLeftDrawer(
-                                controller: c,
-                                tokens: t,
-                                searchCtrl: _pdfSearchCtrl,
-                              )
-                            : const SizedBox.shrink(),
                       ),
 
                     // Center Document Canvas or Text Document Editor
@@ -457,6 +479,16 @@ class _EditorScreenState extends State<EditorScreen> {
                       controller: c,
                       tokens: t,
                       onClose: () => setState(() => _showMoreTools = false),
+                    ),
+                  ),
+                if (_showColorFlyout)
+                  Positioned(
+                    left: 520,
+                    top: 6,
+                    child: _ColorPaletteFlyout(
+                      controller: c,
+                      tokens: t,
+                      onClose: () => setState(() => _showColorFlyout = false),
                     ),
                   ),
 
@@ -549,11 +581,12 @@ class _EditorScreenState extends State<EditorScreen> {
             Listener(
               behavior: HitTestBehavior.opaque,
               onPointerDown: (e) {
-                if (_showPenFlyout || _showMoreTools || _showWidthFlyout) {
+                if (_showPenFlyout || _showMoreTools || _showWidthFlyout || _showColorFlyout) {
                   setState(() {
                     _showPenFlyout = false;
                     _showMoreTools = false;
                     _showWidthFlyout = false;
+                    _showColorFlyout = false;
                   });
                 }
                 if (c.activeTool == 'text') {
@@ -745,8 +778,7 @@ class _DocumentTabChipState extends State<_DocumentTabChip> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
+        child: Container(
           height: 32,
           margin: const EdgeInsets.only(right: 6),
           padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -997,14 +1029,22 @@ class _EditorLeftDrawer extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              if (c.editorSidebarTab == 'pages')
+              if (c.editorSidebarTab == 'pages') ...[
+                AnimatedIconBtn(
+                  icon: Icons.add_circle_outline_rounded,
+                  tokens: t,
+                  size: 24,
+                  tooltip: 'Add Bookmark',
+                  onTap: () => c.dispatch({'cmd': 'toggle_bookmark', 'index': c.currentPage}),
+                ),
                 AnimatedIconBtn(
                   icon: Icons.add_rounded,
                   tokens: t,
-                  size: 26,
+                  size: 24,
                   tooltip: 'Insert Blank Page',
                   onTap: () => c.dispatch({'cmd': 'insert_blank_page'}, refreshThumbs: true),
                 ),
+              ],
             ],
           ),
         ),
@@ -1080,38 +1120,45 @@ class _EditorLeftDrawer extends StatelessWidget {
             onTap: () => c.dispatch({'cmd': 'go_to_page', 'index': p.index}),
             child: Column(
               children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 140),
-                  height: 124,
-                  width: 148,
-                  padding: const EdgeInsets.all(6),
+                Container(
+                  height: 86,
+                  width: 132,
                   decoration: BoxDecoration(
-                    color: active ? t.selection : t.surface,
-                    borderRadius: BorderRadius.circular(10),
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(8),
                     border: Border.all(
                       color: active ? t.accent : t.border,
-                      width: active ? 2 : 1,
+                      width: active ? 2.2 : 1,
                     ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: t.isDark ? 0.25 : 0.06),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
+                  clipBehavior: Clip.antiAlias,
                   child: Stack(
                     children: [
-                      Center(
+                      Positioned.fill(
                         child: thumb != null
                             ? RawImage(image: thumb, fit: BoxFit.contain)
                             : Container(color: Colors.white),
                       ),
-                      Positioned(
-                        right: 2,
-                        top: 2,
-                        child: GestureDetector(
-                          onTap: () => c.dispatch({'cmd': 'toggle_bookmark', 'index': p.index}),
-                          child: Icon(
-                            p.bookmarked ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
-                            size: 16,
-                            color: p.bookmarked ? t.accent : t.textSecondary,
+                      if (p.bookmarked)
+                        Positioned(
+                          right: 4,
+                          top: 4,
+                          child: GestureDetector(
+                            onTap: () => c.dispatch({'cmd': 'toggle_bookmark', 'index': p.index}),
+                            child: Icon(
+                              Icons.bookmark_rounded,
+                              size: 14,
+                              color: t.accent,
+                            ),
                           ),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -1408,6 +1455,148 @@ class _MoreToolsFlyout extends StatelessWidget {
                 onClose();
               },
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AddColorBtn extends StatefulWidget {
+  final MiNoteTokens tokens;
+  final bool active;
+  final VoidCallback onTap;
+  const _AddColorBtn({required this.tokens, required this.active, required this.onTap});
+
+  @override
+  State<_AddColorBtn> createState() => _AddColorBtnState();
+}
+
+class _AddColorBtnState extends State<_AddColorBtn> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Container(
+          width: 24,
+          height: 24,
+          margin: const EdgeInsets.only(left: 4),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: widget.active ? t.selection : (_hovered ? t.hover : Colors.transparent),
+            border: Border.all(color: widget.active ? t.accent : t.border),
+          ),
+          alignment: Alignment.center,
+          child: Icon(Icons.add_rounded, size: 15, color: t.textSecondary),
+        ),
+      ),
+    );
+  }
+}
+
+class _TuneDropdownBtn extends StatefulWidget {
+  final MiNoteTokens tokens;
+  final String tooltip;
+  final VoidCallback onTap;
+  const _TuneDropdownBtn({
+    required this.tokens,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  State<_TuneDropdownBtn> createState() => _TuneDropdownBtnState();
+}
+
+class _TuneDropdownBtnState extends State<_TuneDropdownBtn> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: Container(
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              color: _hovered ? t.hover : t.surface,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(color: t.border),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.tune_rounded, size: 15, color: t.textSecondary),
+                const SizedBox(width: 3),
+                Icon(Icons.keyboard_arrow_down_rounded, size: 14, color: t.textSecondary),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ColorPaletteFlyout extends StatelessWidget {
+  final MiNoteController controller;
+  final MiNoteTokens tokens;
+  final VoidCallback onClose;
+  const _ColorPaletteFlyout({
+    required this.controller,
+    required this.tokens,
+    required this.onClose,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return _FlyoutCard(
+      tokens: tokens,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Text(
+              'Ink Color Presets',
+              style: TextStyle(
+                color: tokens.textSecondary,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var i = 0; i < kInkPalette.length; i++)
+                _ColorSwatchDot(
+                  color: i == 0 ? const Color(0xFF161618) : kInkPalette[i],
+                  active: controller.activeColorIndex == i,
+                  tokens: tokens,
+                  onTap: () {
+                    controller.dispatch({'cmd': 'select_color', 'index': i});
+                    onClose();
+                  },
+                ),
+            ],
+          ),
         ],
       ),
     );

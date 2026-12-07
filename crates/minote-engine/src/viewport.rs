@@ -200,7 +200,8 @@ impl ViewportEngine {
         if let Some(p) = all.into_iter().find(|p| p.page_index == target) {
             let (_, h) = p.xform.displayed_size_px();
             let top_in_doc = p.xform.origin_y + self.scroll_y;
-            self.scroll_y = (top_in_doc + h * frac.clamp(0.0, 0.95) - 12.0).max(0.0);
+            let margin = if self.show_gaps { 24.0 } else { 0.0 };
+            self.scroll_y = (top_in_doc + h * frac.clamp(0.0, 0.95) - margin).max(0.0);
         }
     }
 

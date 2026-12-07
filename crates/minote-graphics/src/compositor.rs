@@ -409,9 +409,26 @@ fn draw_shape_object(pixmap: &mut Pixmap, shape: &ShapeObject, xf: &PageTransfor
     let p1 = xf.page_to_screen(PagePoint::new(shape.rect_pt[2], shape.rect_pt[3]));
     let mut pb = PathBuilder::new();
     match shape.kind {
-        ShapeKind::Line | ShapeKind::Arrow => {
+        ShapeKind::Line => {
             pb.move_to(p0.x, p0.y);
             pb.line_to(p1.x, p1.y);
+        }
+        ShapeKind::Arrow => {
+            pb.move_to(p0.x, p0.y);
+            pb.line_to(p1.x, p1.y);
+            let dx = p1.x - p0.x;
+            let dy = p1.y - p0.y;
+            let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+            let ux = dx / len;
+            let uy = dy / len;
+            let nx = -uy;
+            let ny = ux;
+            let head = (7.5 * xf.scale).clamp(4.0, 14.0);
+            let wing = head * 0.55;
+            pb.move_to(p1.x, p1.y);
+            pb.line_to(p1.x - ux * head + nx * wing, p1.y - uy * head + ny * wing);
+            pb.move_to(p1.x, p1.y);
+            pb.line_to(p1.x - ux * head - nx * wing, p1.y - uy * head - ny * wing);
         }
         ShapeKind::Rectangle => {
             let x = p0.x.min(p1.x);

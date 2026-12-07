@@ -189,32 +189,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                   ),
 
-                  // Bottom Settings + Light/Dark Pill Toggle
+                  // Bottom Settings
                   Divider(color: t.border, height: 1),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: _SidebarNavItem(
-                            icon: Icons.settings_outlined,
-                            activeIcon: Icons.settings_rounded,
-                            label: 'Settings',
-                            collapsed: c.sidebarCollapsed,
-                            selected: false,
-                            tokens: t,
-                            onTap: () => _openSettings(context),
-                          ),
-                        ),
-                        if (!c.sidebarCollapsed) ...[
-                          const SizedBox(width: 6),
-                          ThemePillToggle(
-                            isDark: c.isDark,
-                            tokens: t,
-                            onToggle: () => c.dispatch({'cmd': 'toggle_theme'}),
-                          ),
-                        ],
-                      ],
+                    child: _SidebarNavItem(
+                      icon: Icons.settings_outlined,
+                      activeIcon: Icons.settings_rounded,
+                      label: 'Settings',
+                      collapsed: c.sidebarCollapsed,
+                      selected: false,
+                      tokens: t,
+                      onTap: () => _openSettings(context),
                     ),
                   ),
                 ],
@@ -228,26 +214,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Custom Window Drag Bar + Controls
-                      GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onPanStart: (_) => Win32WindowControls.startDrag(),
-                        onDoubleTap: Win32WindowControls.toggleMaximize,
-                        child: Container(
-                          height: 40,
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          child: Row(
-                            children: [
-                              const Spacer(),
-                              ThemePillToggle(
-                                isDark: c.isDark,
-                                tokens: t,
-                                onToggle: () => c.dispatch({'cmd': 'toggle_theme'}),
+                      // Custom Window Drag Bar + Controls (drag region isolated from buttons)
+                      Container(
+                        height: 40,
+                        padding: const EdgeInsets.only(right: 18),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onPanStart: (_) => Win32WindowControls.startDrag(),
+                                onDoubleTap: Win32WindowControls.toggleMaximize,
+                                child: const SizedBox.expand(),
                               ),
-                              const SizedBox(width: 14),
-                              WindowControlsBar(tokens: t),
-                            ],
-                          ),
+                            ),
+                            ThemePillToggle(
+                              isDark: c.isDark,
+                              tokens: t,
+                              onToggle: () => c.dispatch({'cmd': 'toggle_theme'}),
+                            ),
+                            const SizedBox(width: 14),
+                            WindowControlsBar(tokens: t),
+                          ],
                         ),
                       ),
 
@@ -277,52 +265,58 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       // Search Bar with "Ctrl + K" keycap
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 32),
-                        child: Container(
-                          height: 42,
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          decoration: BoxDecoration(
-                            color: t.surface,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: t.border),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.search_rounded, size: 19, color: t.textSecondary),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: TextField(
-                                  controller: _searchCtrl,
-                                  focusNode: widget.searchFocusNode,
-                                  style: TextStyle(color: t.textPrimary, fontSize: 13.5),
-                                  decoration: InputDecoration(
-                                    hintText: 'Search documents...',
-                                    hintStyle: TextStyle(color: t.textSecondary, fontSize: 13.5),
-                                    border: InputBorder.none,
-                                    isDense: true,
-                                  ),
-                                  onChanged: (q) => c.dispatch({
-                                    'cmd': 'set_library_search',
-                                    'query': q,
-                                  }),
-                                ),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 660),
+                            child: Container(
+                              height: 42,
+                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              decoration: BoxDecoration(
+                                color: t.surface,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: t.border),
                               ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: t.appBg,
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(color: t.border),
-                                ),
-                                child: Text(
-                                  'Ctrl + K',
-                                  style: TextStyle(
-                                    color: t.textSecondary,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w500,
+                              child: Row(
+                                children: [
+                                  Icon(Icons.search_rounded, size: 19, color: t.textSecondary),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _searchCtrl,
+                                      focusNode: widget.searchFocusNode,
+                                      style: TextStyle(color: t.textPrimary, fontSize: 13.5),
+                                      decoration: InputDecoration(
+                                        hintText: 'Search documents...',
+                                        hintStyle: TextStyle(color: t.textSecondary, fontSize: 13.5),
+                                        border: InputBorder.none,
+                                        isDense: true,
+                                      ),
+                                      onChanged: (q) => c.dispatch({
+                                        'cmd': 'set_library_search',
+                                        'query': q,
+                                      }),
+                                    ),
                                   ),
-                                ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: t.appBg,
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: t.border),
+                                    ),
+                                    child: Text(
+                                      'Ctrl + K',
+                                      style: TextStyle(
+                                        color: t.textSecondary,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
@@ -336,7 +330,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   // Animated Floating "+ New" Dropdown Menu (7 choices)
                   Positioned(
                     right: 32,
-                    top: 96,
+                    top: 88,
                     child: IgnorePointer(
                       ignoring: !_showNewMenu,
                       child: AnimatedOpacity(
@@ -721,12 +715,9 @@ class _FolderNavRowState extends State<_FolderNavRow> {
             mainAxisAlignment:
                 widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: [
-              if (!widget.collapsed)
-                Icon(Icons.chevron_right_rounded, size: 15, color: t.textSecondary),
-              if (!widget.collapsed) const SizedBox(width: 4),
               Icon(Icons.folder_outlined, size: 17, color: t.textSecondary),
               if (!widget.collapsed) ...[
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     widget.folder.name,
@@ -737,12 +728,12 @@ class _FolderNavRowState extends State<_FolderNavRow> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(
-                    color: t.surface,
+                    color: t.isDark ? t.hover : t.border.withValues(alpha: 0.7),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
                     '${widget.folder.count}',
-                    style: TextStyle(color: t.textSecondary, fontSize: 11),
+                    style: TextStyle(color: t.textSecondary, fontSize: 11, fontWeight: FontWeight.w600),
                   ),
                 ),
               ],
@@ -1051,10 +1042,15 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
                     ],
                   ),
                 ),
-                PopupMenuButton<String>(
-                  icon: Icon(Icons.more_vert_rounded, size: 17, color: t.textSecondary),
-                  color: t.surface,
-                  onSelected: widget.onAction,
+                SizedBox(
+                  width: 24,
+                  height: 28,
+                  child: PopupMenuButton<String>(
+                    padding: EdgeInsets.zero,
+                    iconSize: 17,
+                    icon: Icon(Icons.more_vert_rounded, size: 17, color: t.textSecondary),
+                    color: t.surface,
+                    onSelected: widget.onAction,
                   itemBuilder: (_) => [
                     PopupMenuItem(
                       value: 'favorite',
@@ -1089,13 +1085,14 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
                         child:
                             Text('Restore', style: TextStyle(color: t.textPrimary, fontSize: 13)),
                       ),
-                    if (d.isTrashed)
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text('Delete Forever',
-                            style: TextStyle(color: t.accent, fontSize: 13)),
-                      ),
-                  ],
+                  if (d.isTrashed)
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Text('Delete Forever',
+                          style: TextStyle(color: t.accent, fontSize: 13)),
+                    ),
+                ],
+                  ),
                 ),
               ],
             ),
@@ -1113,7 +1110,7 @@ class _NotebookSpineCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final paperTint = Color.lerp(Colors.white, spineColor, 0.08)!;
+    final paperTint = Color.lerp(Colors.white, spineColor, 0.045)!;
     return Container(
       color: paperTint,
       child: Stack(
@@ -1130,22 +1127,22 @@ class _NotebookSpineCover extends StatelessWidget {
                 gradient: LinearGradient(
                   colors: [
                     spineColor,
-                    Color.lerp(spineColor, Colors.black, 0.16)!,
+                    Color.lerp(spineColor, Colors.black, 0.14)!,
                   ],
                 ),
               ),
             ),
           ),
-          // Spine crease shadow
+          // Subtle paper fold crease + highlight
           Positioned(
             left: 14,
             top: 0,
             bottom: 0,
-            width: 5,
+            width: 6,
             child: Container(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  colors: [Colors.black.withValues(alpha: 0.10), Colors.transparent],
+                  colors: [Colors.black.withValues(alpha: 0.08), Colors.transparent],
                 ),
               ),
             ),
@@ -1199,18 +1196,38 @@ class _PdfMountainCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final formattedTitle = title
+        .replaceAll('.pdf', '')
+        .replaceFirst('University Physics', 'University\nPhysics');
     return Stack(
       fit: StackFit.expand,
       children: [
         CustomPaint(painter: _AlpineCoverPainter()),
         Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Spacer(),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 2, right: 8),
+                      child: Text(
+                        formattedTitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w700,
+                          height: 1.12,
+                          shadows: [Shadow(color: Colors.black38, blurRadius: 6)],
+                        ),
+                      ),
+                    ),
+                  ),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                     decoration: BoxDecoration(
@@ -1228,18 +1245,6 @@ class _PdfMountainCover extends StatelessWidget {
                   ),
                 ],
               ),
-              Text(
-                title.replaceAll('.pdf', ''),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  height: 1.15,
-                  shadows: [Shadow(color: Colors.black38, blurRadius: 6)],
-                ),
-              ),
             ],
           ),
         ),
@@ -1255,28 +1260,53 @@ class _AlpineCoverPainter extends CustomPainter {
       ..shader = const LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [Color(0xFF28558A), Color(0xFF5A8EC4)],
+        colors: [Color(0xFF215188), Color(0xFF4F87C0), Color(0xFF9AC2E6)],
+        stops: [0.0, 0.55, 1.0],
       ).createShader(Offset.zero & size);
     canvas.drawRect(Offset.zero & size, bg);
 
-    final mountain = Path()
+    // Distant ridge
+    final ridge = Path()
       ..moveTo(0, size.height)
-      ..lineTo(0, size.height * 0.72)
-      ..lineTo(size.width * 0.28, size.height * 0.56)
-      ..lineTo(size.width * 0.45, size.height * 0.68)
-      ..lineTo(size.width * 0.72, size.height * 0.44)
-      ..lineTo(size.width, size.height * 0.64)
+      ..lineTo(0, size.height * 0.68)
+      ..lineTo(size.width * 0.24, size.height * 0.55)
+      ..lineTo(size.width * 0.48, size.height * 0.66)
+      ..lineTo(size.width * 0.68, size.height * 0.52)
+      ..lineTo(size.width, size.height * 0.65)
       ..lineTo(size.width, size.height)
       ..close();
-    canvas.drawPath(mountain, Paint()..color = const Color(0xFF172C47));
+    canvas.drawPath(ridge, Paint()..color = const Color(0xFF335B88));
 
-    final snow = Path()
-      ..moveTo(size.width * 0.72, size.height * 0.44)
-      ..lineTo(size.width * 0.61, size.height * 0.56)
-      ..lineTo(size.width * 0.70, size.height * 0.54)
-      ..lineTo(size.width * 0.80, size.height * 0.58)
+    // Main alpine mountain silhouette
+    final mountain = Path()
+      ..moveTo(0, size.height)
+      ..lineTo(0, size.height * 0.78)
+      ..lineTo(size.width * 0.26, size.height * 0.60)
+      ..lineTo(size.width * 0.44, size.height * 0.72)
+      ..lineTo(size.width * 0.72, size.height * 0.42)
+      ..lineTo(size.width, size.height * 0.66)
+      ..lineTo(size.width, size.height)
       ..close();
-    canvas.drawPath(snow, Paint()..color = Colors.white.withValues(alpha: 0.90));
+    canvas.drawPath(mountain, Paint()..color = const Color(0xFF142944));
+
+    // Snow highlight right ridge
+    final snowMain = Path()
+      ..moveTo(size.width * 0.72, size.height * 0.42)
+      ..lineTo(size.width * 0.59, size.height * 0.58)
+      ..lineTo(size.width * 0.69, size.height * 0.54)
+      ..lineTo(size.width * 0.73, size.height * 0.60)
+      ..lineTo(size.width * 0.84, size.height * 0.55)
+      ..close();
+    canvas.drawPath(snowMain, Paint()..color = Colors.white.withValues(alpha: 0.94));
+
+    // Secondary snow cap left peak
+    final snowLeft = Path()
+      ..moveTo(size.width * 0.26, size.height * 0.60)
+      ..lineTo(size.width * 0.16, size.height * 0.68)
+      ..lineTo(size.width * 0.25, size.height * 0.65)
+      ..lineTo(size.width * 0.34, size.height * 0.68)
+      ..close();
+    canvas.drawPath(snowLeft, Paint()..color = Colors.white.withValues(alpha: 0.82));
   }
 
   @override
@@ -1330,8 +1360,8 @@ class _FolderGridCardState extends State<_FolderGridCard> {
               Expanded(
                 child: Center(
                   child: SizedBox(
-                    width: 82,
-                    height: 66,
+                    width: 96,
+                    height: 76,
                     child: CustomPaint(painter: _YellowFolderPainter(t.folderYellow)),
                   ),
                 ),

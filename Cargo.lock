@@ -1440,6 +1440,7 @@ dependencies = [
  "minote-engine",
  "minote-pdf",
  "minote-storage",
+ "skrifa 0.49.0",
  "tiny-skia",
 ]
 
