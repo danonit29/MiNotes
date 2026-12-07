@@ -39,6 +39,13 @@ impl StrokeSpatialIndex {
         }
     }
 
+    pub fn insert_stroke(&mut self, stroke: &Stroke) {
+        self.tree.insert(IndexedStroke {
+            id: stroke.id,
+            bbox: stroke.bbox,
+        });
+    }
+
     #[must_use]
     pub fn query_rect(&self, min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> Vec<StrokeId> {
         let env = AABB::from_corners([min_x, min_y], [max_x, max_y]);

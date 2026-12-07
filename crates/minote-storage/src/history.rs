@@ -1,6 +1,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, mpsc};
 
 use serde::{Deserialize, Serialize};
 
@@ -62,7 +63,7 @@ impl DocumentCommand {
             Self::AddStroke { page_index, stroke } => {
                 if let Some(p) = doc.pages.get_mut(*page_index) {
                     p.strokes.push(stroke.clone());
-                    p.rebuild_spatial_index();
+                    p.spatial_index.insert_stroke(stroke);
                     doc.revisions.bump(*page_index);
                 }
             }
@@ -222,10 +223,53 @@ impl DocumentCommand {
     }
 }
 
+enum JournalJob {
+    Append(PathBuf, Box<DocumentCommand>),
+    Clear(PathBuf),
+    Flush(mpsc::Sender<()>),
+}
+
+static JOURNAL_TX: OnceLock<mpsc::Sender<JournalJob>> = OnceLock::new();
+
+fn journal_worker() -> &'static mpsc::Sender<JournalJob> {
+    JOURNAL_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<JournalJob>();
+        std::thread::Builder::new()
+            .name("minote-journal".to_string())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    match job {
+                        JournalJob::Append(path, cmd) => {
+                            let _ = OperationJournal::append_sync(&path, &cmd);
+                        }
+                        JournalJob::Clear(path) => {
+                            if path.exists() {
+                                let _ = fs::remove_file(&path);
+                            }
+                        }
+                        JournalJob::Flush(done) => {
+                            let _ = done.send(());
+                        }
+                    }
+                }
+            })
+            .ok();
+        tx
+    })
+}
+
 pub struct OperationJournal;
 
 impl OperationJournal {
     pub fn append(journal_path: &Path, cmd: &DocumentCommand) -> Result<()> {
+        let _ = journal_worker().send(JournalJob::Append(
+            journal_path.to_path_buf(),
+            Box::new(cmd.clone()),
+        ));
+        Ok(())
+    }
+
+    fn append_sync(journal_path: &Path, cmd: &DocumentCommand) -> Result<()> {
         if let Some(parent) = journal_path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -239,7 +283,17 @@ impl OperationJournal {
         Ok(())
     }
 
+    pub fn flush_pending() {
+        if let Some(tx) = JOURNAL_TX.get() {
+            let (done_tx, done_rx) = mpsc::channel();
+            if tx.send(JournalJob::Flush(done_tx)).is_ok() {
+                let _ = done_rx.recv();
+            }
+        }
+    }
+
     pub fn replay_if_present(journal_path: &Path, doc: &mut NoteDocument) -> Result<usize> {
+        Self::flush_pending();
         if !journal_path.exists() {
             return Ok(0);
         }
@@ -259,7 +313,10 @@ impl OperationJournal {
     }
 
     pub fn clear(journal_path: &Path) -> Result<()> {
-        if journal_path.exists() {
+        if JOURNAL_TX.get().is_some() {
+            let _ = journal_worker().send(JournalJob::Clear(journal_path.to_path_buf()));
+            Self::flush_pending();
+        } else if journal_path.exists() {
             fs::remove_file(journal_path)?;
         }
         Ok(())

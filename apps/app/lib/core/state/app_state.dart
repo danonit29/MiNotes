@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../bridge/minote_ffi.dart';
@@ -127,16 +128,46 @@ class SearchHitModel {
 }
 
 class LivePreviewStroke {
-  final List<Offset> points;
+  final ui.Path path = ui.Path();
   final Color color;
   final double width;
   final bool isHighlighter;
-  const LivePreviewStroke({
-    required this.points,
+  Offset? _lastPoint;
+  int pointCount = 0;
+
+  LivePreviewStroke({
+    required Offset start,
     required this.color,
     required this.width,
     required this.isHighlighter,
-  });
+  }) {
+    path.moveTo(start.dx, start.dy);
+    path.lineTo(start.dx + 0.1, start.dy + 0.1);
+    _lastPoint = start;
+    pointCount = 1;
+  }
+
+  /// Appends a stylus point incrementally with 1.35px jitter filtering and midpoint Bezier smoothing.
+  bool addPoint(Offset p) {
+    final prev = _lastPoint;
+    if (prev == null) {
+      path.moveTo(p.dx, p.dy);
+      _lastPoint = p;
+      pointCount = 1;
+      return true;
+    }
+    final dx = p.dx - prev.dx;
+    final dy = p.dy - prev.dy;
+    if (dx * dx + dy * dy < 1.82) {
+      return false;
+    }
+    final midX = (prev.dx + p.dx) * 0.5;
+    final midY = (prev.dy + p.dy) * 0.5;
+    path.quadraticBezierTo(prev.dx, prev.dy, midX, midY);
+    _lastPoint = p;
+    pointCount++;
+    return true;
+  }
 }
 
 class MiNoteController extends ChangeNotifier {
@@ -145,8 +176,10 @@ class MiNoteController extends ChangeNotifier {
   Timer? _autosaveTimer;
   Timer? _resizeDebounceTimer;
   Timer? _thumbDelayTimer;
+  Timer? _thumbSingleTimer;
   bool _rendering = false;
   bool _pendingRedraw = false;
+  bool _overlayScheduled = false;
   bool _disposed = false;
   double _lastCanvasW = 0.0;
   double _lastCanvasH = 0.0;
@@ -218,7 +251,6 @@ class MiNoteController extends ChangeNotifier {
 
   // High-frequency GPU overlay state (0 widget rebuilds during pen/hover)
   LivePreviewStroke? liveStroke;
-  final List<Offset> _livePoints = [];
   int overlayVersion = 0;
   Offset? hoverCursorPos;
   double hoverCursorRadius = 4.0;
@@ -448,11 +480,22 @@ class MiNoteController extends ChangeNotifier {
     });
   }
 
+  void _scheduleOverlayEmit() {
+    overlayVersion++;
+    if (_overlayScheduled || _disposed) return;
+    _overlayScheduled = true;
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _overlayScheduled = false;
+      if (!_disposed) {
+        overlayNotifier.emit();
+      }
+    });
+  }
+
   void clearHoverCursor() {
     if (hoverCursorPos != null) {
       hoverCursorPos = null;
-      overlayVersion++;
-      overlayNotifier.emit();
+      _scheduleOverlayEmit();
     }
   }
 
@@ -483,8 +526,7 @@ class MiNoteController extends ChangeNotifier {
       livePenHover = isPen;
       livePenTiltX = tiltX;
       livePenTiltY = tiltY;
-      overlayVersion++;
-      overlayNotifier.emit();
+      _scheduleOverlayEmit();
       return;
     }
 
@@ -494,32 +536,28 @@ class MiNoteController extends ChangeNotifier {
       livePenTiltY = tiltY;
       livePenHover = false;
       if (_isInkTool(activeTool) && !eraser && !barrel) {
-        _livePoints
-          ..clear()
-          ..add(event.localPosition);
         liveStroke = LivePreviewStroke(
-          points: _livePoints,
+          start: event.localPosition,
           color: kInkPalette[activeColorIndex],
           width: strokeWidthPt * (zoomPercent / 100.0) * (activeTool == 'highlighter' ? 4.2 : 1.0),
           isHighlighter: activeTool == 'highlighter',
         );
-        overlayVersion++;
-        overlayNotifier.emit();
+        _scheduleOverlayEmit();
       }
     } else if (kindCode == 1) {
       livePenPressure = normPressure;
       livePenTiltX = tiltX;
       livePenTiltY = tiltY;
       if (liveStroke != null) {
-        _livePoints.add(event.localPosition);
-        overlayVersion++;
-        overlayNotifier.emit();
+        if (!liveStroke!.addPoint(event.localPosition)) {
+          // Sub-pixel stylus jitter: skip FFI push & overlay repaint
+          return;
+        }
+        _scheduleOverlayEmit();
       }
     } else if (kindCode == 2) {
-      _livePoints.clear();
       liveStroke = null;
-      overlayVersion++;
-      overlayNotifier.emit();
+      _scheduleOverlayEmit();
     }
 
     final dirty = _ffi.penInput(
@@ -539,7 +577,13 @@ class MiNoteController extends ChangeNotifier {
     if (kindCode == 2) {
       _applyHud(_ffi.getHud());
       requestCanvasRender();
-      unawaited(Future<void>.microtask(() => _refreshPageThumb(currentPage)));
+      final pageToRefresh = currentPage;
+      _thumbSingleTimer?.cancel();
+      _thumbSingleTimer = Timer(const Duration(milliseconds: 650), () {
+        if (!_disposed && inEditor && !activeIsTextDoc) {
+          _refreshPageThumb(pageToRefresh);
+        }
+      });
     } else if (dirty && liveStroke == null) {
       requestCanvasRender();
     }
@@ -668,6 +712,7 @@ class MiNoteController extends ChangeNotifier {
     _autosaveTimer?.cancel();
     _resizeDebounceTimer?.cancel();
     _thumbDelayTimer?.cancel();
+    _thumbSingleTimer?.cancel();
     canvasImage?.dispose();
     for (final img in pageThumbs.values) {
       img.dispose();

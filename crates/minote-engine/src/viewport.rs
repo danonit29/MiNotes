@@ -373,15 +373,146 @@ impl ViewportEngine {
             .collect()
     }
 
+    /// Maps screen coordinates to `(page_index, PagePoint, PageTransform)` without heap allocation.
+    #[must_use]
+    pub fn hit_test_page_with_xform(
+        &self,
+        pages: &[Page],
+        screen: ScreenPoint,
+    ) -> Option<(usize, PagePoint, PageTransform)> {
+        if pages.is_empty() {
+            return None;
+        }
+        let scale = self.zoom * PT_TO_PX_AT_100;
+        let gap_y = if self.show_gaps { 22.0 } else { 0.0 };
+        let gap_x = if self.show_gaps { 18.0 } else { 0.0 };
+        let top_margin = if self.show_gaps { 24.0 } else { 0.0 };
+
+        match self.layout {
+            PageLayoutMode::SinglePage => {
+                let idx = self.current_page.min(pages.len().saturating_sub(1));
+                let page = &pages[idx];
+                let (pw, ph) = Self::effective_page_size(page);
+                let dw = pw * scale;
+                let dh = ph * scale;
+                let ox = ((self.viewport_w - dw) * 0.5).max(16.0) - self.scroll_x;
+                let oy = ((self.viewport_h - dh) * 0.5).max(top_margin) - self.scroll_y;
+                let xform = PageTransform {
+                    origin_x: ox,
+                    origin_y: oy,
+                    scale,
+                    width_pt: page.width_pt,
+                    height_pt: page.height_pt,
+                    rotation_deg: Self::page_rotation(page),
+                };
+                if xform.contains_screen_point(screen) {
+                    return Some((idx, xform.screen_to_page(screen), xform));
+                }
+                None
+            }
+            PageLayoutMode::ContinuousVertical => {
+                let mut cur_y = top_margin;
+                for (i, page) in pages.iter().enumerate() {
+                    let (pw, ph) = Self::effective_page_size(page);
+                    let dw = pw * scale;
+                    let dh = ph * scale;
+                    let oy = cur_y - self.scroll_y;
+                    if oy > screen.y {
+                        break;
+                    }
+                    if oy + dh >= screen.y {
+                        let ox = ((self.viewport_w - dw) * 0.5).max(16.0) - self.scroll_x;
+                        let xform = PageTransform {
+                            origin_x: ox,
+                            origin_y: oy,
+                            scale,
+                            width_pt: page.width_pt,
+                            height_pt: page.height_pt,
+                            rotation_deg: Self::page_rotation(page),
+                        };
+                        if xform.contains_screen_point(screen) {
+                            return Some((i, xform.screen_to_page(screen), xform));
+                        }
+                    }
+                    cur_y += dh + gap_y;
+                }
+                None
+            }
+            PageLayoutMode::TwoPageSpread => {
+                let mut cur_y = top_margin;
+                let mut i = 0;
+                while i < pages.len() {
+                    let p_left = &pages[i];
+                    let (lw, lh) = Self::effective_page_size(p_left);
+                    let dlw = lw * scale;
+                    let dlh = lh * scale;
+                    let oy = cur_y - self.scroll_y;
+                    if oy > screen.y {
+                        break;
+                    }
+                    if i + 1 < pages.len() {
+                        let p_right = &pages[i + 1];
+                        let (rw, rh) = Self::effective_page_size(p_right);
+                        let drw = rw * scale;
+                        let drh = rh * scale;
+                        let row_w = dlw + gap_x + drw;
+                        let row_h = dlh.max(drh);
+                        if oy + row_h >= screen.y {
+                            let start_x = ((self.viewport_w - row_w) * 0.5).max(16.0) - self.scroll_x;
+                            let xl = PageTransform {
+                                origin_x: start_x,
+                                origin_y: oy,
+                                scale,
+                                width_pt: p_left.width_pt,
+                                height_pt: p_left.height_pt,
+                                rotation_deg: Self::page_rotation(p_left),
+                            };
+                            if xl.contains_screen_point(screen) {
+                                return Some((i, xl.screen_to_page(screen), xl));
+                            }
+                            let xr = PageTransform {
+                                origin_x: start_x + dlw + gap_x,
+                                origin_y: oy,
+                                scale,
+                                width_pt: p_right.width_pt,
+                                height_pt: p_right.height_pt,
+                                rotation_deg: Self::page_rotation(p_right),
+                            };
+                            if xr.contains_screen_point(screen) {
+                                return Some((i + 1, xr.screen_to_page(screen), xr));
+                            }
+                        }
+                        cur_y += row_h + gap_y;
+                        i += 2;
+                    } else {
+                        if oy + dlh >= screen.y {
+                            let start_x = ((self.viewport_w - dlw) * 0.5).max(16.0) - self.scroll_x;
+                            let xl = PageTransform {
+                                origin_x: start_x,
+                                origin_y: oy,
+                                scale,
+                                width_pt: p_left.width_pt,
+                                height_pt: p_left.height_pt,
+                                rotation_deg: Self::page_rotation(p_left),
+                            };
+                            if xl.contains_screen_point(screen) {
+                                return Some((i, xl.screen_to_page(screen), xl));
+                            }
+                        }
+                        cur_y += dlh + gap_y;
+                        i += 1;
+                    }
+                }
+                None
+            }
+        }
+    }
+
     /// Maps screen coordinates to `(page_index, PagePoint)`.
     #[must_use]
     pub fn hit_test_page(&self, pages: &[Page], screen: ScreenPoint) -> Option<(usize, PagePoint)> {
-        for placed in self.visible_pages(pages) {
-            if placed.xform.contains_screen_point(screen) {
-                return Some((placed.page_index, placed.xform.screen_to_page(screen)));
-            }
-        }
-        None
+        self.hit_test_page_with_xform(pages, screen)
+            .map(|(idx, pt, _)| (idx, pt))
     }
 
     /// Computes required backdrop & 512x512 high-DPI tiles for visible PDF pages.

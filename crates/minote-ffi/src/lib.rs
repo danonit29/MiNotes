@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use minote_core::{
-    ColorRgba, DocId, FolderId, ObjectId, PaperColor, PaperSize, PaperTemplate,
+    ColorRgba, DocId, FolderId, ObjectId, PageTransform, PaperColor, PaperSize, PaperTemplate,
     PenBackendMode, PenSample, PointerKind, ScreenPoint, ThemeMode, ToolKind,
 };
 use minote_engine::{
@@ -84,6 +84,7 @@ pub struct MiNoteEngineHandle {
     last_pen_tilt_x: f32,
     last_pen_tilt_y: f32,
     last_pen_hover: bool,
+    active_pen_xform: Option<(usize, PageTransform)>,
 }
 
 #[derive(Serialize)]
@@ -293,6 +294,7 @@ impl MiNoteEngineHandle {
             last_pen_tilt_x: 0.0,
             last_pen_tilt_y: 0.0,
             last_pen_hover: false,
+            active_pen_xform: None,
         })
     }
 
@@ -1106,7 +1108,7 @@ impl MiNoteEngineHandle {
             self.pdf_epoch = self.pdf_epoch.wrapping_add(1);
             self.dirty_canvas = true;
         }
-        changed || self.dirty_canvas
+        changed
     }
 
     fn handle_pen(&mut self, kind_code: i32, sample: PenSample) -> bool {
@@ -1141,7 +1143,6 @@ impl MiNoteEngineHandle {
         };
 
         self.cursor = None;
-        self.dirty_canvas = true;
 
         if effective_tool == ToolKind::Hand {
             match kind_code {
@@ -1159,16 +1160,38 @@ impl MiNoteEngineHandle {
                 }
                 _ => self.last_drag_screen = None,
             }
+            self.dirty_canvas = true;
             return true;
         }
 
-        let Some((page_idx, mut page_pt)) =
-            session.viewport.hit_test_page(&session.doc.pages, sample.pos)
-        else {
+        // O(1) coordinate mapping during active stroke drag (PointerMove)
+        let mapped = if kind_code == 1
+            && let Some((cached_idx, xf)) = self.active_pen_xform
+        {
+            Some((cached_idx, xf.screen_to_page(sample.pos)))
+        } else if let Some((idx, pt, xf)) = session
+            .viewport
+            .hit_test_page_with_xform(&session.doc.pages, sample.pos)
+        {
+            if kind_code == 0 {
+                self.active_pen_xform = Some((idx, xf));
+            }
+            Some((idx, pt))
+        } else {
+            None
+        };
+
+        if kind_code == 2 {
+            self.active_pen_xform = None;
+        }
+
+        let Some((page_idx, mut page_pt)) = mapped else {
             if kind_code == 2 {
                 self.finish_stroke();
+                self.dirty_canvas = true;
+                return true;
             }
-            return true;
+            return false;
         };
 
         if self.ruler.visible && effective_tool.is_drawing_ink() {
@@ -1176,6 +1199,7 @@ impl MiNoteEngineHandle {
         }
 
         let jp = self.workspace.journal_path(doc_id);
+        let mut needs_redraw = false;
         match effective_tool {
             ToolKind::TapeTool => {
                 if kind_code == 0 {
@@ -1216,6 +1240,7 @@ impl MiNoteEngineHandle {
                             Some(&jp),
                         );
                     }
+                    needs_redraw = true;
                 }
             }
             ToolKind::LaserPointer => {
@@ -1228,8 +1253,10 @@ impl MiNoteEngineHandle {
                         pos: page_pt,
                         created_ms: now_ms,
                     });
+                    needs_redraw = true;
                 } else if kind_code == 2 {
                     self.laser_trail.clear();
+                    needs_redraw = true;
                 }
             }
             ToolKind::PartialEraser | ToolKind::WholeEraser => {
@@ -1277,6 +1304,7 @@ impl MiNoteEngineHandle {
                                 &mut session.doc,
                                 Some(&jp),
                             );
+                            needs_redraw = true;
                         }
                     }
                 }
@@ -1286,9 +1314,11 @@ impl MiNoteEngineHandle {
                     self.lasso.drawing = true;
                     self.lasso.polygon.clear();
                     self.lasso.polygon.push(page_pt);
+                    needs_redraw = true;
                 }
                 1 if self.lasso.drawing => {
                     self.lasso.polygon.push(page_pt);
+                    needs_redraw = true;
                 }
                 2 if self.lasso.drawing => {
                     self.lasso.drawing = false;
@@ -1298,6 +1328,7 @@ impl MiNoteEngineHandle {
                         self.lasso.selected_strokes = sel;
                         self.lasso.selected_bounds = bounds;
                     }
+                    needs_redraw = true;
                 }
                 _ => {}
             },
@@ -1316,12 +1347,18 @@ impl MiNoteEngineHandle {
                     1 => self
                         .stroke_builder
                         .push(page_pt, &sample, &self.settings.pen),
-                    2 => self.finish_stroke(),
+                    2 => {
+                        self.finish_stroke();
+                        needs_redraw = true;
+                    }
                     _ => {}
                 }
             }
         }
-        true
+        if needs_redraw {
+            self.dirty_canvas = true;
+        }
+        needs_redraw
     }
 
     fn finish_stroke(&mut self) {
@@ -2029,7 +2066,7 @@ pub unsafe extern "C" fn minote_render_frame(
         doc_key: &doc_key,
         viewport: &session.viewport,
         tile_cache: &mut engine.tile_cache,
-        live_stroke: engine.stroke_builder.active.as_ref(),
+        live_stroke: None,
         laser_trail: &engine.laser_trail,
         lasso: &engine.lasso,
         ruler: &engine.ruler,

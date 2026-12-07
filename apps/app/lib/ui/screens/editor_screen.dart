@@ -791,7 +791,7 @@ class _LiveOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (liveStroke != null && liveStroke!.points.length >= 2) {
+    if (liveStroke != null && liveStroke!.pointCount >= 1) {
       final paint = Paint()
         ..color = liveStroke!.isHighlighter
             ? liveStroke!.color.withValues(alpha: 0.35)
@@ -800,12 +800,7 @@ class _LiveOverlayPainter extends CustomPainter {
         ..strokeWidth = liveStroke!.width
         ..strokeCap = liveStroke!.isHighlighter ? StrokeCap.square : StrokeCap.round
         ..strokeJoin = StrokeJoin.round;
-      final path = Path()
-        ..moveTo(liveStroke!.points.first.dx, liveStroke!.points.first.dy);
-      for (final p in liveStroke!.points.skip(1)) {
-        path.lineTo(p.dx, p.dy);
-      }
-      canvas.drawPath(path, paint);
+      canvas.drawPath(liveStroke!.path, paint);
     }
 
     if (hoverPos != null) {
