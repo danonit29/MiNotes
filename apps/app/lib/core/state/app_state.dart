@@ -9,6 +9,10 @@ import 'package:material_ui/material_ui.dart';
 import '../bridge/minote_ffi.dart';
 import '../theme/design_tokens.dart';
 
+class UiChannel extends ChangeNotifier {
+  void emit() => notifyListeners();
+}
+
 class FolderModel {
   final String id;
   final String name;
@@ -139,8 +143,21 @@ class MiNoteController extends ChangeNotifier {
   late final MiNoteFfi _ffi;
   Timer? _pollTimer;
   Timer? _autosaveTimer;
+  Timer? _resizeDebounceTimer;
+  Timer? _thumbDelayTimer;
   bool _rendering = false;
   bool _pendingRedraw = false;
+  bool _disposed = false;
+  double _lastCanvasW = 0.0;
+  double _lastCanvasH = 0.0;
+
+  // Granular rebuild channels to avoid rebuilding MaterialApp at 60-144 FPS
+  final UiChannel shellNotifier = UiChannel();
+  final UiChannel libraryNotifier = UiChannel();
+  final UiChannel hudNotifier = UiChannel();
+  final UiChannel canvasNotifier = UiChannel();
+  final UiChannel overlayNotifier = UiChannel();
+  final UiChannel thumbsNotifier = UiChannel();
 
   // Engine Snapshot Fields
   bool isDark = true;
@@ -188,17 +205,25 @@ class MiNoteController extends ChangeNotifier {
   // Local UI Animation & Shell State
   bool sidebarCollapsed = false;
   bool editorDrawerOpen = true;
-  String editorSidebarTab = 'pages'; // pages | bookmarks | outline | search
+  String editorSidebarTab = 'pages';
   bool focusMode = false;
-  String libraryStatus = 'loading'; // loading | empty | success | error
+  String libraryStatus = 'loading';
   String? libraryError;
 
   // Canvas & Thumbnail Images
   ui.Image? canvasImage;
   final Map<int, ui.Image> pageThumbs = {};
   String? _thumbsDocId;
+  int _thumbJobGen = 0;
+
+  // High-frequency GPU overlay state (0 widget rebuilds during pen/hover)
   LivePreviewStroke? liveStroke;
   final List<Offset> _livePoints = [];
+  int overlayVersion = 0;
+  Offset? hoverCursorPos;
+  double hoverCursorRadius = 4.0;
+  bool hoverIsEraser = false;
+  bool hoverIsLaser = false;
 
   MiNoteController() {
     final dataDir = _resolveDataDir();
@@ -210,7 +235,9 @@ class MiNoteController extends ChangeNotifier {
       }
     });
     _autosaveTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      _ffi.dispatch({'cmd': 'save_all'});
+      if (activeDocId != null) {
+        _ffi.dispatch({'cmd': 'save_all_quiet'});
+      }
     });
   }
 
@@ -226,20 +253,38 @@ class MiNoteController extends ChangeNotifier {
 
   bool get inEditor => activeDocId != null;
 
-  void dispatch(Map<String, dynamic> cmd, {bool refreshCanvas = true, bool refreshThumbs = false}) {
+  void dispatch(
+    Map<String, dynamic> cmd, {
+    bool refreshCanvas = true,
+    bool refreshThumbs = false,
+  }) {
     try {
+      final prevInEditor = inEditor;
+      final prevIsDark = isDark;
+      final prevThemeMode = themeMode;
       final snap = _ffi.dispatch(cmd);
       _applySnapshot(snap);
-      if (refreshThumbs) {
-        _refreshThumbnails();
+
+      if (refreshThumbs && inEditor && !activeIsTextDoc) {
+        _scheduleThumbnails(immediate: true);
       }
       if (refreshCanvas && inEditor && !activeIsTextDoc) {
         requestCanvasRender();
+      }
+
+      if (prevInEditor != inEditor || prevIsDark != isDark || prevThemeMode != themeMode) {
+        shellNotifier.emit();
+      }
+      if (inEditor) {
+        hudNotifier.emit();
+      } else {
+        libraryNotifier.emit();
       }
       notifyListeners();
     } catch (e) {
       libraryStatus = 'error';
       libraryError = e.toString();
+      libraryNotifier.emit();
       notifyListeners();
     }
   }
@@ -307,40 +352,107 @@ class MiNoteController extends ChangeNotifier {
     libraryError = null;
 
     if (activeDocId != prevDoc) {
+      _lastCanvasW = 0.0;
+      _lastCanvasH = 0.0;
+      _resizeDebounceTimer?.cancel();
+      _thumbDelayTimer?.cancel();
+      _thumbJobGen++;
       if (activeDocId != null) {
-        _refreshThumbnails();
         requestCanvasRender();
+        // Defer thumbnail batch until after AnimatedSwitcher 220ms transition completes
+        _scheduleThumbnails(immediate: false);
       } else {
         canvasImage?.dispose();
         canvasImage = null;
+        canvasNotifier.emit();
       }
+    }
+  }
+
+  void _applyHud(Map<String, dynamic> h) {
+    if (h.isEmpty) return;
+    final prevUndo = canUndo;
+    final prevRedo = canRedo;
+    final prevZoom = zoomPercent;
+    final prevPage = currentPage;
+    final prevCount = pageCount;
+
+    canUndo = h['can_undo'] as bool? ?? canUndo;
+    canRedo = h['can_redo'] as bool? ?? canRedo;
+    rulerVisible = h['ruler_visible'] as bool? ?? rulerVisible;
+    zoomPercent = (h['zoom_percent'] as num?)?.toInt() ?? zoomPercent;
+    currentPage = (h['current_page'] as num?)?.toInt() ?? currentPage;
+    pageCount = (h['page_count'] as num?)?.toInt() ?? pageCount;
+    activeTool = h['active_tool'] as String? ?? activeTool;
+    activeColorIndex = (h['active_color_index'] as num?)?.toInt() ?? activeColorIndex;
+    strokeWidthPt = (h['stroke_width_pt'] as num?)?.toDouble() ?? strokeWidthPt;
+    livePenPressure = (h['live_pen_pressure'] as num?)?.toDouble() ?? livePenPressure;
+    livePenTiltX = (h['live_pen_tilt_x'] as num?)?.toDouble() ?? livePenTiltX;
+    livePenTiltY = (h['live_pen_tilt_y'] as num?)?.toDouble() ?? livePenTiltY;
+    livePenHover = h['live_pen_hover'] as bool? ?? livePenHover;
+
+    if (prevUndo != canUndo ||
+        prevRedo != canRedo ||
+        prevZoom != zoomPercent ||
+        prevPage != currentPage ||
+        prevCount != pageCount) {
+      hudNotifier.emit();
     }
   }
 
   void toggleSidebar() {
     sidebarCollapsed = !sidebarCollapsed;
-    notifyListeners();
+    libraryNotifier.emit();
   }
 
   void toggleEditorDrawer() {
     editorDrawerOpen = !editorDrawerOpen;
-    notifyListeners();
+    hudNotifier.emit();
   }
 
   void setEditorSidebarTab(String tab) {
     editorSidebarTab = tab;
     if (!editorDrawerOpen) editorDrawerOpen = true;
-    notifyListeners();
+    hudNotifier.emit();
   }
 
   void toggleFocusMode() {
     focusMode = !focusMode;
-    notifyListeners();
+    hudNotifier.emit();
   }
 
   void resizeCanvas(double w, double h) {
-    if (_ffi.resizeCanvas(w, h)) {
-      requestCanvasRender();
+    if (_disposed || !inEditor || activeIsTextDoc) return;
+    if ((_lastCanvasW - w).abs() < 0.5 && (_lastCanvasH - h).abs() < 0.5) return;
+
+    final firstMeasure = _lastCanvasW <= 0.0;
+    _lastCanvasW = w;
+    _lastCanvasH = h;
+
+    if (firstMeasure) {
+      if (_ffi.resizeCanvas(w, h)) {
+        _applyHud(_ffi.getHud());
+        requestCanvasRender();
+      }
+      return;
+    }
+
+    // Coalesce intermediate frames during 220ms drawer/window animations so slides stay 60-144 FPS
+    _resizeDebounceTimer?.cancel();
+    _resizeDebounceTimer = Timer(const Duration(milliseconds: 36), () {
+      if (_disposed || !inEditor || activeIsTextDoc) return;
+      if (_ffi.resizeCanvas(_lastCanvasW, _lastCanvasH)) {
+        _applyHud(_ffi.getHud());
+        requestCanvasRender();
+      }
+    });
+  }
+
+  void clearHoverCursor() {
+    if (hoverCursorPos != null) {
+      hoverCursorPos = null;
+      overlayVersion++;
+      overlayNotifier.emit();
     }
   }
 
@@ -355,7 +467,26 @@ class MiNoteController extends ChangeNotifier {
         event.kind == PointerDeviceKind.invertedStylus;
     final ptrKind = isPen ? 1 : (event.kind == PointerDeviceKind.touch ? 2 : 0);
     final barrel = (event.buttons & kSecondaryStylusButton) != 0;
-    final eraser = event.kind == PointerDeviceKind.invertedStylus;
+    final eraser = event.kind == PointerDeviceKind.invertedStylus ||
+        activeTool == 'partial_eraser' ||
+        activeTool == 'whole_eraser';
+
+    // Update GPU hover/cursor overlay without triggering CPU canvas render
+    hoverCursorPos = event.localPosition;
+    hoverIsEraser = eraser || barrel;
+    hoverIsLaser = activeTool == 'laser';
+    hoverCursorRadius = hoverIsEraser
+        ? 12.0
+        : (strokeWidthPt * (zoomPercent / 100.0) * 0.65).clamp(3.0, 26.0);
+
+    if (kindCode == 3) {
+      livePenHover = isPen;
+      livePenTiltX = tiltX;
+      livePenTiltY = tiltY;
+      overlayVersion++;
+      overlayNotifier.emit();
+      return;
+    }
 
     if (kindCode == 0) {
       livePenPressure = normPressure;
@@ -367,11 +498,13 @@ class MiNoteController extends ChangeNotifier {
           ..clear()
           ..add(event.localPosition);
         liveStroke = LivePreviewStroke(
-          points: List.unmodifiable(_livePoints),
+          points: _livePoints,
           color: kInkPalette[activeColorIndex],
           width: strokeWidthPt * (zoomPercent / 100.0) * (activeTool == 'highlighter' ? 4.2 : 1.0),
           isHighlighter: activeTool == 'highlighter',
         );
+        overlayVersion++;
+        overlayNotifier.emit();
       }
     } else if (kindCode == 1) {
       livePenPressure = normPressure;
@@ -379,21 +512,14 @@ class MiNoteController extends ChangeNotifier {
       livePenTiltY = tiltY;
       if (liveStroke != null) {
         _livePoints.add(event.localPosition);
-        liveStroke = LivePreviewStroke(
-          points: List.unmodifiable(_livePoints),
-          color: liveStroke!.color,
-          width: liveStroke!.width,
-          isHighlighter: liveStroke!.isHighlighter,
-        );
-        notifyListeners();
+        overlayVersion++;
+        overlayNotifier.emit();
       }
     } else if (kindCode == 2) {
       _livePoints.clear();
       liveStroke = null;
-    } else if (kindCode == 3 && isPen) {
-      livePenHover = true;
-      livePenTiltX = tiltX;
-      livePenTiltY = tiltY;
+      overlayVersion++;
+      overlayNotifier.emit();
     }
 
     final dirty = _ffi.penInput(
@@ -403,7 +529,7 @@ class MiNoteController extends ChangeNotifier {
       pressure: normPressure,
       tiltX: tiltX,
       tiltY: tiltY,
-      hover: kindCode == 3,
+      hover: false,
       barrel: barrel,
       eraser: eraser,
       pointerKind: ptrKind,
@@ -411,10 +537,9 @@ class MiNoteController extends ChangeNotifier {
     );
 
     if (kindCode == 2) {
-      _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
-      _refreshPageThumb(currentPage);
+      _applyHud(_ffi.getHud());
       requestCanvasRender();
-      notifyListeners();
+      unawaited(Future<void>.microtask(() => _refreshPageThumb(currentPage)));
     } else if (dirty && liveStroke == null) {
       requestCanvasRender();
     }
@@ -422,9 +547,8 @@ class MiNoteController extends ChangeNotifier {
 
   void handleScroll(double dx, double dy, bool ctrl, Offset pos) {
     if (_ffi.scroll(dx: dx, dy: dy, ctrl: ctrl, x: pos.dx, y: pos.dy)) {
-      _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
+      _applyHud(_ffi.getHud());
       requestCanvasRender();
-      notifyListeners();
     }
   }
 
@@ -436,6 +560,7 @@ class MiNoteController extends ChangeNotifier {
       t == 'highlighter';
 
   void requestCanvasRender() {
+    if (_disposed) return;
     if (_rendering) {
       _pendingRedraw = true;
       return;
@@ -452,11 +577,15 @@ class MiNoteController extends ChangeNotifier {
       buf.height,
       ui.PixelFormat.rgba8888,
       (img) {
+        if (_disposed) {
+          img.dispose();
+          return;
+        }
         final old = canvasImage;
         canvasImage = img;
         old?.dispose();
         _rendering = false;
-        notifyListeners();
+        canvasNotifier.emit();
         if (_pendingRedraw) {
           _pendingRedraw = false;
           requestCanvasRender();
@@ -465,7 +594,21 @@ class MiNoteController extends ChangeNotifier {
     );
   }
 
-  void _refreshThumbnails() {
+  void _scheduleThumbnails({required bool immediate}) {
+    _thumbDelayTimer?.cancel();
+    final gen = ++_thumbJobGen;
+    if (immediate) {
+      unawaited(_runThumbBatch(gen));
+      return;
+    }
+    _thumbDelayTimer = Timer(const Duration(milliseconds: 240), () {
+      if (!_disposed && gen == _thumbJobGen && inEditor && !activeIsTextDoc) {
+        unawaited(_runThumbBatch(gen));
+      }
+    });
+  }
+
+  Future<void> _runThumbBatch(int gen) async {
     if (_thumbsDocId != activeDocId) {
       for (final img in pageThumbs.values) {
         img.dispose();
@@ -473,33 +616,68 @@ class MiNoteController extends ChangeNotifier {
       pageThumbs.clear();
       _thumbsDocId = activeDocId;
     }
+
     final limit = math.min(pageCount, 32);
-    for (var i = 0; i < limit; i++) {
-      _refreshPageThumb(i);
+    // Prioritize current page first, then load in small chunks across frames
+    final order = <int>[
+      if (currentPage >= 0 && currentPage < limit) currentPage,
+      for (var i = 0; i < limit; i++)
+        if (i != currentPage) i,
+    ];
+
+    var countInBatch = 0;
+    for (final pageIdx in order) {
+      if (_disposed || gen != _thumbJobGen || !inEditor) return;
+      _refreshPageThumb(pageIdx, notifyImmediately: false);
+      countInBatch++;
+      if (countInBatch >= 4) {
+        countInBatch = 0;
+        thumbsNotifier.emit();
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+    if (!_disposed && gen == _thumbJobGen) {
+      thumbsNotifier.emit();
     }
   }
 
-  void _refreshPageThumb(int pageIndex) {
+  void _refreshPageThumb(int pageIndex, {bool notifyImmediately = true}) {
+    if (_disposed) return;
     const w = 112;
     const h = 140;
     final bytes = _ffi.renderThumbnail(pageIndex, w, h);
     if (bytes == null) return;
     ui.decodeImageFromPixels(bytes, w, h, ui.PixelFormat.rgba8888, (img) {
+      if (_disposed) {
+        img.dispose();
+        return;
+      }
       final old = pageThumbs[pageIndex];
       pageThumbs[pageIndex] = img;
       old?.dispose();
-      notifyListeners();
+      if (notifyImmediately) {
+        thumbsNotifier.emit();
+      }
     });
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _pollTimer?.cancel();
     _autosaveTimer?.cancel();
+    _resizeDebounceTimer?.cancel();
+    _thumbDelayTimer?.cancel();
     canvasImage?.dispose();
     for (final img in pageThumbs.values) {
       img.dispose();
     }
+    shellNotifier.dispose();
+    libraryNotifier.dispose();
+    hudNotifier.dispose();
+    canvasNotifier.dispose();
+    overlayNotifier.dispose();
+    thumbsNotifier.dispose();
     _ffi.dispose();
     super.dispose();
   }

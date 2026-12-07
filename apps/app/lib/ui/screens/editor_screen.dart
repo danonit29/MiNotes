@@ -28,6 +28,8 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _showMoreTools = false;
   bool _showWidthFlyout = false;
   bool _showColorFlyout = false;
+  double _lastMeasuredCanvasW = 0.0;
+  double _lastMeasuredCanvasH = 0.0;
 
   @override
   void dispose() {
@@ -40,17 +42,20 @@ class _EditorScreenState extends State<EditorScreen> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final t = c.tokens;
+    return ListenableBuilder(
+      listenable: Listenable.merge([c.hudNotifier, c.shellNotifier]),
+      builder: (context, _) {
+        final t = c.tokens;
 
-    if (c.activeIsTextDoc && _syncedTextDocId != c.activeDocId) {
-      _syncedTextDocId = c.activeDocId;
-      _textDocCtrl.text = c.textDocBody;
-    }
+        if (c.activeIsTextDoc && _syncedTextDocId != c.activeDocId) {
+          _syncedTextDocId = c.activeDocId;
+          _textDocCtrl.text = c.textDocBody;
+        }
 
-    return Container(
-      color: t.appBg,
-      child: Column(
-        children: [
+        return Container(
+          color: t.appBg,
+          child: Column(
+            children: [
           // ==================== ROW 1: INTEGRATED TITLE & TAB BAR ====================
           AnimatedSize(
             duration: const Duration(milliseconds: 220),
@@ -534,6 +539,8 @@ class _EditorScreenState extends State<EditorScreen> {
         ],
       ),
     );
+      },
+    );
   }
 
   Widget _buildTextDocumentView(MiNoteController c, MiNoteTokens t) {
@@ -572,53 +579,92 @@ class _EditorScreenState extends State<EditorScreen> {
   Widget _buildCanvasViewport(MiNoteController c, MiNoteTokens t) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          c.resizeCanvas(constraints.maxWidth, constraints.maxHeight);
-        });
+        final cw = constraints.maxWidth;
+        final ch = constraints.maxHeight;
+        if ((_lastMeasuredCanvasW - cw).abs() >= 0.5 ||
+            (_lastMeasuredCanvasH - ch).abs() >= 0.5) {
+          _lastMeasuredCanvasW = cw;
+          _lastMeasuredCanvasH = ch;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            c.resizeCanvas(cw, ch);
+          });
+        }
 
         return Stack(
           children: [
-            Listener(
-              behavior: HitTestBehavior.opaque,
-              onPointerDown: (e) {
-                if (_showPenFlyout || _showMoreTools || _showWidthFlyout || _showColorFlyout) {
-                  setState(() {
-                    _showPenFlyout = false;
-                    _showMoreTools = false;
-                    _showWidthFlyout = false;
-                    _showColorFlyout = false;
-                  });
-                }
-                if (c.activeTool == 'text') {
-                  setState(() {
-                    _inlineTextPos = e.localPosition;
-                    _inlineTextCtrl.clear();
-                  });
-                  return;
-                }
-                c.handlePointer(0, e);
-              },
-              onPointerMove: (e) => c.handlePointer(1, e),
-              onPointerUp: (e) => c.handlePointer(2, e),
-              onPointerHover: (e) => c.handlePointer(3, e),
-              onPointerSignal: (signal) {
-                if (signal is PointerScrollEvent) {
-                  final keys = HardwareKeyboard.instance.logicalKeysPressed;
-                  final ctrl = keys.contains(LogicalKeyboardKey.controlLeft) ||
-                      keys.contains(LogicalKeyboardKey.controlRight);
-                  c.handleScroll(
-                    signal.scrollDelta.dx,
-                    signal.scrollDelta.dy,
-                    ctrl,
-                    signal.localPosition,
-                  );
-                }
-              },
-              child: CustomPaint(
-                size: Size(constraints.maxWidth, constraints.maxHeight),
-                painter: _CanvasScenePainter(
-                  image: c.canvasImage,
-                  liveStroke: c.liveStroke,
+            MouseRegion(
+              onExit: (_) => c.clearHoverCursor(),
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (e) {
+                  if (_showPenFlyout || _showMoreTools || _showWidthFlyout || _showColorFlyout) {
+                    setState(() {
+                      _showPenFlyout = false;
+                      _showMoreTools = false;
+                      _showWidthFlyout = false;
+                      _showColorFlyout = false;
+                    });
+                  }
+                  if (c.activeTool == 'text') {
+                    setState(() {
+                      _inlineTextPos = e.localPosition;
+                      _inlineTextCtrl.clear();
+                    });
+                    return;
+                  }
+                  c.handlePointer(0, e);
+                },
+                onPointerMove: (e) => c.handlePointer(1, e),
+                onPointerUp: (e) => c.handlePointer(2, e),
+                onPointerHover: (e) => c.handlePointer(3, e),
+                onPointerSignal: (signal) {
+                  if (signal is PointerScrollEvent) {
+                    final keys = HardwareKeyboard.instance.logicalKeysPressed;
+                    final ctrl = keys.contains(LogicalKeyboardKey.controlLeft) ||
+                        keys.contains(LogicalKeyboardKey.controlRight);
+                    c.handleScroll(
+                      signal.scrollDelta.dx,
+                      signal.scrollDelta.dy,
+                      ctrl,
+                      signal.localPosition,
+                    );
+                  }
+                },
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // Layer 1: Cached document raster from Rust core
+                    RepaintBoundary(
+                      child: ListenableBuilder(
+                        listenable: c.canvasNotifier,
+                        builder: (context, _) => CustomPaint(
+                          size: Size(cw, ch),
+                          isComplex: true,
+                          willChange: false,
+                          painter: _CanvasScenePainter(image: c.canvasImage),
+                        ),
+                      ),
+                    ),
+                    // Layer 2: 144-FPS GPU Live Stroke + Hover/Eraser/Laser Cursor Overlay
+                    RepaintBoundary(
+                      child: ListenableBuilder(
+                        listenable: c.overlayNotifier,
+                        builder: (context, _) => CustomPaint(
+                          size: Size(cw, ch),
+                          isComplex: false,
+                          willChange: true,
+                          painter: _LiveOverlayPainter(
+                            liveStroke: c.liveStroke,
+                            hoverPos: c.hoverCursorPos,
+                            hoverRadius: c.hoverCursorRadius,
+                            isEraser: c.hoverIsEraser,
+                            isLaser: c.hoverIsLaser,
+                            version: c.overlayVersion,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -708,8 +754,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
 class _CanvasScenePainter extends CustomPainter {
   final ui.Image? image;
-  final LivePreviewStroke? liveStroke;
-  _CanvasScenePainter({required this.image, required this.liveStroke});
+  _CanvasScenePainter({required this.image});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -717,9 +762,35 @@ class _CanvasScenePainter extends CustomPainter {
       canvas.drawImage(
         image!,
         Offset.zero,
-        Paint()..filterQuality = FilterQuality.medium,
+        Paint()..filterQuality = FilterQuality.low,
       );
     }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CanvasScenePainter oldDelegate) =>
+      oldDelegate.image != image;
+}
+
+class _LiveOverlayPainter extends CustomPainter {
+  final LivePreviewStroke? liveStroke;
+  final Offset? hoverPos;
+  final double hoverRadius;
+  final bool isEraser;
+  final bool isLaser;
+  final int version;
+
+  _LiveOverlayPainter({
+    required this.liveStroke,
+    required this.hoverPos,
+    required this.hoverRadius,
+    required this.isEraser,
+    required this.isLaser,
+    required this.version,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
     if (liveStroke != null && liveStroke!.points.length >= 2) {
       final paint = Paint()
         ..color = liveStroke!.isHighlighter
@@ -729,17 +800,32 @@ class _CanvasScenePainter extends CustomPainter {
         ..strokeWidth = liveStroke!.width
         ..strokeCap = liveStroke!.isHighlighter ? StrokeCap.square : StrokeCap.round
         ..strokeJoin = StrokeJoin.round;
-      final path = Path()..moveTo(liveStroke!.points.first.dx, liveStroke!.points.first.dy);
+      final path = Path()
+        ..moveTo(liveStroke!.points.first.dx, liveStroke!.points.first.dy);
       for (final p in liveStroke!.points.skip(1)) {
         path.lineTo(p.dx, p.dy);
       }
       canvas.drawPath(path, paint);
     }
+
+    if (hoverPos != null) {
+      final ringColor = isEraser
+          ? const Color(0xFFD33240)
+          : (isLaser ? const Color(0xFFEF4444) : const Color(0xFF5A5F6E));
+      canvas.drawCircle(
+        hoverPos!,
+        hoverRadius,
+        Paint()
+          ..color = ringColor.withValues(alpha: 0.72)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4,
+      );
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _CanvasScenePainter oldDelegate) =>
-      oldDelegate.image != image || oldDelegate.liveStroke != liveStroke;
+  bool shouldRepaint(covariant _LiveOverlayPainter oldDelegate) =>
+      oldDelegate.version != version;
 }
 
 class _DocumentTabChip extends StatefulWidget {
@@ -1049,13 +1135,16 @@ class _EditorLeftDrawer extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 160),
-            child: switch (c.editorSidebarTab) {
-              'outline' => _buildOutline(c, t),
-              'search' => _buildSearch(c, t),
-              _ => _buildPagesList(c, t, onlyBookmarks: c.editorSidebarTab == 'bookmarks'),
-            },
+          child: ListenableBuilder(
+            listenable: c.thumbsNotifier,
+            builder: (context, _) => AnimatedSwitcher(
+              duration: const Duration(milliseconds: 160),
+              child: switch (c.editorSidebarTab) {
+                'outline' => _buildOutline(c, t),
+                'search' => _buildSearch(c, t),
+                _ => _buildPagesList(c, t, onlyBookmarks: c.editorSidebarTab == 'bookmarks'),
+              },
+            ),
           ),
         ),
         // Bottom Page Stepper "< 1 / N >"

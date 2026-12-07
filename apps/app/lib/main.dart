@@ -95,8 +95,8 @@ class _MiNoteAppState extends State<MiNoteApp> {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
+    return ListenableBuilder(
+      listenable: _controller.shellNotifier,
       builder: (context, _) {
         final t = _controller.tokens;
         return MaterialApp(

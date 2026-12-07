@@ -32,9 +32,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final t = c.tokens;
-
-    return GestureDetector(
+    return ListenableBuilder(
+      listenable: Listenable.merge([c.libraryNotifier, c.shellNotifier]),
+      builder: (context, _) {
+        final t = c.tokens;
+        return GestureDetector(
       onTap: () {
         if (_showNewMenu) setState(() => _showNewMenu = false);
       },
@@ -327,21 +329,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ],
                   ),
 
-                  // Animated Floating "+ New" Dropdown Menu (7 choices)
-                  Positioned(
-                    right: 32,
-                    top: 88,
-                    child: IgnorePointer(
-                      ignoring: !_showNewMenu,
-                      child: AnimatedOpacity(
-                        duration: const Duration(milliseconds: 160),
-                        curve: Curves.easeOutCubic,
-                        opacity: _showNewMenu ? 1.0 : 0.0,
-                        child: AnimatedScale(
-                          duration: const Duration(milliseconds: 170),
+                    if (_showNewMenu)
+                      Positioned(
+                        right: 32,
+                        top: 88,
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 0.94, end: 1.0),
+                          duration: const Duration(milliseconds: 140),
                           curve: Curves.easeOutCubic,
-                          scale: _showNewMenu ? 1.0 : 0.94,
-                          alignment: Alignment.topRight,
+                          builder: (context, val, child) => Transform.scale(
+                            scale: val,
+                            alignment: Alignment.topRight,
+                            child: Opacity(
+                              opacity: ((val - 0.94) / 0.06).clamp(0.0, 1.0),
+                              child: child,
+                            ),
+                          ),
                           child: _NewMenuPopup(
                             tokens: t,
                             onSelect: (kind) {
@@ -355,14 +358,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           ),
                         ),
                       ),
-                    ),
-                  ),
                 ],
               ),
             ),
           ],
         ),
       ),
+    );
+      },
     );
   }
 
@@ -432,22 +435,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
           itemBuilder: (context, idx) {
             if (idx < c.documents.length) {
               final doc = c.documents[idx];
-              return _DocumentGridCard(
-                doc: doc,
-                tokens: t,
-                onOpen: () => c.dispatch({'cmd': 'open_document', 'id': doc.id}),
-                onAction: (action) => _handleDocAction(context, c, doc, action),
+              return RepaintBoundary(
+                child: _DocumentGridCard(
+                  doc: doc,
+                  tokens: t,
+                  onOpen: () => c.dispatch({'cmd': 'open_document', 'id': doc.id}),
+                  onAction: (action) => _handleDocAction(context, c, doc, action),
+                ),
               );
             }
             final folder = c.folders[idx - c.documents.length];
-            return _FolderGridCard(
-              folder: folder,
-              tokens: t,
-              onOpen: () => c.dispatch({
-                'cmd': 'set_library_filter',
-                'filter': 'folder',
-                'folder_id': folder.id,
-              }),
+            return RepaintBoundary(
+              child: _FolderGridCard(
+                folder: folder,
+                tokens: t,
+                onOpen: () => c.dispatch({
+                  'cmd': 'set_library_filter',
+                  'filter': 'folder',
+                  'folder_id': folder.id,
+                }),
+              ),
             );
           },
         );

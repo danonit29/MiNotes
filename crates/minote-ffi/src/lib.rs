@@ -19,7 +19,9 @@ use minote_engine::{
     ViewportEngine, ZoomFit, create_sample_calculus_notebook, erase_partial_stroke,
     recognize_smart_shape,
 };
-use minote_graphics::{CanvasRenderInput, OverlayCursor, render_canvas, render_thumbnail};
+use minote_graphics::{
+    CanvasRenderInput, OverlayCursor, StaticPageCache, render_canvas_cached_into, render_thumbnail,
+};
 use minote_pdf::{
     AutoPdfBackend, ExportAnnotationRect, ExportPageOverlay, ExportStroke, LopdfEditor,
     OutlineItem, PdfBackend, PdfHandle, PdfRenderPool, PdfSource, ReadingColors, ReadingPreset,
@@ -66,6 +68,8 @@ pub struct MiNoteEngineHandle {
     laser_trail: Vec<LaserTrailPoint>,
     cursor: Option<OverlayCursor>,
     tile_cache: LruTileCache,
+    page_cache: StaticPageCache,
+    pdf_epoch: u64,
     pdf_backend: AutoPdfBackend,
     pdf_pool: PdfRenderPool,
     pdf_wakeup: Arc<AtomicBool>,
@@ -206,6 +210,7 @@ enum EngineCommand {
     Redo,
     ZoomStep { factor: f32 },
     ZoomFitWidth,
+    ZoomFitPage,
     CycleLayout,
     ToggleGaps,
     CycleReadingMode,
@@ -223,6 +228,24 @@ enum EngineCommand {
         stroke_prediction: bool,
     },
     SaveAll,
+    SaveAllQuiet,
+}
+
+#[derive(Serialize)]
+struct HudSnapshotDto {
+    can_undo: bool,
+    can_redo: bool,
+    ruler_visible: bool,
+    zoom_percent: i32,
+    current_page: usize,
+    page_count: usize,
+    active_tool: String,
+    active_color_index: usize,
+    stroke_width_pt: f32,
+    live_pen_pressure: f32,
+    live_pen_tilt_x: f32,
+    live_pen_tilt_y: f32,
+    live_pen_hover: bool,
 }
 
 impl MiNoteEngineHandle {
@@ -254,6 +277,8 @@ impl MiNoteEngineHandle {
             laser_trail: Vec::new(),
             cursor: None,
             tile_cache: LruTileCache::new(256 * 1024 * 1024),
+            page_cache: StaticPageCache::new(16),
+            pdf_epoch: 0,
             pdf_backend: AutoPdfBackend::new(),
             pdf_pool,
             pdf_wakeup: wakeup,
@@ -456,6 +481,16 @@ impl MiNoteEngineHandle {
                     self.dirty_canvas = true;
                 }
             }
+            EngineCommand::ZoomFitPage => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    s.viewport.fit = ZoomFit::FitPage;
+                    s.viewport.recompute_fit_zoom(&s.doc.pages);
+                    self.request_visible_pdf_tiles();
+                    self.dirty_canvas = true;
+                }
+            }
             EngineCommand::CycleLayout => {
                 if let Some(id) = self.active_doc_id
                     && let Some(s) = self.sessions.get_mut(&id)
@@ -633,7 +668,7 @@ impl MiNoteEngineHandle {
                 self.settings.pen.stroke_prediction = stroke_prediction;
                 let _ = self.workspace.save_settings(&self.settings);
             }
-            EngineCommand::SaveAll => {
+            EngineCommand::SaveAll | EngineCommand::SaveAllQuiet => {
                 self.save_all_open();
             }
         }
@@ -1068,6 +1103,7 @@ impl MiNoteEngineHandle {
             }
         }
         if changed {
+            self.pdf_epoch = self.pdf_epoch.wrapping_add(1);
             self.dirty_canvas = true;
         }
         changed || self.dirty_canvas
@@ -1078,6 +1114,11 @@ impl MiNoteEngineHandle {
         self.last_pen_tilt_x = sample.tilt_x;
         self.last_pen_tilt_y = sample.tilt_y;
         self.last_pen_hover = sample.hover;
+
+        // 3 = hover, 4 = leave: rendered as zero-cost GPU overlay in Flutter, no CPU canvas redraw.
+        if kind_code == 3 || kind_code == 4 {
+            return false;
+        }
 
         let Some(doc_id) = self.active_doc_id else {
             return false;
@@ -1099,22 +1140,8 @@ impl MiNoteEngineHandle {
             self.active_tool
         };
 
-        self.cursor = Some(OverlayCursor {
-            pos: sample.pos,
-            tool: effective_tool,
-            radius_px: if matches!(effective_tool, ToolKind::WholeEraser | ToolKind::PartialEraser) {
-                12.0
-            } else {
-                (self.stroke_width_pt * session.viewport.zoom * 0.7).max(3.0)
-            },
-            visible: kind_code != 4,
-        });
+        self.cursor = None;
         self.dirty_canvas = true;
-
-        // 3 = hover, 4 = leave
-        if kind_code == 3 || kind_code == 4 {
-            return true;
-        }
 
         if effective_tool == ToolKind::Hand {
             match kind_code {
@@ -1787,8 +1814,17 @@ pub unsafe extern "C" fn minote_dispatch_json(
     if !cmd_json.is_null() {
         // SAFETY: Null-terminated UTF-8 JSON command string.
         let raw = unsafe { CStr::from_ptr(cmd_json) }.to_string_lossy();
+        let mut skip_snapshot = false;
         if let Ok(cmd) = serde_json::from_str::<EngineCommand>(&raw) {
+            if matches!(cmd, EngineCommand::SaveAllQuiet) {
+                skip_snapshot = true;
+            }
             engine.execute(cmd);
+        }
+        if skip_snapshot {
+            return CString::new("{}")
+                .map(CString::into_raw)
+                .unwrap_or(std::ptr::null_mut());
         }
     }
     let out = engine.snapshot_json();
@@ -1885,8 +1921,13 @@ pub unsafe extern "C" fn minote_resize_canvas(
     }
     // SAFETY: Caller passes a valid live handle.
     let engine = unsafe { &mut *handle };
-    engine.last_canvas_w = w.max(64.0);
-    engine.last_canvas_h = h.max(64.0);
+    let nw = w.max(64.0);
+    let nh = h.max(64.0);
+    if (engine.last_canvas_w - nw).abs() < 0.5 && (engine.last_canvas_h - nh).abs() < 0.5 {
+        return 0;
+    }
+    engine.last_canvas_w = nw;
+    engine.last_canvas_h = nh;
     if let Some(id) = engine.active_doc_id
         && let Some(s) = engine.sessions.get_mut(&id)
     {
@@ -1897,6 +1938,50 @@ pub unsafe extern "C" fn minote_resize_canvas(
         return 1;
     }
     0
+}
+
+/// Returns lightweight HUD state JSON without querying SQLite library tables.
+///
+/// # Safety
+/// `handle` must be a valid live engine pointer returned by `minote_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_get_hud_json(handle: *mut MiNoteEngineHandle) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: Caller passes a valid live handle.
+    let engine = unsafe { &*handle };
+    let (can_undo, can_redo, zoom_percent, current_page, page_count) =
+        if let Some(s) = engine.active_doc_id.and_then(|id| engine.sessions.get(&id)) {
+            (
+                s.history.can_undo(),
+                s.history.can_redo(),
+                (s.viewport.zoom * 100.0).round() as i32,
+                s.viewport.current_page,
+                s.doc.pages.len(),
+            )
+        } else {
+            (false, false, 100, 0, 1)
+        };
+    let hud = HudSnapshotDto {
+        can_undo,
+        can_redo,
+        ruler_visible: engine.ruler.visible,
+        zoom_percent,
+        current_page,
+        page_count,
+        active_tool: tool_to_str(engine.active_tool).to_string(),
+        active_color_index: engine.active_color_index,
+        stroke_width_pt: engine.stroke_width_pt,
+        live_pen_pressure: engine.last_pen_pressure,
+        live_pen_tilt_x: engine.last_pen_tilt_x,
+        live_pen_tilt_y: engine.last_pen_tilt_y,
+        live_pen_hover: engine.last_pen_hover,
+    };
+    let out = serde_json::to_string(&hud).unwrap_or_else(|_| "{}".to_string());
+    CString::new(out)
+        .map(CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety
@@ -1949,21 +2034,25 @@ pub unsafe extern "C" fn minote_render_frame(
         lasso: &engine.lasso,
         ruler: &engine.ruler,
         search_hits: &session.search_hits,
-        cursor: engine.cursor.as_ref(),
+        cursor: None,
         canvas_bg,
         dpi_scale: 1.0,
+        pdf_epoch: engine.pdf_epoch,
     };
-    let mut frame = render_canvas(&mut input);
-    unpremultiply_rgba_in_place(&mut frame.rgba_premul);
-    engine.frame_buffer = frame.rgba_premul;
+    let (frame_w, frame_h) = render_canvas_cached_into(
+        &mut input,
+        &mut engine.page_cache,
+        &mut engine.frame_buffer,
+        true,
+    );
 
     // SAFETY: Output pointers checked/assumed valid from FFI caller.
     unsafe {
         if !out_w.is_null() {
-            *out_w = frame.width;
+            *out_w = frame_w;
         }
         if !out_h.is_null() {
-            *out_h = frame.height;
+            *out_h = frame_h;
         }
         if !out_len.is_null() {
             *out_len = engine.frame_buffer.len();

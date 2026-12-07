@@ -1,3 +1,5 @@
+use std::collections::{HashMap, VecDeque};
+
 use tiny_skia::{
     BlendMode, Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Rect,
     Stroke as SkiaStroke, StrokeDash, Transform,
@@ -42,13 +44,160 @@ pub struct CanvasRenderInput<'a> {
     pub cursor: Option<&'a OverlayCursor>,
     pub canvas_bg: ColorRgba,
     pub dpi_scale: f32,
+    pub pdf_epoch: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct PageCacheKey {
+    page_id: u128,
+    scale_milli: u32,
+    rotation_deg: u16,
+    reading_preset: u8,
+    content_hash: u64,
+}
+
+/// LRU raster cache for static page layers (Paper/PDF + Objects + Committed Ink).
+/// Allows scrolling, panning, live ink, and dynamic overlays to run at 60-144 FPS
+/// without re-rasterizing TrueType glyphs, paper grids, or committed stroke contours.
+pub struct StaticPageCache {
+    entries: HashMap<PageCacheKey, Pixmap>,
+    order: VecDeque<PageCacheKey>,
+    max_entries: usize,
+    frame_pixmap: Option<Pixmap>,
+}
+
+impl Default for StaticPageCache {
+    fn default() -> Self {
+        Self::new(16)
+    }
+}
+
+impl StaticPageCache {
+    #[must_use]
+    pub fn new(max_entries: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            max_entries: max_entries.max(4),
+            frame_pixmap: None,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
+    fn get(&mut self, key: &PageCacheKey) -> Option<&Pixmap> {
+        if self.entries.contains_key(key) {
+            if let Some(pos) = self.order.iter().position(|k| k == key) {
+                self.order.remove(pos);
+                self.order.push_back(*key);
+            }
+            return self.entries.get(key);
+        }
+        None
+    }
+
+    fn insert(&mut self, key: PageCacheKey, pixmap: Pixmap) {
+        if !self.entries.contains_key(&key) {
+            while self.entries.len() >= self.max_entries {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.entries.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+            self.order.push_back(key);
+        }
+        self.entries.insert(key, pixmap);
+    }
+}
+
+fn fnv1a_mix(mut h: u64, val: u64) -> u64 {
+    h ^= val;
+    h.wrapping_mul(1_099_511_628_211)
+}
+
+fn compute_page_content_hash(
+    page: &Page,
+    lasso: &LassoState,
+    search_hits: &[SearchHit],
+    pdf_epoch: u64,
+) -> u64 {
+    let mut h: u64 = 14_695_981_039_346_656_037;
+    h = fnv1a_mix(h, page.strokes.len() as u64);
+    for s in &page.strokes {
+        h = fnv1a_mix(h, s.id.0.as_u128() as u64);
+        h = fnv1a_mix(h, s.points.len() as u64);
+        if lasso.selected_strokes.contains(&s.id) {
+            h = fnv1a_mix(h, 0x9E37_79B9);
+        }
+    }
+    h = fnv1a_mix(h, page.shapes.len() as u64);
+    for sh in &page.shapes {
+        h = fnv1a_mix(h, sh.id.0.as_u128() as u64);
+    }
+    h = fnv1a_mix(h, page.texts.len() as u64);
+    for tx in &page.texts {
+        h = fnv1a_mix(h, tx.id.0.as_u128() as u64);
+        h = fnv1a_mix(h, tx.text.len() as u64);
+    }
+    h = fnv1a_mix(h, page.tapes.len() as u64);
+    for tp in &page.tapes {
+        h = fnv1a_mix(h, tp.id.0.as_u128() as u64);
+        h = fnv1a_mix(h, u64::from(tp.revealed));
+    }
+    if let PageBackground::PdfPage { pdf_page_index, .. } = &page.background {
+        h = fnv1a_mix(h, pdf_epoch);
+        let hit_cnt = search_hits
+            .iter()
+            .filter(|hit| hit.page == *pdf_page_index)
+            .count() as u64;
+        h = fnv1a_mix(h, hit_cnt);
+    }
+    h
 }
 
 /// Renders the complete 6-Layer Scene Graph into a premultiplied RGBA8 framebuffer.
 pub fn render_canvas(input: &mut CanvasRenderInput<'_>) -> CanvasFrame {
-    let w = (input.viewport.viewport_w * input.dpi_scale).round().clamp(16.0, 4096.0) as u32;
-    let h = (input.viewport.viewport_h * input.dpi_scale).round().clamp(16.0, 4096.0) as u32;
-    let mut pixmap = Pixmap::new(w, h).unwrap_or_else(|| Pixmap::new(16, 16).expect("pixmap"));
+    let mut cache = StaticPageCache::new(4);
+    let mut out = Vec::new();
+    let (width, height) = render_canvas_cached_into(input, &mut cache, &mut out, false);
+    CanvasFrame {
+        width,
+        height,
+        rgba_premul: out,
+    }
+}
+
+/// Fast cached 6-Layer Scene Graph renderer that reuses static page layers & framebuffer memory.
+/// When `unpremultiply` is true, converts premultiplied RGBA8 in-place to straight RGBA8 for Flutter.
+pub fn render_canvas_cached_into(
+    input: &mut CanvasRenderInput<'_>,
+    page_cache: &mut StaticPageCache,
+    out_rgba: &mut Vec<u8>,
+    unpremultiply: bool,
+) -> (u32, u32) {
+    let w = (input.viewport.viewport_w * input.dpi_scale)
+        .round()
+        .clamp(16.0, 4096.0) as u32;
+    let h = (input.viewport.viewport_h * input.dpi_scale)
+        .round()
+        .clamp(16.0, 4096.0) as u32;
+
+    let need_alloc = page_cache
+        .frame_pixmap
+        .as_ref()
+        .is_none_or(|pm| pm.width() != w || pm.height() != h);
+    if need_alloc {
+        page_cache.frame_pixmap =
+            Some(Pixmap::new(w, h).unwrap_or_else(|| Pixmap::new(16, 16).expect("pixmap")));
+    }
+    let mut pixmap = page_cache
+        .frame_pixmap
+        .take()
+        .expect("frame pixmap allocated");
     pixmap.fill(Color::from_rgba8(
         input.canvas_bg.r,
         input.canvas_bg.g,
@@ -57,6 +206,7 @@ pub fn render_canvas(input: &mut CanvasRenderInput<'_>) -> CanvasFrame {
     ));
 
     let placed = input.viewport.visible_pages(&input.doc.pages);
+    let reading_preset = input.doc.reading_colors.preset as u8;
 
     for p in &placed {
         let Some(page) = input.doc.pages.get(p.page_index) else {
@@ -67,39 +217,73 @@ pub fn render_canvas(input: &mut CanvasRenderInput<'_>) -> CanvasFrame {
         xf.origin_y *= input.dpi_scale;
         xf.scale *= input.dpi_scale;
 
+        let (dw, dh) = xf.displayed_size_px();
+        let ox_i = xf.origin_x.round() as i32;
+        let oy_i = xf.origin_y.round() as i32;
+
         // Subtle drop shadow when gaps are visible
-        if input.viewport.show_gaps {
-            let (dw, dh) = xf.displayed_size_px();
-            if let Some(shadow_rect) =
-                Rect::from_xywh(xf.origin_x + 3.0, xf.origin_y + 4.0, dw, dh)
-            {
-                let mut sp = Paint::default();
-                sp.set_color(Color::from_rgba8(0, 0, 0, 45));
-                pixmap.fill_rect(shadow_rect, &sp, Transform::identity(), None);
+        if input.viewport.show_gaps
+            && let Some(shadow_rect) =
+                Rect::from_xywh(ox_i as f32 + 3.0, oy_i as f32 + 4.0, dw, dh)
+        {
+            let mut sp = Paint::default();
+            sp.set_color(Color::from_rgba8(0, 0, 0, 42));
+            pixmap.fill_rect(shadow_rect, &sp, Transform::identity(), None);
+        }
+
+        // Static Layers 1-4 (Paper/PDF + Objects + Committed Ink) via LRU Page Cache
+        let pw_px = (dw.ceil() as u32).clamp(1, 4096);
+        let ph_px = (dh.ceil() as u32).clamp(1, 4096);
+        let key = PageCacheKey {
+            page_id: page.id.0.as_u128(),
+            scale_milli: (xf.scale * 1000.0).round() as u32,
+            rotation_deg: xf.rotation_deg,
+            reading_preset,
+            content_hash: compute_page_content_hash(
+                page,
+                input.lasso,
+                input.search_hits,
+                input.pdf_epoch,
+            ),
+        };
+
+        if let Some(cached) = page_cache.get(&key) {
+            let paint = PixmapPaint {
+                opacity: 1.0,
+                blend_mode: BlendMode::SourceOver,
+                quality: tiny_skia::FilterQuality::Nearest,
+            };
+            pixmap.draw_pixmap(ox_i, oy_i, cached.as_ref(), &paint, Transform::identity(), None);
+        } else if let Some(mut page_pm) = Pixmap::new(pw_px, ph_px) {
+            let mut local_xf = xf;
+            local_xf.origin_x = 0.0;
+            local_xf.origin_y = 0.0;
+
+            draw_page_background_and_pdf(
+                &mut page_pm,
+                page,
+                &local_xf,
+                input.doc_key,
+                reading_preset,
+                input.tile_cache,
+                input.search_hits,
+            );
+            draw_page_objects(&mut page_pm, page, &local_xf);
+            for stroke in &page.strokes {
+                let selected = input.lasso.selected_strokes.contains(&stroke.id);
+                draw_vector_stroke(&mut page_pm, stroke, &local_xf, selected);
             }
+
+            let paint = PixmapPaint {
+                opacity: 1.0,
+                blend_mode: BlendMode::SourceOver,
+                quality: tiny_skia::FilterQuality::Nearest,
+            };
+            pixmap.draw_pixmap(ox_i, oy_i, page_pm.as_ref(), &paint, Transform::identity(), None);
+            page_cache.insert(key, page_pm);
         }
 
-        // Layer 1 & 2: Paper Background or PDF Content
-        draw_page_background_and_pdf(
-            &mut pixmap,
-            page,
-            &xf,
-            input.doc_key,
-            input.doc.reading_colors.preset as u8,
-            input.tile_cache,
-            input.search_hits,
-        );
-
-        // Layer 3: Shapes, Text, Tapes
-        draw_page_objects(&mut pixmap, page, &xf);
-
-        // Layer 4: Committed Ink (variable-width ribbons + Multiply highlighters)
-        for stroke in &page.strokes {
-            let selected = input.lasso.selected_strokes.contains(&stroke.id);
-            draw_vector_stroke(&mut pixmap, stroke, &xf, selected);
-        }
-
-        // Layer 5: Live Ink & Predictive Stroke + Laser
+        // Dynamic Layers 5 & 6 (Live Ink, Laser, Lasso, Ruler)
         if let Some(live) = input.live_stroke
             && live.page_index == p.page_index
         {
@@ -107,7 +291,6 @@ pub fn render_canvas(input: &mut CanvasRenderInput<'_>) -> CanvasFrame {
         }
         draw_laser_trail(&mut pixmap, p.page_index, input.laser_trail, &xf);
 
-        // Layer 6: Lasso & Ruler on this page
         if input.lasso.drawing && !input.lasso.polygon.is_empty() {
             draw_lasso_polygon(&mut pixmap, &input.lasso.polygon, &xf);
         }
@@ -121,18 +304,32 @@ pub fn render_canvas(input: &mut CanvasRenderInput<'_>) -> CanvasFrame {
         }
     }
 
-    // Layer 6: Pen Hover / Eraser Cursor
     if let Some(cur) = input.cursor
         && cur.visible
     {
         draw_overlay_cursor(&mut pixmap, cur, input.dpi_scale);
     }
 
-    CanvasFrame {
-        width: pixmap.width(),
-        height: pixmap.height(),
-        rgba_premul: pixmap.take(),
+    let raw = pixmap.data();
+    out_rgba.clear();
+    out_rgba.extend_from_slice(raw);
+    let out_w = pixmap.width();
+    let out_h = pixmap.height();
+    page_cache.frame_pixmap = Some(pixmap);
+    if unpremultiply {
+        for px in out_rgba.as_chunks_mut::<4>().0 {
+            let a = px[3];
+            if a > 0 && a < 255 {
+                let a16 = u16::from(a);
+                let half = a16 >> 1;
+                px[0] = ((u16::from(px[0]) * 255 + half) / a16).min(255) as u8;
+                px[1] = ((u16::from(px[1]) * 255 + half) / a16).min(255) as u8;
+                px[2] = ((u16::from(px[2]) * 255 + half) / a16).min(255) as u8;
+            }
+        }
     }
+
+    (out_w, out_h)
 }
 
 pub fn render_thumbnail(
@@ -803,3 +1000,68 @@ fn draw_overlay_cursor(pixmap: &mut Pixmap, cur: &OverlayCursor, dpi_scale: f32)
 
 #[allow(dead_code)]
 fn _keep_placed_used(_: PlacedPage) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use minote_core::{PaperColor, PaperSize, PaperTemplate};
+
+    #[test]
+    fn static_page_cache_reuses_page_across_scrolls() {
+        let doc = NoteDocument::new_notebook(
+            "PerfTest".into(),
+            PaperSize::A4Landscape,
+            PaperTemplate::Grid,
+            PaperColor::PureWhite,
+            ColorRgba::CRIMSON,
+            None,
+        );
+        let mut viewport = ViewportEngine::default();
+        viewport.set_viewport_size(&doc.pages, 900.0, 620.0);
+        let mut tile_cache = LruTileCache::new(8 * 1024 * 1024);
+        let mut page_cache = StaticPageCache::new(8);
+        let mut out_rgba = Vec::new();
+        let lasso = LassoState::default();
+        let ruler = RulerState::default();
+
+        let mut input = CanvasRenderInput {
+            doc: &doc,
+            doc_key: "doc-1",
+            viewport: &viewport,
+            tile_cache: &mut tile_cache,
+            live_stroke: None,
+            laser_trail: &[],
+            lasso: &lasso,
+            ruler: &ruler,
+            search_hits: &[],
+            cursor: None,
+            canvas_bg: ColorRgba::rgb(20, 20, 22),
+            dpi_scale: 1.0,
+            pdf_epoch: 0,
+        };
+        let (w1, h1) = render_canvas_cached_into(&mut input, &mut page_cache, &mut out_rgba, true);
+        assert_eq!((w1, h1), (900, 620));
+        assert_eq!(page_cache.entries.len(), 1);
+
+        // Simulate scrolling without changing zoom or page contents -> cache stays 1 entry & hits!
+        viewport.scroll_by(&doc.pages, 0.0, 40.0);
+        let mut input2 = CanvasRenderInput {
+            doc: &doc,
+            doc_key: "doc-1",
+            viewport: &viewport,
+            tile_cache: &mut tile_cache,
+            live_stroke: None,
+            laser_trail: &[],
+            lasso: &lasso,
+            ruler: &ruler,
+            search_hits: &[],
+            cursor: None,
+            canvas_bg: ColorRgba::rgb(20, 20, 22),
+            dpi_scale: 1.0,
+            pdf_epoch: 0,
+        };
+        let (w2, h2) = render_canvas_cached_into(&mut input2, &mut page_cache, &mut out_rgba, true);
+        assert_eq!((w2, h2), (900, 620));
+        assert_eq!(page_cache.entries.len(), 1);
+    }
+}

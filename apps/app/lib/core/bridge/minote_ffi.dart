@@ -12,6 +12,8 @@ typedef _FreeStrNative = Void Function(Pointer<Utf8>);
 typedef _FreeStrDart = void Function(Pointer<Utf8>);
 typedef _DispatchJsonNative = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>);
 typedef _DispatchJsonDart = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>);
+typedef _GetHudJsonNative = Pointer<Utf8> Function(Pointer<Void>);
+typedef _GetHudJsonDart = Pointer<Utf8> Function(Pointer<Void>);
 
 typedef _PenInputNative = Int32 Function(
   Pointer<Void>,
@@ -90,6 +92,7 @@ class MiNoteFfi {
   late final _EngineFreeDart _engineFree;
   late final _FreeStrDart _freeStr;
   late final _DispatchJsonDart _dispatchJson;
+  late final _GetHudJsonDart _getHudJson;
   late final _PenInputDart _penInput;
   late final _ScrollDart _scroll;
   late final _ResizeDart _resize;
@@ -105,6 +108,8 @@ class MiNoteFfi {
     _freeStr = _lib.lookupFunction<_FreeStrNative, _FreeStrDart>('minote_free_string');
     _dispatchJson =
         _lib.lookupFunction<_DispatchJsonNative, _DispatchJsonDart>('minote_dispatch_json');
+    _getHudJson =
+        _lib.lookupFunction<_GetHudJsonNative, _GetHudJsonDart>('minote_get_hud_json');
     _penInput = _lib.lookupFunction<_PenInputNative, _PenInputDart>('minote_pen_input');
     _scroll = _lib.lookupFunction<_ScrollNative, _ScrollDart>('minote_scroll');
     _resize = _lib.lookupFunction<_ResizeNative, _ResizeDart>('minote_resize_canvas');
@@ -162,6 +167,21 @@ class MiNoteFfi {
       return jsonDecode(raw) as Map<String, dynamic>;
     } finally {
       calloc.free(encoded);
+      if (resPtr != nullptr) {
+        _freeStr(resPtr);
+      }
+    }
+  }
+
+  Map<String, dynamic> getHud() {
+    if (_handle == nullptr) return const {};
+    Pointer<Utf8> resPtr = nullptr;
+    try {
+      resPtr = _getHudJson(_handle);
+      if (resPtr == nullptr) return const {};
+      final raw = resPtr.toDartString();
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } finally {
       if (resPtr != nullptr) {
         _freeStr(resPtr);
       }
