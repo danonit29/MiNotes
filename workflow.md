@@ -7,9 +7,9 @@ Tài liệu này là **Nguồn Sự Thật Duy Nhất (SSOT)** mô tả đầy �
 ## 1. Tổng Quan Dự Án & Tech Stack Thực Tế
 
 - **Mục tiêu**: Ứng dụng ghi chú viết tay, vở điện tử, bảng trắng vô tận, ghi chú văn bản và trình đọc/chú thích PDF hiệu năng cao trên Desktop (mở rộng Android dùng chung Flutter UI + Rust Core), tối ưu cho bảng vẽ **XP-Pen** và thao tác chuột/phím.
-- **Kiến trúc lai hiệu năng cao**: **Flutter Windows Desktop** (`apps/app`, UI 60–144 FPS + animation mượt) kết nối với **Shared Rust Core** (Edition 2024) qua cầu **C-ABI FFI (`minote_ffi.dll`)** dùng `dart:ffi`. Không dùng Electron/WebView.
+- **Kiến trúc lai hiệu năng cao**: **Flutter Windows Desktop** (`minote.desktop.flutter`, UI 60–144 FPS + animation mượt) kết nối với **Shared Rust Core** (Edition 2024) qua cầu **C-ABI FFI (`minote_ffi.dll`)** dùng `dart:ffi`. Không dùng Electron/WebView.
 - **Thành phần công nghệ chính**:
-  - **Desktop UI**: **Flutter** (`3.50.1` / Dart `3.14.0`, `material_ui: ^1.1.0`, `ffi: ^2.1.3`) với custom borderless Win32 Chrome (`WM_NCCALCSIZE`, `WM_NCHITTEST`) tại `apps/app/`.
+  - **Desktop UI**: **Flutter** (`3.50.1` / Dart `3.14.0`, `material_ui: ^1.1.0`, `ffi: ^2.1.3`) với custom borderless Win32 Chrome (`WM_NCCALCSIZE`, `WM_NCHITTEST`) tại `minote.desktop.flutter/`.
   - **Rust FFI Bridge**: `crates/minote-ffi` (`cdylib` + `rlib`, xuất `minote_ffi.dll`, JSON command dispatch + binary pixel buffer straight RGBA8).
   - **PDF Engine**: `hayro` `0.9.0` (render đa luồng, `catch_unwind`, `PageText` và `ReadingColors`), `lopdf` `0.48.0` (Outline, Merge, Split, Rotate, Export Vector PDF), `memmap2` `0.9`, `kurbo` `0.13`.
   - **Ink, Geometry & Spatial Index**: `glam` `0.29`, `rstar` `0.12` (R-Tree cho Lasso & Eraser), `OneEuroFilter`, `catmull_rom_resample`, `MotionPredictor`, `SmartShape`.
@@ -28,7 +28,7 @@ J:\MiNotes\
 ├── Cargo.lock                                  # Khóa phiên bản toàn bộ cây phụ thuộc Rust
 ├── rustfmt.toml                                # Quy chuẩn định dạng mã Rust (edition = "2024", max_width = 110)
 ├── clippy.toml                                 # Giới hạn độ phức tạp Clippy (too-many-arguments = 9, cognitive = 30)
-├── .gitignore                                  # Loại trừ /target/, /MiNoteData/, apps/app/build/, .dart_tool/, ephemeral/, *.tmp, *.bak, *.log
+├── .gitignore                                  # Loại trừ /target/, /MiNoteData/, minote.desktop.flutter/build/, .dart_tool/, ephemeral/, *.tmp, *.bak, *.log
 │
 ├── shaders/                                    # WGSL Shaders cho pipeline tăng tốc phần cứng tương lai
 │   ├── ink.wgsl                                # Vertex/Fragment shader nét bút biến thiên độ dày & anti-aliasing
@@ -103,8 +103,7 @@ J:\MiNotes\
 │       └── src/
 │           └── lib.rs                          # Export extern "C" (engine lifecycle, dispatch_json, pen_input, scroll, resize_canvas, poll_pdf, render_frame, render_thumbnail) + seed sample data
 │
-└── apps/
-    └── app/                                    # [L6] Ứng dụng Flutter Desktop (xuất ra MiNote.exe + nhúng minote_ffi.dll)
+└── minote.desktop.flutter/                     # [L6] Ứng dụng Flutter Desktop (xuất ra MiNote.exe + nhúng minote_ffi.dll)
         ├── pubspec.yaml                        # material_ui: ^1.1.0, ffi: ^2.1.3, cupertino_icons: ^1.0.8
         ├── pubspec.lock
         ├── analysis_options.yaml
@@ -157,7 +156,7 @@ MiNoteData/
 - `minote-graphics` ➔ `minote-core`, `minote-engine`, `minote-pdf`, `minote-storage`
 - `minote-platform` ➔ `minote-core`
 - `minote-ffi` ➔ toàn bộ 6 crates trên
-- `apps/app` (Flutter) ➔ giao tiếp hoàn toàn qua `minote_ffi.dll` (không nhúng logic nghiệp vụ vào Dart).
+- `minote.desktop.flutter` (Flutter) ➔ giao tiếp hoàn toàn qua `minote_ffi.dll` (không nhúng logic nghiệp vụ vào Dart).
 
 ### 3.2. Quy tắc `unsafe_code` & Lints
 - Rust Workspace đặt `[workspace.lints.rust] unsafe_code = "deny"`.
@@ -165,12 +164,12 @@ MiNoteData/
   1. `crates/minote-pdf/src/hayro_backend.rs`: gọi `Mmap::map(&file)` trên tệp `original.pdf` chỉ đọc bất biến.
   2. `crates/minote-platform/src/windows.rs`: Win32 `SetWindowSubclass`, `GetPointerType`, `GetPointerPenInfoHistory`, `LoadLibraryW`, `ScreenToClient`, `GetDpiForWindow`.
   3. `crates/minote-ffi/src/lib.rs`: các hàm `extern "C"` đọc chuỗi C (`CStr::from_ptr`), hủy con trỏ hộp (`Box::from_raw`), giải phóng `CString::from_raw`.
-- Flutter (`apps/app`): tuân thủ `flutter_lints: ^6.0.0`, dùng `package:material_ui/material_ui.dart` theo chuẩn Flutter 3.50+, đảm bảo `flutter analyze` đạt **0 issues found**.
-- C++ Windows Runner (`apps/app/windows/runner/`): biên dịch với `/W4 /WX` (**0 Warning**).
+- Flutter (`minote.desktop.flutter`): tuân thủ `flutter_lints: ^6.0.0`, dùng `package:material_ui/material_ui.dart` theo chuẩn Flutter 3.50+, đảm bảo `flutter analyze` đạt **0 issues found**.
+- C++ Windows Runner (`minote.desktop.flutter/windows/runner/`): biên dịch với `/W4 /WX` (**0 Warning**).
 
 ---
 
-## 4. Design Tokens & Quy Chuẩn Giao Diện (`apps/app/lib/`)
+## 4. Design Tokens & Quy Chuẩn Giao Diện (`minote.desktop.flutter/lib/`)
 
 ### 4.1. Bảng màu chuẩn (1 bộ UI component dùng chung cho cả Light và Dark)
 | Token | Dark Mode | Light Mode | Sử dụng |
@@ -247,7 +246,7 @@ Mọi đợt chỉnh sửa code **bắt buộc** đi qua đầy đủ các bư�
    ```
 2. **Kiểm tra Flutter (`0 issues`, Pass 100%)**:
    ```powershell
-   Push-Location J:\MiNotes\apps\app
+   Push-Location J:\MiNotes\minote.desktop.flutter
    flutter analyze
    flutter test
    flutter build windows --release
@@ -255,10 +254,10 @@ Mọi đợt chỉnh sửa code **bắt buộc** đi qua đầy đủ các bư�
    ```
 3. **Tự kiểm thử khởi chạy `MiNote.exe`**:
    ```powershell
-   $p = Start-Process -FilePath "J:\MiNotes\apps\app\build\windows\x64\runner\Release\MiNote.exe" -ArgumentList "--smoke-exit-ms","2000" -WorkingDirectory "J:\MiNotes" -PassThru -Wait
+   $p = Start-Process -FilePath "J:\MiNotes\minote.desktop.flutter\build\windows\x64\runner\Release\MiNote.exe" -ArgumentList "--smoke-exit-ms","2000" -WorkingDirectory "J:\MiNotes" -PassThru -Wait
    Write-Output "SMOKE_EXIT=$($p.ExitCode)"
    ```
-   - Yêu cầu: tồn tại đồng thời `MiNote.exe` và `minote_ffi.dll` trong `J:\MiNotes\apps\app\build\windows\x64\runner\Release\`, thoát sạch `SMOKE_EXIT=0`, khởi tạo `MiNoteData/` và hiển thị UI không crash.
+   - Yêu cầu: tồn tại đồng thời `MiNote.exe` và `minote_ffi.dll` trong `J:\MiNotes\minote.desktop.flutter\build\windows\x64\runner\Release\`, thoát sạch `SMOKE_EXIT=0`, khởi tạo `MiNoteData/` và hiển thị UI không crash.
 4. **Kỷ luật Git (Local Only)**:
-   - **CẤM** dùng `git add .` hoặc `git add -A`. Chỉ stage đích danh các tệp nguồn (`workflow.md`, `.gitignore`, `Cargo.toml`, `Cargo.lock`, `crates/...`, `apps/app/...`).
+   - **CẤM** dùng `git add .` hoặc `git add -A`. Chỉ stage đích danh các tệp nguồn (`workflow.md`, `.gitignore`, `Cargo.toml`, `Cargo.lock`, `crates/...`, `minote.desktop.flutter/...`).
    - **CHỈ commit local** theo chuẩn Conventional Commits. **TUYỆT ĐỐI KHÔNG `git push`** trừ khi người dùng yêu cầu rõ ràng.

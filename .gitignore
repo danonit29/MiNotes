@@ -8,8 +8,8 @@
 Thumbs.db
 
 # Flutter & Dart build outputs
-apps/app/build/
-apps/app/.dart_tool/
-apps/app/.flutter-plugins
-apps/app/.flutter-plugins-dependencies
-apps/app/windows/flutter/ephemeral/
+minote.desktop.flutter/build/
+minote.desktop.flutter/.dart_tool/
+minote.desktop.flutter/.flutter-plugins
+minote.desktop.flutter/.flutter-plugins-dependencies
+minote.desktop.flutter/windows/flutter/ephemeral/

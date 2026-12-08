@@ -103,8 +103,8 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
 
 # Bundle Rust Core FFI shared library beside MiNote.exe
-set(MINOTE_FFI_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/../../../target/release/minote_ffi.dll")
-set(MINOTE_FFI_DEBUG "${CMAKE_CURRENT_SOURCE_DIR}/../../../target/debug/minote_ffi.dll")
+set(MINOTE_FFI_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/../../target/release/minote_ffi.dll")
+set(MINOTE_FFI_DEBUG "${CMAKE_CURRENT_SOURCE_DIR}/../../target/debug/minote_ffi.dll")
 if(EXISTS "${MINOTE_FFI_RELEASE}")
   install(FILES "${MINOTE_FFI_RELEASE}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
 elseif(EXISTS "${MINOTE_FFI_DEBUG}")
