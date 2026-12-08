@@ -454,10 +454,15 @@ fn draw_page_background_and_pdf(
                 {
                     let sx = dw / entry.width as f32;
                     let sy = dh / entry.height as f32;
+                    let is_exact_scale = (sx - 1.0).abs() < 0.005 && (sy - 1.0).abs() < 0.005;
                     let paint = PixmapPaint {
                         opacity: 1.0,
                         blend_mode: BlendMode::SourceOver,
-                        quality: tiny_skia::FilterQuality::Bilinear,
+                        quality: if is_exact_scale {
+                            tiny_skia::FilterQuality::Nearest
+                        } else {
+                            tiny_skia::FilterQuality::Bilinear
+                        },
                     };
                     pixmap.draw_pixmap(
                         0,

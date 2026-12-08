@@ -645,7 +645,10 @@ class _EditorScreenState extends State<EditorScreen> {
                           size: Size(cw, ch),
                           isComplex: true,
                           willChange: false,
-                          painter: _CanvasScenePainter(image: c.canvasImage),
+                          painter: _CanvasScenePainter(
+                            image: c.canvasImage,
+                            devicePixelRatio: dpr,
+                          ),
                         ),
                       ),
                     ),
@@ -758,11 +761,14 @@ class _EditorScreenState extends State<EditorScreen> {
 
 class _CanvasScenePainter extends CustomPainter {
   final ui.Image? image;
-  _CanvasScenePainter({required this.image});
+  final double devicePixelRatio;
+  _CanvasScenePainter({required this.image, required this.devicePixelRatio});
 
   @override
   void paint(Canvas canvas, Size size) {
     if (image != null) {
+      final exact1to1 = image!.width == (size.width * devicePixelRatio).round() &&
+          image!.height == (size.height * devicePixelRatio).round();
       final src = Rect.fromLTWH(
         0,
         0,
@@ -773,14 +779,14 @@ class _CanvasScenePainter extends CustomPainter {
         image!,
         src,
         Offset.zero & size,
-        Paint()..filterQuality = FilterQuality.none,
+        Paint()..filterQuality = exact1to1 ? FilterQuality.none : FilterQuality.low,
       );
     }
   }
 
   @override
   bool shouldRepaint(covariant _CanvasScenePainter oldDelegate) =>
-      oldDelegate.image != image;
+      oldDelegate.image != image || oldDelegate.devicePixelRatio != devicePixelRatio;
 }
 
 class _LiveOverlayPainter extends CustomPainter {
