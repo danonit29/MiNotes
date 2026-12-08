@@ -773,7 +773,7 @@ class _CanvasScenePainter extends CustomPainter {
         image!,
         src,
         Offset.zero & size,
-        Paint()..filterQuality = FilterQuality.medium,
+        Paint()..filterQuality = FilterQuality.none,
       );
     }
   }

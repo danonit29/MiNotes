@@ -50,10 +50,14 @@ pub struct HayroPdfBackend {
 impl HayroPdfBackend {
     #[must_use]
     pub fn new() -> Self {
+        let interpreter_settings = InterpreterSettings {
+            font_resolver: Arc::new(crate::system_font::resolve_font),
+            ..Default::default()
+        };
         Self {
             next_id: 1,
             docs: HashMap::new(),
-            interpreter_settings: InterpreterSettings::default(),
+            interpreter_settings,
             render_settings: RenderSettings::default(),
         }
     }

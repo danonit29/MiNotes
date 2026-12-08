@@ -436,7 +436,7 @@ fn draw_page_background_and_pdf(
             let backdrop_quant = (backdrop_scale * 100.0).round() as u32;
 
             let mut drew_backdrop = false;
-            for q in [target_quant, backdrop_quant, 150, 100] {
+            for q in [target_quant, backdrop_quant, 150, 100, 60] {
                 let key = CachedTileKey {
                     doc_key: doc_key.to_string(),
                     page_index: *pdf_page_index,

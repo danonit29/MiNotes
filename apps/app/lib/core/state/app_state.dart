@@ -265,6 +265,9 @@ class MiNoteController extends ChangeNotifier {
     _pollTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
       if (activeDocId != null && !activeIsTextDoc && _ffi.pollPdf()) {
         requestCanvasRender();
+        if (inEditor) {
+          _scheduleThumbnails(immediate: false);
+        }
       }
     });
     _autosaveTimer = Timer.periodic(const Duration(seconds: 15), (_) {

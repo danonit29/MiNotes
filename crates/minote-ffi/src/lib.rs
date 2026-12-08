@@ -2140,6 +2140,37 @@ pub unsafe extern "C" fn minote_render_thumbnail(
     };
     let doc_key = doc_id.as_str_hyphenated();
     let preset = session.doc.reading_colors.preset as u8;
+    if let PageBackground::PdfPage { pdf_page_index, .. } = page.background {
+        let has_any_backdrop = [60u32, 100, 150].iter().any(|&q| {
+            engine
+                .tile_cache
+                .get(&CachedTileKey {
+                    doc_key: doc_key.clone(),
+                    page_index: pdf_page_index,
+                    scale_quantized: q,
+                    tile: None,
+                    reading_preset: preset,
+                    revision_tag: 0,
+                })
+                .is_some()
+        });
+        if !has_any_backdrop
+            && let Some(pdf_path) = &session.doc.pdf_asset_path
+        {
+            engine.pdf_pool.submit(
+                doc_key.clone(),
+                PdfSource::Path(pdf_path.clone()),
+                RenderRequest {
+                    page: pdf_page_index,
+                    scale: 0.6,
+                    tile: None,
+                    reading_colors: session.doc.reading_colors,
+                    revision_tag: 0,
+                    preview: true,
+                },
+            );
+        }
+    }
     let mut rgba = render_thumbnail(page, &doc_key, &mut engine.tile_cache, preset, w, h);
     unpremultiply_rgba_in_place(&mut rgba);
     engine.thumb_buffer = rgba;

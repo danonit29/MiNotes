@@ -3,6 +3,7 @@ pub mod edit_lopdf;
 pub mod hayro_backend;
 pub mod pool;
 pub mod reading;
+pub mod system_font;
 pub mod text_extract;
 
 pub use backend::{
