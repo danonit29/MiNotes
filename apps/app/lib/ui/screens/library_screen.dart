@@ -4,6 +4,7 @@ import '../../core/bridge/win32_window.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/design_tokens.dart';
 import '../dialogs/settings_dialog.dart';
+import '../widgets/lucide_icons.dart';
 import '../widgets/window_chrome.dart';
 
 class LibraryScreen extends StatefulWidget {
@@ -81,9 +82,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             ),
                           ],
                           AnimatedIconBtn(
-                            icon: c.sidebarCollapsed
-                                ? Icons.keyboard_double_arrow_right_rounded
-                                : Icons.keyboard_double_arrow_left_rounded,
+                            lucideIcon: c.sidebarCollapsed
+                                ? MiIcon.chevronsRight
+                                : MiIcon.chevronsLeft,
                             tokens: t,
                             tooltip: c.sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar',
                             onTap: c.toggleSidebar,
@@ -99,8 +100,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     child: Column(
                       children: [
                         _SidebarNavItem(
-                          icon: Icons.folder_outlined,
-                          activeIcon: Icons.folder_rounded,
+                          icon: MiIcon.folder,
                           label: 'Documents',
                           collapsed: c.sidebarCollapsed,
                           selected: c.libraryFilter == 'all',
@@ -110,8 +110,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ),
                         const SizedBox(height: 3),
                         _SidebarNavItem(
-                          icon: Icons.star_border_rounded,
-                          activeIcon: Icons.star_rounded,
+                          icon: MiIcon.star,
                           label: 'Favorites',
                           collapsed: c.sidebarCollapsed,
                           selected: c.libraryFilter == 'favorites',
@@ -124,8 +123,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ),
                         const SizedBox(height: 3),
                         _SidebarNavItem(
-                          icon: Icons.delete_outline_rounded,
-                          activeIcon: Icons.delete_rounded,
+                          icon: MiIcon.trash,
                           label: 'Trash',
                           collapsed: c.sidebarCollapsed,
                           selected: c.libraryFilter == 'trash',
@@ -157,7 +155,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           ),
                           const Spacer(),
                           AnimatedIconBtn(
-                            icon: Icons.add_rounded,
+                            lucideIcon: MiIcon.plus,
                             tokens: t,
                             size: 26,
                             tooltip: 'New Folder',
@@ -196,8 +194,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                     child: _SidebarNavItem(
-                      icon: Icons.settings_outlined,
-                      activeIcon: Icons.settings_rounded,
+                      icon: MiIcon.settings,
                       label: 'Settings',
                       collapsed: c.sidebarCollapsed,
                       selected: false,
@@ -281,7 +278,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ),
                               child: Row(
                                 children: [
-                                  Icon(Icons.search_rounded, size: 19, color: t.textSecondary),
+                                  LucideIcon(MiIcon.search, size: 17, color: t.textSecondary),
                                   const SizedBox(width: 10),
                                   Expanded(
                                     child: TextField(
@@ -422,14 +419,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final cols = (constraints.maxWidth / 245).floor().clamp(2, 5);
+        final cols = (constraints.maxWidth / 225).floor().clamp(2, 5);
         return GridView.builder(
           padding: const EdgeInsets.fromLTRB(32, 0, 32, 28),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: cols,
-            mainAxisSpacing: 22,
-            crossAxisSpacing: 22,
-            childAspectRatio: 0.86,
+            mainAxisSpacing: 20,
+            crossAxisSpacing: 20,
+            childAspectRatio: 0.88,
           ),
           itemCount: totalCount,
           itemBuilder: (context, idx) {
@@ -601,8 +598,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 }
 
 class _SidebarNavItem extends StatefulWidget {
-  final IconData icon;
-  final IconData activeIcon;
+  final MiIcon icon;
   final String label;
   final bool collapsed;
   final bool selected;
@@ -611,7 +607,6 @@ class _SidebarNavItem extends StatefulWidget {
 
   const _SidebarNavItem({
     required this.icon,
-    required this.activeIcon,
     required this.label,
     required this.collapsed,
     required this.selected,
@@ -655,7 +650,7 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
             mainAxisAlignment:
                 widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: [
-              Icon(widget.selected ? widget.activeIcon : widget.icon, size: 18, color: iconColor),
+              LucideIcon(widget.icon, size: 17, color: iconColor),
               if (!widget.collapsed) ...[
                 const SizedBox(width: 11),
                 Expanded(
@@ -722,7 +717,7 @@ class _FolderNavRowState extends State<_FolderNavRow> {
             mainAxisAlignment:
                 widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: [
-              Icon(Icons.folder_outlined, size: 17, color: t.textSecondary),
+              LucideIcon(MiIcon.folder, size: 16, color: t.textSecondary),
               if (!widget.collapsed) ...[
                 const SizedBox(width: 10),
                 Expanded(
@@ -790,14 +785,14 @@ class _NewDropdownButtonState extends State<_NewDropdownButton> {
           child: const Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.add_rounded, size: 18, color: Colors.white),
+              LucideIcon(MiIcon.plus, size: 16, color: Colors.white),
               SizedBox(width: 6),
               Text(
                 'New',
                 style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
               ),
               SizedBox(width: 6),
-              Icon(Icons.keyboard_arrow_down_rounded, size: 17, color: Colors.white),
+              LucideIcon(MiIcon.chevronDown, size: 15, color: Colors.white),
             ],
           ),
         ),
@@ -835,13 +830,13 @@ class _NewMenuPopup extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             _NewMenuItem(
-              icon: Icons.menu_book_outlined,
+              icon: MiIcon.bookOpen,
               label: 'Notebook',
               tokens: t,
               onTap: () => onSelect('notebook'),
             ),
             _NewMenuItem(
-              icon: Icons.article_outlined,
+              icon: MiIcon.fileText,
               label: 'Text Document',
               badge: 'BETA',
               badgeBg: const Color(0xFFDDD6FE),
@@ -850,7 +845,7 @@ class _NewMenuPopup extends StatelessWidget {
               onTap: () => onSelect('text'),
             ),
             _NewMenuItem(
-              icon: Icons.grid_on_rounded,
+              icon: MiIcon.layoutGrid,
               label: 'Whiteboard',
               badge: 'NEW',
               badgeBg: const Color(0xFFDCFCE7),
@@ -859,26 +854,26 @@ class _NewMenuPopup extends StatelessWidget {
               onTap: () => onSelect('whiteboard'),
             ),
             _NewMenuItem(
-              icon: Icons.edit_note_rounded,
+              icon: MiIcon.squarePen,
               label: 'Quick note',
               tokens: t,
               onTap: () => onSelect('quick_note'),
             ),
             _NewMenuItem(
-              icon: Icons.image_outlined,
+              icon: MiIcon.image,
               label: 'Image',
               tokens: t,
               onTap: () => onSelect('image'),
             ),
             _NewMenuItem(
-              icon: Icons.folder_outlined,
+              icon: MiIcon.folder,
               label: 'Folder',
               tokens: t,
               onTap: () => onSelect('folder'),
             ),
             Divider(color: t.border, height: 10),
             _NewMenuItem(
-              icon: Icons.download_rounded,
+              icon: MiIcon.download,
               label: 'Import',
               tokens: t,
               onTap: () => onSelect('import'),
@@ -891,7 +886,7 @@ class _NewMenuPopup extends StatelessWidget {
 }
 
 class _NewMenuItem extends StatefulWidget {
-  final IconData icon;
+  final MiIcon icon;
   final String label;
   final String? badge;
   final Color? badgeBg;
@@ -935,7 +930,7 @@ class _NewMenuItemState extends State<_NewMenuItem> {
           ),
           child: Row(
             children: [
-              Icon(widget.icon, size: 17, color: t.textSecondary),
+              LucideIcon(widget.icon, size: 16, color: t.textSecondary),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
@@ -1055,7 +1050,7 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
                   child: PopupMenuButton<String>(
                     padding: EdgeInsets.zero,
                     iconSize: 17,
-                    icon: Icon(Icons.more_vert_rounded, size: 17, color: t.textSecondary),
+                    icon: LucideIcon(MiIcon.moreVertical, size: 16, color: t.textSecondary),
                     color: t.surface,
                     onSelected: widget.onAction,
                   itemBuilder: (_) => [
@@ -1117,39 +1112,54 @@ class _NotebookSpineCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final paperTint = Color.lerp(Colors.white, spineColor, 0.045)!;
+    final paperTint = Color.lerp(Colors.white, spineColor, 0.05)!;
+    final paperEdge = Color.lerp(paperTint, const Color(0xFFD8DCE6), 0.25)!;
     return Container(
-      color: paperTint,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Colors.white, paperTint, paperEdge],
+          stops: const [0.0, 0.55, 1.0],
+        ),
+      ),
       child: Stack(
         children: [
-          // Colored Book Spine
+          // Colored Book Spine with 3D cylindrical highlight
           Positioned(
             left: 0,
             top: 0,
             bottom: 0,
-            width: 14,
+            width: 15,
             child: Container(
               decoration: BoxDecoration(
-                color: spineColor,
                 gradient: LinearGradient(
                   colors: [
+                    Color.lerp(spineColor, Colors.black, 0.16)!,
+                    Color.lerp(spineColor, Colors.white, 0.18)!,
                     spineColor,
-                    Color.lerp(spineColor, Colors.black, 0.14)!,
+                    Color.lerp(spineColor, Colors.black, 0.22)!,
                   ],
+                  stops: const [0.0, 0.28, 0.65, 1.0],
                 ),
               ),
             ),
           ),
-          // Subtle paper fold crease + highlight
+          // Subtle 1px highlight + paper fold crease
           Positioned(
-            left: 14,
+            left: 15,
             top: 0,
             bottom: 0,
-            width: 6,
+            width: 8,
             child: Container(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  colors: [Colors.black.withValues(alpha: 0.08), Colors.transparent],
+                  colors: [
+                    Colors.white.withValues(alpha: 0.45),
+                    Colors.black.withValues(alpha: 0.09),
+                    Colors.transparent,
+                  ],
+                  stops: const [0.0, 0.35, 1.0],
                 ),
               ),
             ),
@@ -1396,7 +1406,7 @@ class _FolderGridCardState extends State<_FolderGridCard> {
                       ],
                     ),
                   ),
-                  Icon(Icons.more_vert_rounded, size: 17, color: t.textSecondary),
+                  LucideIcon(MiIcon.moreVertical, size: 16, color: t.textSecondary),
                 ],
               ),
             ],

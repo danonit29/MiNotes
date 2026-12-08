@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/bridge/win32_window.dart';
 import '../../core/theme/design_tokens.dart';
+import 'lucide_icons.dart';
 
 class MiNoteBrandMark extends StatelessWidget {
   final double size;
@@ -209,7 +210,8 @@ class ThemePillToggle extends StatelessWidget {
 }
 
 class AnimatedIconBtn extends StatefulWidget {
-  final IconData icon;
+  final IconData? icon;
+  final MiIcon? lucideIcon;
   final String? tooltip;
   final bool active;
   final bool enabled;
@@ -219,14 +221,15 @@ class AnimatedIconBtn extends StatefulWidget {
 
   const AnimatedIconBtn({
     super.key,
-    required this.icon,
+    this.icon,
+    this.lucideIcon,
     required this.tokens,
     this.tooltip,
     this.active = false,
     this.enabled = true,
     this.onTap,
     this.size = 32,
-  });
+  }) : assert(icon != null || lucideIcon != null);
 
   @override
   State<AnimatedIconBtn> createState() => _AnimatedIconBtnState();
@@ -262,7 +265,9 @@ class _AnimatedIconBtnState extends State<AnimatedIconBtn> {
             border: widget.active ? Border.all(color: t.accent.withValues(alpha: 0.45)) : null,
           ),
           alignment: Alignment.center,
-          child: Icon(widget.icon, size: 17, color: fg),
+          child: widget.lucideIcon != null
+              ? LucideIcon(widget.lucideIcon!, size: 17, color: fg)
+              : Icon(widget.icon, size: 17, color: fg),
         ),
       ),
     );

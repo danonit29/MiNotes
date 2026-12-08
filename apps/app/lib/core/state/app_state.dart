@@ -251,6 +251,7 @@ class MiNoteController extends ChangeNotifier {
 
   // High-frequency GPU overlay state (0 widget rebuilds during pen/hover)
   LivePreviewStroke? liveStroke;
+  int? _activePointerId;
   int overlayVersion = 0;
   Offset? hoverCursorPos;
   double hoverCursorRadius = 4.0;
@@ -531,6 +532,24 @@ class MiNoteController extends ChangeNotifier {
     }
 
     if (kindCode == 0) {
+      if (_activePointerId != null && _activePointerId != event.pointer) {
+        // Force-close previous unclosed stroke so multi-pointer / missed-up never bridges strokes
+        liveStroke = null;
+        _ffi.penInput(
+          kindCode: 2,
+          x: event.localPosition.dx,
+          y: event.localPosition.dy,
+          pressure: normPressure,
+          tiltX: tiltX,
+          tiltY: tiltY,
+          hover: false,
+          barrel: barrel,
+          eraser: eraser,
+          pointerKind: ptrKind,
+          timestampUs: event.timeStamp.inMicroseconds,
+        );
+      }
+      _activePointerId = event.pointer;
       livePenPressure = normPressure;
       livePenTiltX = tiltX;
       livePenTiltY = tiltY;
@@ -545,6 +564,9 @@ class MiNoteController extends ChangeNotifier {
         _scheduleOverlayEmit();
       }
     } else if (kindCode == 1) {
+      if (_activePointerId != event.pointer || event.buttons == 0) {
+        return;
+      }
       livePenPressure = normPressure;
       livePenTiltX = tiltX;
       livePenTiltY = tiltY;
@@ -556,6 +578,10 @@ class MiNoteController extends ChangeNotifier {
         _scheduleOverlayEmit();
       }
     } else if (kindCode == 2) {
+      if (_activePointerId != null && _activePointerId != event.pointer) {
+        return;
+      }
+      _activePointerId = null;
       liveStroke = null;
       _scheduleOverlayEmit();
     }

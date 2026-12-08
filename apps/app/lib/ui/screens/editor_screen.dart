@@ -8,6 +8,7 @@ import '../../core/bridge/win32_window.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/design_tokens.dart';
 import '../dialogs/settings_dialog.dart';
+import '../widgets/lucide_icons.dart';
 import '../widgets/window_chrome.dart';
 
 class EditorScreen extends StatefulWidget {
@@ -93,7 +94,7 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                         const SizedBox(width: 8),
                         AnimatedIconBtn(
-                          icon: Icons.home_outlined,
+                          lucideIcon: MiIcon.home,
                           tokens: t,
                           tooltip: 'Back to Library',
                           onTap: () => c.dispatch({'cmd': 'go_home'}),
@@ -127,7 +128,7 @@ class _EditorScreenState extends State<EditorScreen> {
                                       ),
                                     const SizedBox(width: 4),
                                     AnimatedIconBtn(
-                                      icon: Icons.add_rounded,
+                                      lucideIcon: MiIcon.plus,
                                       tokens: t,
                                       size: 28,
                                       tooltip: 'New Notebook Tab',
@@ -156,7 +157,7 @@ class _EditorScreenState extends State<EditorScreen> {
                     builder: (context, constraints) {
                       final toolbarItems = <Widget>[
                         AnimatedIconBtn(
-                          icon: Icons.chrome_reader_mode_outlined,
+                          lucideIcon: MiIcon.panelLeft,
                           tokens: t,
                           active: c.editorDrawerOpen,
                           tooltip: 'Toggle Left Drawer',
@@ -164,14 +165,14 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                         const SizedBox(width: 4),
                         AnimatedIconBtn(
-                          icon: Icons.undo_rounded,
+                          lucideIcon: MiIcon.undo,
                           tokens: t,
                           enabled: c.canUndo,
                           tooltip: 'Undo (Ctrl+Z)',
                           onTap: () => c.dispatch({'cmd': 'undo'}),
                         ),
                         AnimatedIconBtn(
-                          icon: Icons.redo_rounded,
+                          lucideIcon: MiIcon.redo,
                           tokens: t,
                           enabled: c.canRedo,
                           tooltip: 'Redo (Ctrl+Y)',
@@ -179,7 +180,7 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                         _ToolbarDivider(tokens: t),
                         AnimatedIconBtn(
-                          icon: Icons.pan_tool_outlined,
+                          lucideIcon: MiIcon.hand,
                           tokens: t,
                           active: c.activeTool == 'hand',
                           tooltip: 'Hand (Pan)',
@@ -205,21 +206,21 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                         const SizedBox(width: 2),
                         AnimatedIconBtn(
-                          icon: Icons.brush_outlined,
+                          lucideIcon: MiIcon.ballpoint,
                           tokens: t,
                           active: c.activeTool == 'brush',
                           tooltip: 'Brush Pen',
                           onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'brush'}),
                         ),
                         AnimatedIconBtn(
-                          icon: Icons.highlight_outlined,
+                          lucideIcon: MiIcon.highlighter,
                           tokens: t,
                           active: c.activeTool == 'highlighter',
                           tooltip: 'Highlighter',
                           onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'highlighter'}),
                         ),
                         AnimatedIconBtn(
-                          icon: Icons.cleaning_services_outlined,
+                          lucideIcon: MiIcon.eraser,
                           tokens: t,
                           active:
                               c.activeTool == 'partial_eraser' || c.activeTool == 'whole_eraser',
@@ -228,28 +229,28 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                         _ToolbarDivider(tokens: t),
                         AnimatedIconBtn(
-                          icon: Icons.gesture_rounded,
+                          lucideIcon: MiIcon.lasso,
                           tokens: t,
                           active: c.activeTool == 'lasso',
                           tooltip: 'Lasso Selection',
                           onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'lasso'}),
                         ),
                         AnimatedIconBtn(
-                          icon: Icons.image_outlined,
+                          lucideIcon: MiIcon.image,
                           tokens: t,
                           active: c.activeTool == 'image',
                           tooltip: 'Image Tool',
                           onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'image'}),
                         ),
                         AnimatedIconBtn(
-                          icon: Icons.text_fields_rounded,
+                          lucideIcon: MiIcon.type,
                           tokens: t,
                           active: c.activeTool == 'text',
                           tooltip: 'Text Tool (IME)',
                           onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'text'}),
                         ),
                         AnimatedIconBtn(
-                          icon: Icons.more_horiz_rounded,
+                          lucideIcon: MiIcon.moreHorizontal,
                           tokens: t,
                           active: _showMoreTools,
                           tooltip: 'Smart Shape, Ruler, Tape, Laser & PDF',
@@ -321,14 +322,14 @@ class _EditorScreenState extends State<EditorScreen> {
                         else
                           _ToolbarDivider(tokens: t),
                         AnimatedIconBtn(
-                          icon: Icons.layers_outlined,
+                          lucideIcon: MiIcon.layers,
                           tokens: t,
                           active: c.editorSidebarTab == 'outline',
                           tooltip: 'Layers & Outline',
                           onTap: () => c.setEditorSidebarTab('outline'),
                         ),
                         AnimatedIconBtn(
-                          icon: Icons.note_add_outlined,
+                          lucideIcon: MiIcon.filePlus,
                           tokens: t,
                           tooltip: 'Insert Blank Page',
                           onTap: () => c.dispatch(
@@ -344,7 +345,7 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                         const SizedBox(width: 4),
                         AnimatedIconBtn(
-                          icon: Icons.fullscreen_rounded,
+                          lucideIcon: MiIcon.maximize,
                           tokens: t,
                           tooltip: 'Focus Mode (F11)',
                           onTap: c.toggleFocusMode,
@@ -387,7 +388,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           children: [
                             const SizedBox(height: 10),
                             AnimatedIconBtn(
-                              icon: Icons.grid_view_outlined,
+                              lucideIcon: MiIcon.layoutGrid,
                               tokens: t,
                               active: c.editorSidebarTab == 'pages',
                               tooltip: 'Pages',
@@ -395,7 +396,7 @@ class _EditorScreenState extends State<EditorScreen> {
                             ),
                             const SizedBox(height: 6),
                             AnimatedIconBtn(
-                              icon: Icons.bookmark_border_rounded,
+                              lucideIcon: MiIcon.bookmark,
                               tokens: t,
                               active: c.editorSidebarTab == 'bookmarks',
                               tooltip: 'Bookmarks',
@@ -403,7 +404,7 @@ class _EditorScreenState extends State<EditorScreen> {
                             ),
                             const SizedBox(height: 6),
                             AnimatedIconBtn(
-                              icon: Icons.layers_outlined,
+                              lucideIcon: MiIcon.layers,
                               tokens: t,
                               active: c.editorSidebarTab == 'outline',
                               tooltip: 'PDF Outline / Layers',
@@ -411,7 +412,7 @@ class _EditorScreenState extends State<EditorScreen> {
                             ),
                             const SizedBox(height: 6),
                             AnimatedIconBtn(
-                              icon: Icons.search_rounded,
+                              lucideIcon: MiIcon.search,
                               tokens: t,
                               active: c.editorSidebarTab == 'search',
                               tooltip: 'Search PDF',
@@ -616,6 +617,7 @@ class _EditorScreenState extends State<EditorScreen> {
                 },
                 onPointerMove: (e) => c.handlePointer(1, e),
                 onPointerUp: (e) => c.handlePointer(2, e),
+                onPointerCancel: (e) => c.handlePointer(2, e),
                 onPointerHover: (e) => c.handlePointer(3, e),
                 onPointerSignal: (signal) {
                   if (signal is PointerScrollEvent) {
@@ -870,9 +872,9 @@ class _DocumentTabChipState extends State<_DocumentTabChip> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                widget.tab.isPdf ? Icons.description_outlined : Icons.edit_outlined,
-                size: 14,
+              LucideIcon(
+                widget.tab.isPdf ? MiIcon.fileText : MiIcon.pen,
+                size: 13.5,
                 color: fg,
               ),
               const SizedBox(width: 6),
@@ -891,7 +893,7 @@ class _DocumentTabChipState extends State<_DocumentTabChip> {
               const SizedBox(width: 8),
               GestureDetector(
                 onTap: widget.onClose,
-                child: Icon(Icons.close_rounded, size: 14, color: fg),
+                child: LucideIcon(MiIcon.close, size: 13, color: fg),
               ),
             ],
           ),
@@ -915,9 +917,9 @@ class _PrimaryPenButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final isPen = activeTool == 'fountain' || activeTool == 'ballpoint' || activeTool == 'pencil';
     final icon = switch (activeTool) {
-      'ballpoint' => Icons.create_outlined,
-      'pencil' => Icons.edit_outlined,
-      _ => Icons.draw_rounded,
+      'ballpoint' => MiIcon.ballpoint,
+      'pencil' => MiIcon.pencil,
+      _ => MiIcon.pen,
     };
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -932,9 +934,9 @@ class _PrimaryPenButton extends StatelessWidget {
             borderRadius: BorderRadius.circular(8),
           ),
           alignment: Alignment.center,
-          child: Icon(
+          child: LucideIcon(
             icon,
-            size: 18,
+            size: 17,
             color: isPen ? Colors.white : tokens.textPrimary,
           ),
         ),
@@ -1051,7 +1053,7 @@ class _PillDropdown extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
-              Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: tokens.textSecondary),
+              LucideIcon(MiIcon.chevronDown, size: 14, color: tokens.textSecondary),
             ],
           ),
         ),
@@ -1112,14 +1114,14 @@ class _EditorLeftDrawer extends StatelessWidget {
               const Spacer(),
               if (c.editorSidebarTab == 'pages') ...[
                 AnimatedIconBtn(
-                  icon: Icons.add_circle_outline_rounded,
+                  lucideIcon: MiIcon.plusCircle,
                   tokens: t,
                   size: 24,
                   tooltip: 'Add Bookmark',
                   onTap: () => c.dispatch({'cmd': 'toggle_bookmark', 'index': c.currentPage}),
                 ),
                 AnimatedIconBtn(
-                  icon: Icons.add_rounded,
+                  lucideIcon: MiIcon.plus,
                   tokens: t,
                   size: 24,
                   tooltip: 'Insert Blank Page',
@@ -1150,7 +1152,7 @@ class _EditorLeftDrawer extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
               AnimatedIconBtn(
-                icon: Icons.chevron_left_rounded,
+                lucideIcon: MiIcon.chevronLeft,
                 tokens: t,
                 size: 28,
                 enabled: c.currentPage > 0,
@@ -1165,7 +1167,7 @@ class _EditorLeftDrawer extends StatelessWidget {
                 ),
               ),
               AnimatedIconBtn(
-                icon: Icons.chevron_right_rounded,
+                lucideIcon: MiIcon.chevronRight,
                 tokens: t,
                 size: 28,
                 enabled: c.currentPage + 1 < c.pageCount,
@@ -1577,7 +1579,7 @@ class _AddColorBtnState extends State<_AddColorBtn> {
             border: Border.all(color: widget.active ? t.accent : t.border),
           ),
           alignment: Alignment.center,
-          child: Icon(Icons.add_rounded, size: 15, color: t.textSecondary),
+          child: LucideIcon(MiIcon.plus, size: 14, color: t.textSecondary),
         ),
       ),
     );
@@ -1623,9 +1625,9 @@ class _TuneDropdownBtnState extends State<_TuneDropdownBtn> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.tune_rounded, size: 15, color: t.textSecondary),
-                const SizedBox(width: 3),
-                Icon(Icons.keyboard_arrow_down_rounded, size: 14, color: t.textSecondary),
+                LucideIcon(MiIcon.sliders, size: 14, color: t.textSecondary),
+                const SizedBox(width: 4),
+                LucideIcon(MiIcon.chevronDown, size: 13, color: t.textSecondary),
               ],
             ),
           ),

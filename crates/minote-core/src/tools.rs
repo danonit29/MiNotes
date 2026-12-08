@@ -73,8 +73,8 @@ impl PaperColor {
     #[must_use]
     pub fn rule_rgba(self) -> ColorRgba {
         match self {
-            Self::DarkSlate => ColorRgba::new(110, 115, 130, 90),
-            _ => ColorRgba::new(165, 178, 200, 125),
+            Self::DarkSlate => ColorRgba::new(110, 115, 130, 120),
+            _ => ColorRgba::new(148, 163, 188, 170),
         }
     }
 }

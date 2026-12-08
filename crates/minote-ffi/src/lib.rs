@@ -1335,15 +1335,20 @@ impl MiNoteEngineHandle {
             _ => {
                 let color = PALETTE[self.active_color_index];
                 match kind_code {
-                    0 => self.stroke_builder.begin(
-                        page_idx,
-                        page_pt,
-                        &sample,
-                        effective_tool,
-                        color,
-                        self.stroke_width_pt,
-                        &self.settings.pen,
-                    ),
+                    0 => {
+                        if self.stroke_builder.active.is_some() {
+                            self.finish_stroke();
+                        }
+                        self.stroke_builder.begin(
+                            page_idx,
+                            page_pt,
+                            &sample,
+                            effective_tool,
+                            color,
+                            self.stroke_width_pt,
+                            &self.settings.pen,
+                        );
+                    }
                     1 => self
                         .stroke_builder
                         .push(page_pt, &sample, &self.settings.pen),

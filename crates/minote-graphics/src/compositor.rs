@@ -560,7 +560,7 @@ fn draw_paper_pattern(
             }
         }
         PaperTemplate::DotGrid => {
-            let dot_r = (1.1 * xf.scale).clamp(0.8, 2.5);
+            let dot_r = (1.6 * xf.scale).clamp(1.2, 3.0);
             let mut y = spacing;
             while y < xf.height_pt {
                 let mut x = spacing;
@@ -742,15 +742,19 @@ fn draw_tape_object(pixmap: &mut Pixmap, tape: &TapeObject, xf: &PageTransform) 
     } else {
         paint.set_color(Color::from_rgba8(tape.color.r, tape.color.g, tape.color.b, 240));
         pixmap.fill_rect(r, &paint, Transform::identity(), None);
-        draw_text_block(
-            pixmap,
-            x + 8.0,
-            y + (h * 0.35),
-            w - 16.0,
-            "TAP TO REVEAL",
-            ColorRgba::WHITE,
-            10.0,
-        );
+        if w >= 28.0 && h >= 14.0 {
+            let label = if w >= 110.0 { "TAP TO REVEAL" } else { "TAP" };
+            let font_sz = (h * 0.42).clamp(7.0, 10.0);
+            draw_text_block(
+                pixmap,
+                x + 6.0,
+                y + (h - font_sz) * 0.5,
+                (w - 12.0).max(8.0),
+                label,
+                ColorRgba::WHITE,
+                font_sz,
+            );
+        }
     }
 }
 
