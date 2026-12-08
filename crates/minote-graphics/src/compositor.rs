@@ -801,9 +801,19 @@ fn draw_vector_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &PageTransform, 
         let mut pb = PathBuilder::new();
         let s0 = xf.page_to_screen(stroke.points[0].pos());
         pb.move_to(s0.x, s0.y);
-        for p in stroke.points.iter().skip(1) {
-            let sp = xf.page_to_screen(p.pos());
-            pb.line_to(sp.x, sp.y);
+        if stroke.points.len() == 2 {
+            let s1 = xf.page_to_screen(stroke.points[1].pos());
+            pb.line_to(s1.x, s1.y);
+        } else {
+            let mut prev = s0;
+            for p in stroke.points.iter().skip(1) {
+                let sp = xf.page_to_screen(p.pos());
+                let mid_x = (prev.x + sp.x) * 0.5;
+                let mid_y = (prev.y + sp.y) * 0.5;
+                pb.quad_to(prev.x, prev.y, mid_x, mid_y);
+                prev = sp;
+            }
+            pb.line_to(prev.x, prev.y);
         }
         if let Some(path) = pb.finish() {
             let width_mult = if stroke.tool == ToolKind::Highlighter { 4.2 } else { 1.0 };

@@ -210,7 +210,7 @@ impl StrokeBuilder {
     pub fn new(smoothing_strength: f32) -> Self {
         let min_cutoff = (3.5 - smoothing_strength.clamp(0.0, 1.0) * 2.4).max(0.6);
         Self {
-            filter: OneEuroFilter::new(min_cutoff, 0.04),
+            filter: OneEuroFilter::new(min_cutoff, 0.15),
             start_ts_us: 0,
             last_ts_us: 0,
             active: None,
@@ -228,7 +228,7 @@ impl StrokeBuilder {
         config: &PenConfig,
     ) {
         let min_cutoff = (3.5 - config.smoothing_strength.clamp(0.0, 1.0) * 2.4).max(0.6);
-        self.filter = OneEuroFilter::new(min_cutoff, 0.04);
+        self.filter = OneEuroFilter::new(min_cutoff, 0.15);
         let (fx, fy) = self.filter.filter(page_pt.x, page_pt.y, sample.timestamp_us);
         self.start_ts_us = sample.timestamp_us;
         self.last_ts_us = sample.timestamp_us;
@@ -258,7 +258,7 @@ impl StrokeBuilder {
         let (fx, fy) = self.filter.filter(page_pt.x, page_pt.y, sample.timestamp_us);
         if let Some(last) = live.raw_points.last() {
             let d2 = (fx - last.x).powi(2) + (fy - last.y).powi(2);
-            if d2 < 0.12 {
+            if d2 < 0.05 {
                 return;
             }
         }
@@ -303,7 +303,7 @@ impl StrokeBuilder {
                 ..p
             });
         }
-        let resampled = catmull_rom_resample(&live.raw_points, 2.2);
+        let resampled = catmull_rom_resample(&live.raw_points, 1.2);
         let stroke = Stroke::new(
             StrokeId::new(),
             live.tool,

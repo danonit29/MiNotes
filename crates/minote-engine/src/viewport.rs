@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::document::Page;
 
-pub const BASE_BACKDROP_SIDE: f32 = 2048.0;
-pub const TILE_THRESHOLD_PX: f32 = 4096.0;
+pub const BASE_BACKDROP_SIDE: f32 = 2560.0;
+pub const TILE_THRESHOLD_PX: f32 = 2400.0;
 pub const TILE_SIZE_PX: u32 = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]

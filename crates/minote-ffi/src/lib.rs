@@ -77,6 +77,7 @@ pub struct MiNoteEngineHandle {
     last_drag_screen: Option<ScreenPoint>,
     last_canvas_w: f32,
     last_canvas_h: f32,
+    dpi_scale: f32,
     frame_buffer: Vec<u8>,
     thumb_buffer: Vec<u8>,
     status_message: String,
@@ -207,6 +208,7 @@ enum EngineCommand {
     SelectTool { tool: String },
     SelectColor { index: usize },
     SetStrokeWidth { width: f32 },
+    SetDpiScale { dpi_scale: f32 },
     Undo,
     Redo,
     ZoomStep { factor: f32 },
@@ -287,6 +289,7 @@ impl MiNoteEngineHandle {
             last_drag_screen: None,
             last_canvas_w: 1024.0,
             last_canvas_h: 720.0,
+            dpi_scale: 1.0,
             frame_buffer: Vec::new(),
             thumb_buffer: Vec::new(),
             status_message: "Ready".to_string(),
@@ -442,6 +445,14 @@ impl MiNoteEngineHandle {
             }
             EngineCommand::SetStrokeWidth { width } => {
                 self.stroke_width_pt = width.clamp(1.0, 18.0);
+            }
+            EngineCommand::SetDpiScale { dpi_scale } => {
+                let next = dpi_scale.clamp(1.0, 3.0);
+                if (self.dpi_scale - next).abs() > 0.01 {
+                    self.dpi_scale = next;
+                    self.request_visible_pdf_tiles();
+                    self.dirty_canvas = true;
+                }
             }
             EngineCommand::Undo => {
                 if let Some(id) = self.active_doc_id
@@ -1036,7 +1047,7 @@ impl MiNoteEngineHandle {
         };
         let doc_key = doc_id.as_str_hyphenated();
         let preset = session.doc.reading_colors.preset as u8;
-        let specs = session.viewport.required_pdf_tiles(&session.doc.pages, 1.0);
+        let specs = session.viewport.required_pdf_tiles(&session.doc.pages, self.dpi_scale);
         for spec in specs {
             let quant = (spec.scale * 100.0).round() as u32;
             let key = CachedTileKey {
@@ -2078,7 +2089,7 @@ pub unsafe extern "C" fn minote_render_frame(
         search_hits: &session.search_hits,
         cursor: None,
         canvas_bg,
-        dpi_scale: 1.0,
+        dpi_scale: engine.dpi_scale,
         pdf_epoch: engine.pdf_epoch,
     };
     let (frame_w, frame_h) = render_canvas_cached_into(

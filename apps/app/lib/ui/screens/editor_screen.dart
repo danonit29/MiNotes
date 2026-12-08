@@ -582,11 +582,13 @@ class _EditorScreenState extends State<EditorScreen> {
       builder: (context, constraints) {
         final cw = constraints.maxWidth;
         final ch = constraints.maxHeight;
+        final dpr = MediaQuery.devicePixelRatioOf(context);
         if ((_lastMeasuredCanvasW - cw).abs() >= 0.5 ||
             (_lastMeasuredCanvasH - ch).abs() >= 0.5) {
           _lastMeasuredCanvasW = cw;
           _lastMeasuredCanvasH = ch;
           WidgetsBinding.instance.addPostFrameCallback((_) {
+            c.setDpiScale(dpr);
             c.resizeCanvas(cw, ch);
           });
         }
@@ -761,10 +763,17 @@ class _CanvasScenePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (image != null) {
-      canvas.drawImage(
+      final src = Rect.fromLTWH(
+        0,
+        0,
+        image!.width.toDouble(),
+        image!.height.toDouble(),
+      );
+      canvas.drawImageRect(
         image!,
-        Offset.zero,
-        Paint()..filterQuality = FilterQuality.low,
+        src,
+        Offset.zero & size,
+        Paint()..filterQuality = FilterQuality.medium,
       );
     }
   }

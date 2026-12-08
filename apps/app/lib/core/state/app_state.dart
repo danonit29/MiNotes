@@ -158,7 +158,7 @@ class LivePreviewStroke {
     }
     final dx = p.dx - prev.dx;
     final dy = p.dy - prev.dy;
-    if (dx * dx + dy * dy < 1.82) {
+    if (dx * dx + dy * dy < 0.55) {
       return false;
     }
     final midX = (prev.dx + p.dx) * 0.5;
@@ -452,6 +452,17 @@ class MiNoteController extends ChangeNotifier {
   void toggleFocusMode() {
     focusMode = !focusMode;
     hudNotifier.emit();
+  }
+
+  double _lastDpiScale = 1.0;
+
+  void setDpiScale(double dpr) {
+    if (_disposed || !inEditor || activeIsTextDoc) return;
+    final clamped = dpr.clamp(1.0, 3.0);
+    if ((_lastDpiScale - clamped).abs() < 0.01) return;
+    _lastDpiScale = clamped;
+    _ffi.dispatch({'cmd': 'set_dpi_scale', 'dpi_scale': clamped});
+    requestCanvasRender();
   }
 
   void resizeCanvas(double w, double h) {
