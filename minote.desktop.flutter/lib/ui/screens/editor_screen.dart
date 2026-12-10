@@ -338,6 +338,14 @@ class _EditorScreenState extends State<EditorScreen> {
                           ),
                         ),
                         const SizedBox(width: 6),
+                        if (c.layoutMode == 'infinite') ...[
+                          _PillDropdown(
+                            label: 'Origin',
+                            tokens: t,
+                            onTap: () => c.dispatch({'cmd': 'reset_viewport_origin'}),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
                         _PillDropdown(
                           label: '${c.zoomPercent}%',
                           tokens: t,

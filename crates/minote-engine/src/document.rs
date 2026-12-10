@@ -155,6 +155,50 @@ impl Page {
     pub fn rebuild_spatial_index(&mut self) {
         self.spatial_index = StrokeSpatialIndex::build(&self.strokes);
     }
+
+    /// Computes axis-aligned bounding box `[min_x, min_y, max_x, max_y]` in page/world points
+    /// covering all committed strokes, shapes, texts, images, and tapes.
+    #[must_use]
+    pub fn content_bounds(&self) -> Option<[f32; 4]> {
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        let mut has_any = false;
+
+        let mut expand = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            min_x = min_x.min(x0.min(x1));
+            min_y = min_y.min(y0.min(y1));
+            max_x = max_x.max(x0.max(x1));
+            max_y = max_y.max(y0.max(y1));
+            has_any = true;
+        };
+
+        for s in &self.strokes {
+            let pad = s.base_width_pt * 0.6;
+            expand(s.bbox[0] - pad, s.bbox[1] - pad, s.bbox[2] + pad, s.bbox[3] + pad);
+        }
+        for sh in &self.shapes {
+            let pad = sh.stroke_width_pt * 0.6;
+            expand(
+                sh.rect_pt[0] - pad,
+                sh.rect_pt[1] - pad,
+                sh.rect_pt[2] + pad,
+                sh.rect_pt[3] + pad,
+            );
+        }
+        for tx in &self.texts {
+            expand(tx.rect_pt[0], tx.rect_pt[1], tx.rect_pt[2], tx.rect_pt[3]);
+        }
+        for im in &self.images {
+            expand(im.rect_pt[0], im.rect_pt[1], im.rect_pt[2], im.rect_pt[3]);
+        }
+        for tp in &self.tapes {
+            expand(tp.rect_pt[0], tp.rect_pt[1], tp.rect_pt[2], tp.rect_pt[3]);
+        }
+
+        has_any.then_some([min_x, min_y, max_x, max_y])
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

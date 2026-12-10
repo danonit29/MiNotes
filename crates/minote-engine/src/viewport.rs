@@ -14,6 +14,7 @@ pub enum PageLayoutMode {
     ContinuousVertical,
     SinglePage,
     TwoPageSpread,
+    Infinite,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -88,6 +89,12 @@ impl ViewportEngine {
     }
 
     pub fn recompute_fit_zoom(&mut self, pages: &[Page]) {
+        if self.layout == PageLayoutMode::Infinite {
+            if matches!(self.fit, ZoomFit::ActualSize | ZoomFit::FitWidth | ZoomFit::FitPage) {
+                self.zoom = 1.0;
+            }
+            return;
+        }
         let Some(page) = pages.get(self.current_page).or_else(|| pages.first()) else {
             return;
         };
@@ -136,7 +143,12 @@ impl ViewportEngine {
     }
 
     pub fn zoom_at_screen_point(&mut self, pages: &[Page], new_zoom: f32, anchor: ScreenPoint) {
-        let new_zoom = new_zoom.clamp(0.2, 8.0);
+        let (min_z, max_z) = if self.layout == PageLayoutMode::Infinite {
+            (0.05, 10.0)
+        } else {
+            (0.2, 8.0)
+        };
+        let new_zoom = new_zoom.clamp(min_z, max_z);
         let old_scale = self.zoom * PT_TO_PX_AT_100;
         let new_scale = new_zoom * PT_TO_PX_AT_100;
         let doc_x = self.scroll_x + anchor.x;
@@ -145,18 +157,55 @@ impl ViewportEngine {
 
         self.fit = ZoomFit::Custom;
         self.zoom = new_zoom;
-        self.scroll_x = (doc_x * ratio - anchor.x).max(-self.viewport_w * 0.25);
-        self.scroll_y = (doc_y * ratio - anchor.y).max(0.0);
+        if self.layout == PageLayoutMode::Infinite {
+            self.scroll_x = doc_x * ratio - anchor.x;
+            self.scroll_y = doc_y * ratio - anchor.y;
+        } else {
+            self.scroll_x = (doc_x * ratio - anchor.x).max(-self.viewport_w * 0.25);
+            self.scroll_y = (doc_y * ratio - anchor.y).max(0.0);
+        }
         let _ = self.layout_pages(pages);
     }
 
     pub fn scroll_by(&mut self, pages: &[Page], dx: f32, dy: f32) {
+        if self.layout == PageLayoutMode::Infinite {
+            self.scroll_x += dx;
+            self.scroll_y += dy;
+            return;
+        }
         let _ = self.layout_pages(pages);
         let max_y = (self.total_height - self.viewport_h).max(0.0);
         let max_x = (self.total_width - self.viewport_w).max(0.0);
         self.scroll_x = (self.scroll_x + dx).clamp(0.0, max_x);
         self.scroll_y = (self.scroll_y + dy).clamp(0.0, max_y);
         self.update_current_page_from_scroll(pages);
+    }
+
+    /// Centers the Infinite Board camera at world origin `(0, 0)` with 100% zoom.
+    pub fn reset_origin(&mut self) {
+        self.fit = ZoomFit::ActualSize;
+        self.zoom = 1.0;
+        self.scroll_x = -self.viewport_w * 0.5;
+        self.scroll_y = -self.viewport_h * 0.5;
+    }
+
+    /// Fits the Infinite Board camera to show the given world bounds `[min_x, min_y, max_x, max_y]`.
+    pub fn fit_world_bounds(&mut self, bounds: [f32; 4]) {
+        let bw = (bounds[2] - bounds[0]).max(40.0);
+        let bh = (bounds[3] - bounds[1]).max(40.0);
+        let pad = 64.0;
+        let avail_w = (self.viewport_w - pad).max(120.0);
+        let avail_h = (self.viewport_h - pad).max(120.0);
+        let zx = avail_w / (bw * PT_TO_PX_AT_100);
+        let zy = avail_h / (bh * PT_TO_PX_AT_100);
+        let new_zoom = zx.min(zy).clamp(0.05, 4.0);
+        let scale = new_zoom * PT_TO_PX_AT_100;
+        let cx = (bounds[0] + bounds[2]) * 0.5;
+        let cy = (bounds[1] + bounds[3]) * 0.5;
+        self.fit = ZoomFit::Custom;
+        self.zoom = new_zoom;
+        self.scroll_x = cx * scale - self.viewport_w * 0.5;
+        self.scroll_y = cy * scale - self.viewport_h * 0.5;
     }
 
     pub fn go_to_page(&mut self, pages: &[Page], target: usize, record_history: bool) {
@@ -237,6 +286,21 @@ impl ViewportEngine {
         let mut out = Vec::new();
 
         match self.layout {
+            PageLayoutMode::Infinite => {
+                if let Some(page) = pages.first() {
+                    out.push(PlacedPage {
+                        page_index: 0,
+                        xform: PageTransform {
+                            origin_x: -self.scroll_x,
+                            origin_y: -self.scroll_y,
+                            scale,
+                            width_pt: page.width_pt,
+                            height_pt: page.height_pt,
+                            rotation_deg: 0,
+                        },
+                    });
+                }
+            }
             PageLayoutMode::SinglePage => {
                 let idx = self.current_page.min(pages.len().saturating_sub(1));
                 if let Some(page) = pages.get(idx) {
@@ -362,6 +426,9 @@ impl ViewportEngine {
     pub fn visible_pages(&self, pages: &[Page]) -> Vec<PlacedPage> {
         let mut cloned = self.clone();
         let all = cloned.compute_all_placements(pages);
+        if self.layout == PageLayoutMode::Infinite {
+            return all;
+        }
         all.into_iter()
             .filter(|p| {
                 let (w, h) = p.xform.displayed_size_px();
@@ -389,6 +456,18 @@ impl ViewportEngine {
         let top_margin = if self.show_gaps { 24.0 } else { 0.0 };
 
         match self.layout {
+            PageLayoutMode::Infinite => {
+                let page = &pages[0];
+                let xform = PageTransform {
+                    origin_x: -self.scroll_x,
+                    origin_y: -self.scroll_y,
+                    scale,
+                    width_pt: page.width_pt,
+                    height_pt: page.height_pt,
+                    rotation_deg: 0,
+                };
+                Some((0, xform.screen_to_page(screen), xform))
+            }
             PageLayoutMode::SinglePage => {
                 let idx = self.current_page.min(pages.len().saturating_sub(1));
                 let page = &pages[idx];

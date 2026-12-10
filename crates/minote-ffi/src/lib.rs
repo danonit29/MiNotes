@@ -215,6 +215,7 @@ enum EngineCommand {
     ZoomStep { factor: f32 },
     ZoomFitWidth,
     ZoomFitPage,
+    ResetViewportOrigin,
     CycleLayout,
     ToggleGaps,
     CycleReadingMode,
@@ -490,8 +491,16 @@ impl MiNoteEngineHandle {
                 if let Some(id) = self.active_doc_id
                     && let Some(s) = self.sessions.get_mut(&id)
                 {
-                    s.viewport.fit = ZoomFit::FitWidth;
-                    s.viewport.recompute_fit_zoom(&s.doc.pages);
+                    if s.viewport.layout == PageLayoutMode::Infinite {
+                        if let Some(bounds) = s.doc.pages.first().and_then(|p| p.content_bounds()) {
+                            s.viewport.fit_world_bounds(bounds);
+                        } else {
+                            s.viewport.reset_origin();
+                        }
+                    } else {
+                        s.viewport.fit = ZoomFit::FitWidth;
+                        s.viewport.recompute_fit_zoom(&s.doc.pages);
+                    }
                     self.request_visible_pdf_tiles();
                     self.dirty_canvas = true;
                 }
@@ -500,9 +509,25 @@ impl MiNoteEngineHandle {
                 if let Some(id) = self.active_doc_id
                     && let Some(s) = self.sessions.get_mut(&id)
                 {
-                    s.viewport.fit = ZoomFit::FitPage;
-                    s.viewport.recompute_fit_zoom(&s.doc.pages);
+                    if s.viewport.layout == PageLayoutMode::Infinite {
+                        if let Some(bounds) = s.doc.pages.first().and_then(|p| p.content_bounds()) {
+                            s.viewport.fit_world_bounds(bounds);
+                        } else {
+                            s.viewport.reset_origin();
+                        }
+                    } else {
+                        s.viewport.fit = ZoomFit::FitPage;
+                        s.viewport.recompute_fit_zoom(&s.doc.pages);
+                    }
                     self.request_visible_pdf_tiles();
+                    self.dirty_canvas = true;
+                }
+            }
+            EngineCommand::ResetViewportOrigin => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    s.viewport.reset_origin();
                     self.dirty_canvas = true;
                 }
             }
@@ -510,11 +535,14 @@ impl MiNoteEngineHandle {
                 if let Some(id) = self.active_doc_id
                     && let Some(s) = self.sessions.get_mut(&id)
                 {
-                    s.viewport.layout = match s.viewport.layout {
-                        PageLayoutMode::ContinuousVertical => PageLayoutMode::SinglePage,
-                        PageLayoutMode::SinglePage => PageLayoutMode::TwoPageSpread,
-                        PageLayoutMode::TwoPageSpread => PageLayoutMode::ContinuousVertical,
-                    };
+                    if s.doc.kind != DocumentKind::Whiteboard {
+                        s.viewport.layout = match s.viewport.layout {
+                            PageLayoutMode::ContinuousVertical => PageLayoutMode::SinglePage,
+                            PageLayoutMode::SinglePage => PageLayoutMode::TwoPageSpread,
+                            PageLayoutMode::TwoPageSpread => PageLayoutMode::ContinuousVertical,
+                            PageLayoutMode::Infinite => PageLayoutMode::Infinite,
+                        };
+                    }
                     s.viewport.recompute_fit_zoom(&s.doc.pages);
                     self.request_visible_pdf_tiles();
                     self.dirty_canvas = true;
@@ -700,18 +728,31 @@ impl MiNoteEngineHandle {
                 return;
             };
             let mut viewport = ViewportEngine::default();
-            if doc
-                .pages
-                .first()
-                .is_some_and(|p| p.width_pt > p.height_pt)
-            {
-                viewport.fit = ZoomFit::FitPage;
-            }
-            viewport.set_viewport_size(&doc.pages, self.last_canvas_w, self.last_canvas_h);
-            if let Ok(Some(saved_pos)) = self.workspace.db.load_reading_position(doc_id) {
-                viewport.go_to_page(&doc.pages, saved_pos.page_index, false);
-                viewport.zoom = saved_pos.zoom.clamp(0.2, 6.0);
-                viewport.scroll_y = saved_pos.scroll_y.max(0.0);
+            if doc.kind == DocumentKind::Whiteboard {
+                viewport.layout = PageLayoutMode::Infinite;
+                viewport.fit = ZoomFit::ActualSize;
+                viewport.set_viewport_size(&doc.pages, self.last_canvas_w, self.last_canvas_h);
+                if let Ok(Some(saved_pos)) = self.workspace.db.load_reading_position(doc_id) {
+                    viewport.zoom = saved_pos.zoom.clamp(0.05, 10.0);
+                    viewport.scroll_x = -viewport.viewport_w * 0.5;
+                    viewport.scroll_y = saved_pos.scroll_y;
+                } else {
+                    viewport.reset_origin();
+                }
+            } else {
+                if doc
+                    .pages
+                    .first()
+                    .is_some_and(|p| p.width_pt > p.height_pt)
+                {
+                    viewport.fit = ZoomFit::FitPage;
+                }
+                viewport.set_viewport_size(&doc.pages, self.last_canvas_w, self.last_canvas_h);
+                if let Ok(Some(saved_pos)) = self.workspace.db.load_reading_position(doc_id) {
+                    viewport.go_to_page(&doc.pages, saved_pos.page_index, false);
+                    viewport.zoom = saved_pos.zoom.clamp(0.2, 6.0);
+                    viewport.scroll_y = saved_pos.scroll_y.max(0.0);
+                }
             }
 
             let mut pdf_handle = None;
@@ -1529,6 +1570,7 @@ impl MiNoteEngineHandle {
                 PageLayoutMode::ContinuousVertical => "continuous",
                 PageLayoutMode::SinglePage => "single",
                 PageLayoutMode::TwoPageSpread => "two",
+                PageLayoutMode::Infinite => "infinite",
             };
             let reading = match s.doc.reading_colors.preset {
                 ReadingPreset::Original => "original",

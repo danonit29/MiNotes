@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use tiny_skia::{
     BlendMode, Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Rect,
@@ -6,11 +6,12 @@ use tiny_skia::{
 };
 
 use minote_core::{
-    ColorRgba, PagePoint, PageTransform, PaperColor, PaperTemplate, ScreenPoint, ToolKind,
+    ColorRgba, PagePoint, PageTransform, PaperColor, PaperTemplate, ScreenPoint, StrokeId, ToolKind,
 };
 use minote_engine::{
-    LassoState, LaserTrailPoint, LiveStrokeState, NoteDocument, Page, PageBackground, PlacedPage,
-    RulerState, ShapeKind, ShapeObject, Stroke, TapeObject, ViewportEngine, build_stroke_contour,
+    LassoState, LaserTrailPoint, LiveStrokeState, NoteDocument, Page, PageBackground, PageLayoutMode,
+    PlacedPage, RulerState, ShapeKind, ShapeObject, Stroke, TapeObject, ViewportEngine,
+    build_stroke_contour,
 };
 use minote_pdf::SearchHit;
 use minote_storage::{CachedTileKey, LruTileCache};
@@ -222,99 +223,103 @@ pub fn render_canvas_cached_into(
         let ox_i = xf.origin_x.round() as i32;
         let oy_i = xf.origin_y.round() as i32;
 
-        // Subtle drop shadow when gaps are visible
-        if input.viewport.show_gaps
-            && let Some(shadow_rect) =
-                Rect::from_xywh(ox_i as f32 + 3.0, oy_i as f32 + 4.0, dw, dh)
-        {
-            let mut sp = Paint::default();
-            sp.set_color(Color::from_rgba8(0, 0, 0, 42));
-            pixmap.fill_rect(shadow_rect, &sp, Transform::identity(), None);
-        }
-
-        // Static Layers 1-4 (Paper/PDF + Objects + Committed Ink) via Incremental LRU Page Cache
-        let pw_px = (dw.ceil() as u32).clamp(1, 4096);
-        let ph_px = (dh.ceil() as u32).clamp(1, 4096);
-        let key = PageCacheKey {
-            page_id: page.id.0.as_u128(),
-            scale_milli: (xf.scale * 1000.0).round() as u32,
-            rotation_deg: xf.rotation_deg,
-            reading_preset,
-            content_hash: compute_base_content_hash(
-                page,
-                input.lasso,
-                input.search_hits,
-                input.pdf_epoch,
-            ),
-        };
-
-        let mut local_xf = xf;
-        local_xf.origin_x = 0.0;
-        local_xf.origin_y = 0.0;
-
-        let mut reused_ok = false;
-        if let Some(cached) = page_cache.get_mut(&key)
-            && cached.pixmap.width() == pw_px
-            && cached.pixmap.height() == ph_px
-            && cached.stroke_ids.len() <= page.strokes.len()
-            && cached
-                .stroke_ids
-                .iter()
-                .zip(&page.strokes)
-                .all(|(id, s)| *id == s.id.0.as_u128())
-        {
-            for stroke in &page.strokes[cached.stroke_ids.len()..] {
-                let selected = input.lasso.selected_strokes.contains(&stroke.id);
-                draw_vector_stroke(&mut cached.pixmap, stroke, &local_xf, selected);
-                cached.stroke_ids.push(stroke.id.0.as_u128());
+        if input.viewport.layout == PageLayoutMode::Infinite {
+            render_infinite_board_page(&mut pixmap, page, &xf, input.lasso, w, h);
+        } else {
+            // Subtle drop shadow when gaps are visible
+            if input.viewport.show_gaps
+                && let Some(shadow_rect) =
+                    Rect::from_xywh(ox_i as f32 + 3.0, oy_i as f32 + 4.0, dw, dh)
+            {
+                let mut sp = Paint::default();
+                sp.set_color(Color::from_rgba8(0, 0, 0, 42));
+                pixmap.fill_rect(shadow_rect, &sp, Transform::identity(), None);
             }
-            let paint = PixmapPaint {
-                opacity: 1.0,
-                blend_mode: BlendMode::SourceOver,
-                quality: tiny_skia::FilterQuality::Nearest,
-            };
-            pixmap.draw_pixmap(
-                ox_i,
-                oy_i,
-                cached.pixmap.as_ref(),
-                &paint,
-                Transform::identity(),
-                None,
-            );
-            reused_ok = true;
-        }
 
-        if !reused_ok && let Some(mut page_pm) = Pixmap::new(pw_px, ph_px) {
-            draw_page_background_and_pdf(
-                &mut page_pm,
-                page,
-                &local_xf,
-                input.doc_key,
+            // Static Layers 1-4 (Paper/PDF + Objects + Committed Ink) via Incremental LRU Page Cache
+            let pw_px = (dw.ceil() as u32).clamp(1, 4096);
+            let ph_px = (dh.ceil() as u32).clamp(1, 4096);
+            let key = PageCacheKey {
+                page_id: page.id.0.as_u128(),
+                scale_milli: (xf.scale * 1000.0).round() as u32,
+                rotation_deg: xf.rotation_deg,
                 reading_preset,
-                input.tile_cache,
-                input.search_hits,
-            );
-            draw_page_objects(&mut page_pm, page, &local_xf);
-            let mut stroke_ids = Vec::with_capacity(page.strokes.len());
-            for stroke in &page.strokes {
-                let selected = input.lasso.selected_strokes.contains(&stroke.id);
-                draw_vector_stroke(&mut page_pm, stroke, &local_xf, selected);
-                stroke_ids.push(stroke.id.0.as_u128());
+                content_hash: compute_base_content_hash(
+                    page,
+                    input.lasso,
+                    input.search_hits,
+                    input.pdf_epoch,
+                ),
+            };
+
+            let mut local_xf = xf;
+            local_xf.origin_x = 0.0;
+            local_xf.origin_y = 0.0;
+
+            let mut reused_ok = false;
+            if let Some(cached) = page_cache.get_mut(&key)
+                && cached.pixmap.width() == pw_px
+                && cached.pixmap.height() == ph_px
+                && cached.stroke_ids.len() <= page.strokes.len()
+                && cached
+                    .stroke_ids
+                    .iter()
+                    .zip(&page.strokes)
+                    .all(|(id, s)| *id == s.id.0.as_u128())
+            {
+                for stroke in &page.strokes[cached.stroke_ids.len()..] {
+                    let selected = input.lasso.selected_strokes.contains(&stroke.id);
+                    draw_vector_stroke(&mut cached.pixmap, stroke, &local_xf, selected);
+                    cached.stroke_ids.push(stroke.id.0.as_u128());
+                }
+                let paint = PixmapPaint {
+                    opacity: 1.0,
+                    blend_mode: BlendMode::SourceOver,
+                    quality: tiny_skia::FilterQuality::Nearest,
+                };
+                pixmap.draw_pixmap(
+                    ox_i,
+                    oy_i,
+                    cached.pixmap.as_ref(),
+                    &paint,
+                    Transform::identity(),
+                    None,
+                );
+                reused_ok = true;
             }
 
-            let paint = PixmapPaint {
-                opacity: 1.0,
-                blend_mode: BlendMode::SourceOver,
-                quality: tiny_skia::FilterQuality::Nearest,
-            };
-            pixmap.draw_pixmap(ox_i, oy_i, page_pm.as_ref(), &paint, Transform::identity(), None);
-            page_cache.insert(
-                key,
-                CachedPageEntry {
-                    pixmap: page_pm,
-                    stroke_ids,
-                },
-            );
+            if !reused_ok && let Some(mut page_pm) = Pixmap::new(pw_px, ph_px) {
+                draw_page_background_and_pdf(
+                    &mut page_pm,
+                    page,
+                    &local_xf,
+                    input.doc_key,
+                    reading_preset,
+                    input.tile_cache,
+                    input.search_hits,
+                );
+                draw_page_objects(&mut page_pm, page, &local_xf);
+                let mut stroke_ids = Vec::with_capacity(page.strokes.len());
+                for stroke in &page.strokes {
+                    let selected = input.lasso.selected_strokes.contains(&stroke.id);
+                    draw_vector_stroke(&mut page_pm, stroke, &local_xf, selected);
+                    stroke_ids.push(stroke.id.0.as_u128());
+                }
+
+                let paint = PixmapPaint {
+                    opacity: 1.0,
+                    blend_mode: BlendMode::SourceOver,
+                    quality: tiny_skia::FilterQuality::Nearest,
+                };
+                pixmap.draw_pixmap(ox_i, oy_i, page_pm.as_ref(), &paint, Transform::identity(), None);
+                page_cache.insert(
+                    key,
+                    CachedPageEntry {
+                        pixmap: page_pm,
+                        stroke_ids,
+                    },
+                );
+            }
         }
 
         // Dynamic Layers 5 & 6 (Live Ink, Laser, Lasso, Ruler)
@@ -377,12 +382,24 @@ pub fn render_thumbnail(
     let w = width.clamp(32, 512);
     let h = height.clamp(32, 512);
     let mut pixmap = Pixmap::new(w, h).unwrap_or_else(|| Pixmap::new(64, 80).expect("thumb"));
-    let scale_x = w as f32 / page.width_pt.max(1.0);
-    let scale_y = h as f32 / page.height_pt.max(1.0);
+    let (bx, by, bw, bh) = if let Some(b) = page.content_bounds()
+        && (b[0] < 0.0 || b[1] < 0.0 || b[2] > page.width_pt || b[3] > page.height_pt)
+    {
+        let pad = 32.0;
+        let min_x = b[0] - pad;
+        let min_y = b[1] - pad;
+        let max_x = b[2] + pad;
+        let max_y = b[3] + pad;
+        (min_x, min_y, (max_x - min_x).max(120.0), (max_y - min_y).max(120.0))
+    } else {
+        (0.0, 0.0, page.width_pt.max(1.0), page.height_pt.max(1.0))
+    };
+    let scale_x = w as f32 / bw;
+    let scale_y = h as f32 / bh;
     let scale = scale_x.min(scale_y);
     let xf = PageTransform {
-        origin_x: (w as f32 - page.width_pt * scale) * 0.5,
-        origin_y: (h as f32 - page.height_pt * scale) * 0.5,
+        origin_x: (w as f32 - bw * scale) * 0.5 - bx * scale,
+        origin_y: (h as f32 - bh * scale) * 0.5 - by * scale,
         scale,
         width_pt: page.width_pt,
         height_pt: page.height_pt,
@@ -395,6 +412,171 @@ pub fn render_thumbnail(
         draw_vector_stroke(&mut pixmap, s, &xf, false);
     }
     pixmap.take()
+}
+
+fn render_infinite_board_page(
+    pixmap: &mut Pixmap,
+    page: &Page,
+    xf: &PageTransform,
+    lasso: &LassoState,
+    frame_w: u32,
+    frame_h: u32,
+) {
+    if let PageBackground::Paper {
+        template,
+        color,
+        spacing_pt,
+    } = &page.background
+    {
+        let bg = color.background_rgba();
+        pixmap.fill(Color::from_rgba8(bg.r, bg.g, bg.b, 255));
+        draw_infinite_paper_pattern(pixmap, *template, *color, *spacing_pt, xf, frame_w, frame_h);
+    } else {
+        pixmap.fill(Color::WHITE);
+    }
+
+    draw_page_objects(pixmap, page, xf);
+
+    // Spatial culling via R-Tree so infinite boards with thousands of strokes stay 60-144 FPS.
+    let tl = xf.screen_to_page(ScreenPoint { x: 0.0, y: 0.0 });
+    let br = xf.screen_to_page(ScreenPoint {
+        x: frame_w as f32,
+        y: frame_h as f32,
+    });
+    let pad = 48.0 / xf.scale.max(0.05);
+    let min_x = tl.x.min(br.x) - pad;
+    let min_y = tl.y.min(br.y) - pad;
+    let max_x = tl.x.max(br.x) + pad;
+    let max_y = tl.y.max(br.y) + pad;
+
+    let visible_ids: HashSet<StrokeId> = page
+        .spatial_index
+        .query_rect(min_x, min_y, max_x, max_y)
+        .into_iter()
+        .collect();
+
+    for stroke in &page.strokes {
+        if visible_ids.contains(&stroke.id) {
+            let selected = lasso.selected_strokes.contains(&stroke.id);
+            draw_vector_stroke(pixmap, stroke, xf, selected);
+        }
+    }
+}
+
+fn draw_infinite_paper_pattern(
+    pixmap: &mut Pixmap,
+    template: PaperTemplate,
+    color: PaperColor,
+    spacing_pt: f32,
+    xf: &PageTransform,
+    frame_w: u32,
+    frame_h: u32,
+) {
+    let rc = color.rule_rgba();
+    let mut paint = Paint::default();
+    paint.set_color(Color::from_rgba8(rc.r, rc.g, rc.b, rc.a));
+    let stroke_style = SkiaStroke {
+        width: (0.8 * xf.scale).clamp(0.5, 2.0),
+        ..Default::default()
+    };
+
+    // Adaptive LOD spacing when zoomed far out so grid lines/dots never saturate the screen.
+    let mut spacing = spacing_pt.max(10.0);
+    while spacing * xf.scale < 10.0 && spacing < 2048.0 {
+        spacing *= 2.0;
+    }
+
+    let tl = xf.screen_to_page(ScreenPoint { x: 0.0, y: 0.0 });
+    let br = xf.screen_to_page(ScreenPoint {
+        x: frame_w as f32,
+        y: frame_h as f32,
+    });
+    let min_x = tl.x.min(br.x);
+    let min_y = tl.y.min(br.y);
+    let max_x = tl.x.max(br.x);
+    let max_y = tl.y.max(br.y);
+
+    let start_x = (min_x / spacing).floor() * spacing;
+    let start_y = (min_y / spacing).floor() * spacing;
+
+    match template {
+        PaperTemplate::Blank => {}
+        PaperTemplate::Ruled | PaperTemplate::Cornell | PaperTemplate::Music => {
+            let mut pb = PathBuilder::new();
+            let mut y = start_y;
+            while y <= max_y {
+                let p0 = xf.page_to_screen(PagePoint::new(min_x, y));
+                let p1 = xf.page_to_screen(PagePoint::new(max_x, y));
+                pb.move_to(p0.x, p0.y);
+                pb.line_to(p1.x, p1.y);
+                y += spacing;
+            }
+            if let Some(path) = pb.finish() {
+                pixmap.stroke_path(&path, &paint, &stroke_style, Transform::identity(), None);
+            }
+        }
+        PaperTemplate::Grid => {
+            let mut pb = PathBuilder::new();
+            let mut x = start_x;
+            while x <= max_x {
+                let p0 = xf.page_to_screen(PagePoint::new(x, min_y));
+                let p1 = xf.page_to_screen(PagePoint::new(x, max_y));
+                pb.move_to(p0.x, p0.y);
+                pb.line_to(p1.x, p1.y);
+                x += spacing;
+            }
+            let mut y = start_y;
+            while y <= max_y {
+                let p0 = xf.page_to_screen(PagePoint::new(min_x, y));
+                let p1 = xf.page_to_screen(PagePoint::new(max_x, y));
+                pb.move_to(p0.x, p0.y);
+                pb.line_to(p1.x, p1.y);
+                y += spacing;
+            }
+            if let Some(path) = pb.finish() {
+                pixmap.stroke_path(&path, &paint, &stroke_style, Transform::identity(), None);
+            }
+        }
+        PaperTemplate::DotGrid => {
+            let dot_r = (1.6 * xf.scale).clamp(1.2, 3.0);
+            let mut y = start_y;
+            while y <= max_y {
+                let mut x = start_x;
+                while x <= max_x {
+                    let s = xf.page_to_screen(PagePoint::new(x, y));
+                    if let Some(r) = Rect::from_xywh(s.x - dot_r * 0.5, s.y - dot_r * 0.5, dot_r, dot_r) {
+                        pixmap.fill_rect(r, &paint, Transform::identity(), None);
+                    }
+                    x += spacing;
+                }
+                y += spacing;
+            }
+        }
+    }
+
+    // Subtle origin crosshair at world (0, 0) for spatial orientation
+    if min_x <= 0.0 && max_x >= 0.0 && min_y <= 0.0 && max_y >= 0.0 {
+        let o = xf.page_to_screen(PagePoint::new(0.0, 0.0));
+        let mut pb = PathBuilder::new();
+        pb.move_to(o.x - 8.0, o.y);
+        pb.line_to(o.x + 8.0, o.y);
+        pb.move_to(o.x, o.y - 8.0);
+        pb.line_to(o.x, o.y + 8.0);
+        if let Some(path) = pb.finish() {
+            let mut op = Paint::default();
+            op.set_color(Color::from_rgba8(211, 50, 64, 120));
+            pixmap.stroke_path(
+                &path,
+                &op,
+                &SkiaStroke {
+                    width: 1.2,
+                    ..Default::default()
+                },
+                Transform::identity(),
+                None,
+            );
+        }
+    }
 }
 
 fn draw_page_background_and_pdf(
