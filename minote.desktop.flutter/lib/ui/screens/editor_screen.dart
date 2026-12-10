@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -670,6 +672,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           willChange: true,
                           painter: _LiveOverlayPainter(
                             liveStroke: c.liveStroke,
+                            pendingStrokes: c.pendingCommittedStrokes,
                             hoverPos: c.hoverCursorPos,
                             hoverRadius: c.hoverCursorRadius,
                             isEraser: c.hoverIsEraser,
@@ -799,6 +802,7 @@ class _CanvasScenePainter extends CustomPainter {
 
 class _LiveOverlayPainter extends CustomPainter {
   final LivePreviewStroke? liveStroke;
+  final List<LivePreviewStroke> pendingStrokes;
   final Offset? hoverPos;
   final double hoverRadius;
   final bool isEraser;
@@ -807,6 +811,7 @@ class _LiveOverlayPainter extends CustomPainter {
 
   _LiveOverlayPainter({
     required this.liveStroke,
+    required this.pendingStrokes,
     required this.hoverPos,
     required this.hoverRadius,
     required this.isEraser,
@@ -816,58 +821,11 @@ class _LiveOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    for (final pending in pendingStrokes) {
+      _paintStroke(canvas, pending);
+    }
     if (liveStroke != null && liveStroke!.pointCount >= 1) {
-      final stroke = liveStroke!;
-      final pts = stroke.modeledPoints;
-      if (pts != null && pts.length >= 3) {
-        if (stroke.isHighlighter) {
-          final path = Path()..moveTo(pts[0], pts[1]);
-          for (var i = 3; i + 2 < pts.length; i += 3) {
-            path.lineTo(pts[i], pts[i + 1]);
-          }
-          canvas.drawPath(
-            path,
-            Paint()
-              ..color = stroke.color.withValues(alpha: 0.35)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = pts[2]
-              ..strokeCap = StrokeCap.square
-              ..strokeJoin = StrokeJoin.round,
-          );
-        } else if (pts.length < 6) {
-          canvas.drawCircle(
-            Offset(pts[0], pts[1]),
-            pts[2] * 0.5,
-            Paint()
-              ..color = stroke.color
-              ..style = PaintingStyle.fill,
-          );
-        } else {
-          final segPaint = Paint()
-            ..color = stroke.color
-            ..style = PaintingStyle.stroke
-            ..strokeCap = StrokeCap.round
-            ..strokeJoin = StrokeJoin.round;
-          for (var i = 0; i + 5 < pts.length; i += 3) {
-            segPaint.strokeWidth = (pts[i + 2] + pts[i + 5]) * 0.5;
-            canvas.drawLine(
-              Offset(pts[i], pts[i + 1]),
-              Offset(pts[i + 3], pts[i + 4]),
-              segPaint,
-            );
-          }
-        }
-      } else {
-        final paint = Paint()
-          ..color = stroke.isHighlighter
-              ? stroke.color.withValues(alpha: 0.35)
-              : stroke.color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = stroke.width
-          ..strokeCap = stroke.isHighlighter ? StrokeCap.square : StrokeCap.round
-          ..strokeJoin = StrokeJoin.round;
-        canvas.drawPath(stroke.path, paint);
-      }
+      _paintStroke(canvas, liveStroke!);
     }
 
     if (hoverPos != null) {
@@ -882,6 +840,118 @@ class _LiveOverlayPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.4,
       );
+    }
+  }
+
+  void _paintStroke(Canvas canvas, LivePreviewStroke stroke) {
+    if (stroke.pointCount < 1) return;
+    final pts = stroke.modeledPoints;
+    if (pts != null && pts.length >= 3) {
+      if (stroke.isHighlighter) {
+        final path = Path()..moveTo(pts[0], pts[1]);
+        for (var i = 3; i + 2 < pts.length; i += 3) {
+          path.lineTo(pts[i], pts[i + 1]);
+        }
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = stroke.color.withValues(alpha: 0.35)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = pts[2]
+            ..strokeCap = StrokeCap.square
+            ..strokeJoin = StrokeJoin.round,
+        );
+      } else if (pts.length < 6) {
+        canvas.drawCircle(
+          Offset(pts[0], pts[1]),
+          pts[2] * 0.5,
+          Paint()
+            ..color = stroke.color
+            ..style = PaintingStyle.fill,
+        );
+      } else {
+        // Render smooth variable-width ribbon polygon in a single GPU drawPath call
+        final n = pts.length ~/ 3;
+        final leftX = Float32List(n);
+        final leftY = Float32List(n);
+        final rightX = Float32List(n);
+        final rightY = Float32List(n);
+        var lastNx = 0.0;
+        var lastNy = 1.0;
+
+        for (var i = 0; i < n; i++) {
+          final idx = i * 3;
+          final x = pts[idx];
+          final y = pts[idx + 1];
+          final r = pts[idx + 2] * 0.5;
+          double dx;
+          double dy;
+          if (i == 0) {
+            dx = pts[3] - x;
+            dy = pts[4] - y;
+          } else if (i == n - 1) {
+            dx = x - pts[idx - 3];
+            dy = y - pts[idx - 2];
+          } else {
+            dx = pts[idx + 3] - pts[idx - 3];
+            dy = pts[idx + 4] - pts[idx - 2];
+          }
+          final len = math.sqrt(dx * dx + dy * dy);
+          if (len > 1e-4) {
+            lastNx = -dy / len;
+            lastNy = dx / len;
+          }
+          leftX[i] = x + lastNx * r;
+          leftY[i] = y + lastNy * r;
+          rightX[i] = x - lastNx * r;
+          rightY[i] = y - lastNy * r;
+        }
+
+        final path = Path()..moveTo(leftX[0], leftY[0]);
+        for (var i = 1; i < n; i++) {
+          path.lineTo(leftX[i], leftY[i]);
+        }
+        final endR = pts[(n - 1) * 3 + 2] * 0.5;
+        if (endR > 0.5) {
+          path.arcToPoint(
+            Offset(rightX[n - 1], rightY[n - 1]),
+            radius: Radius.circular(endR),
+            clockwise: true,
+          );
+        } else {
+          path.lineTo(rightX[n - 1], rightY[n - 1]);
+        }
+        for (var i = n - 2; i >= 0; i--) {
+          path.lineTo(rightX[i], rightY[i]);
+        }
+        final startR = pts[2] * 0.5;
+        if (startR > 0.5) {
+          path.arcToPoint(
+            Offset(leftX[0], leftY[0]),
+            radius: Radius.circular(startR),
+            clockwise: true,
+          );
+        } else {
+          path.close();
+        }
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = stroke.color
+            ..style = PaintingStyle.fill
+            ..isAntiAlias = true,
+        );
+      }
+    } else {
+      final paint = Paint()
+        ..color = stroke.isHighlighter
+            ? stroke.color.withValues(alpha: 0.35)
+            : stroke.color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke.width
+        ..strokeCap = stroke.isHighlighter ? StrokeCap.square : StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      canvas.drawPath(stroke.path, paint);
     }
   }
 

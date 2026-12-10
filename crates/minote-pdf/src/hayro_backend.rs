@@ -9,7 +9,7 @@ use hayro::hayro_syntax::Pdf;
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render, render_into};
+use hayro::{RenderCache, RenderSettings, render_into};
 use memmap2::Mmap;
 
 use crate::backend::{
@@ -228,12 +228,25 @@ impl PdfBackend for HayroPdfBackend {
                     revision_tag: request.revision_tag,
                 }
             } else {
-                let pix_cfg = PixmapSettings {
-                    x_scale: scale,
-                    y_scale: scale,
-                    bg_color: WHITE,
-                };
-                let pixmap = render(page, &cache, interp, render_cfg, &pix_cfg);
+                // Match compositor's `dw.ceil()` pixel grid exactly (avoid `hayro::render` flooring by 1px).
+                let (w_pt, h_pt) = page.render_dimensions();
+                let pw = ((w_pt.max(1.0) * scale).ceil() as u32).clamp(1, 4096) as u16;
+                let ph = ((h_pt.max(1.0) * scale).ceil() as u32).clamp(1, 4096) as u16;
+                let mut ctx = RenderContext::new(pw, ph);
+                let mut pixmap = Pixmap::new(pw, ph);
+                let mut resources = Resources::default();
+                let transform = Affine::scale_non_uniform(f64::from(scale), f64::from(scale))
+                    * page.initial_transform(true).to_kurbo();
+                render_into(page, &cache, interp, render_cfg, &mut ctx, transform);
+                ctx.flush();
+                ctx.render_with(
+                    &mut pixmap,
+                    &mut resources,
+                    RasterizerSettings {
+                        target_init: TargetInit::Clear(WHITE),
+                        ..Default::default()
+                    },
+                );
                 let width = u32::from(pixmap.width());
                 let height = u32::from(pixmap.height());
                 let rgba_premul = pixmap.data_as_u8_slice().to_vec();

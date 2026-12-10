@@ -260,7 +260,7 @@ class MiNoteController extends ChangeNotifier {
 
   // High-frequency GPU overlay state (0 widget rebuilds during pen/hover)
   LivePreviewStroke? liveStroke;
-  bool _clearLiveStrokeOnNextFrame = false;
+  final List<LivePreviewStroke> pendingCommittedStrokes = [];
   int? _activePointerId;
   int overlayVersion = 0;
   Offset? hoverCursorPos;
@@ -556,10 +556,13 @@ class MiNoteController extends ChangeNotifier {
     }
 
     if (kindCode == 0) {
-      _clearLiveStrokeOnNextFrame = false;
       if (_activePointerId != null && _activePointerId != event.pointer) {
         // Force-close previous unclosed stroke so multi-pointer / missed-up never bridges strokes
-        liveStroke = null;
+        if (liveStroke != null) {
+          pendingCommittedStrokes.add(liveStroke!);
+          liveStroke = null;
+          _scheduleOverlayEmit();
+        }
         _ffi.penInput(
           kindCode: 2,
           x: event.localPosition.dx,
@@ -607,8 +610,12 @@ class MiNoteController extends ChangeNotifier {
         return;
       }
       _activePointerId = null;
-      // Keep liveStroke visible until the new canvasImage finishes decoding to avoid flicker.
-      _clearLiveStrokeOnNextFrame = liveStroke != null;
+      // Keep finished stroke in GPU overlay until the decoded canvasImage includes it.
+      if (liveStroke != null) {
+        pendingCommittedStrokes.add(liveStroke!);
+        liveStroke = null;
+        _scheduleOverlayEmit();
+      }
     }
 
     final dirty = _ffi.penInput(
@@ -666,6 +673,7 @@ class MiNoteController extends ChangeNotifier {
       return;
     }
     _rendering = true;
+    final commitCutoff = pendingCommittedStrokes.length;
     final buf = _ffi.renderFrame();
     if (buf == null) {
       _rendering = false;
@@ -685,9 +693,10 @@ class MiNoteController extends ChangeNotifier {
         canvasImage = img;
         old?.dispose();
         _rendering = false;
-        if (_clearLiveStrokeOnNextFrame) {
-          _clearLiveStrokeOnNextFrame = false;
-          liveStroke = null;
+        if (commitCutoff > 0 && pendingCommittedStrokes.isNotEmpty) {
+          final removeCount = commitCutoff.clamp(0, pendingCommittedStrokes.length);
+          pendingCommittedStrokes.removeRange(0, removeCount);
+          overlayVersion++;
           overlayNotifier.emit();
         }
         canvasNotifier.emit();

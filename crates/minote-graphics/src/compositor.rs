@@ -12,8 +12,9 @@ use minote_engine::{
     LassoState, LaserTrailPoint, LiveStrokeState, NoteDocument, Page, PageBackground, PageLayoutMode,
     PlacedPage, RulerState, ShapeKind, ShapeObject, Stroke, TapeObject, ViewportEngine,
     build_stroke_contour,
+    viewport::{BASE_BACKDROP_SIDE, TILE_SIZE_PX, TILE_THRESHOLD_PX},
 };
-use minote_pdf::SearchHit;
+use minote_pdf::{SearchHit, Tile};
 use minote_storage::{CachedTileKey, LruTileCache};
 
 use crate::text_draw::draw_text_block;
@@ -612,10 +613,12 @@ fn draw_page_background_and_pdf(
 
             // Find best cached backdrop or tile for this PDF page
             let target_quant = (xf.scale * 100.0).round() as u32;
-            let backdrop_scale = (2048.0 / page.width_pt.max(page.height_pt))
+            let backdrop_scale = (BASE_BACKDROP_SIDE / page.width_pt.max(page.height_pt))
                 .min(xf.scale)
                 .max(0.6);
             let backdrop_quant = (backdrop_scale * 100.0).round() as u32;
+            let pw_px = dw.ceil().max(1.0) as u32;
+            let ph_px = dh.ceil().max(1.0) as u32;
 
             let mut drew_backdrop = false;
             for q in [target_quant, backdrop_quant, 150, 100, 60] {
@@ -634,28 +637,93 @@ fn draw_page_background_and_pdf(
                         entry.height,
                     )
                 {
-                    let sx = dw / entry.width as f32;
-                    let sy = dh / entry.height as f32;
-                    let is_exact_scale = (sx - 1.0).abs() < 0.005 && (sy - 1.0).abs() < 0.005;
+                    let exact_px = entry.width == pw_px && entry.height == ph_px;
                     let paint = PixmapPaint {
                         opacity: 1.0,
                         blend_mode: BlendMode::SourceOver,
-                        quality: if is_exact_scale {
+                        quality: if exact_px {
                             tiny_skia::FilterQuality::Nearest
                         } else {
                             tiny_skia::FilterQuality::Bilinear
                         },
                     };
-                    pixmap.draw_pixmap(
-                        0,
-                        0,
-                        tile_pm,
-                        &paint,
-                        Transform::from_translate(xf.origin_x, xf.origin_y).pre_scale(sx, sy),
-                        None,
-                    );
+                    if exact_px {
+                        pixmap.draw_pixmap(
+                            xf.origin_x.round() as i32,
+                            xf.origin_y.round() as i32,
+                            tile_pm,
+                            &paint,
+                            Transform::identity(),
+                            None,
+                        );
+                    } else {
+                        let sx = dw / entry.width as f32;
+                        let sy = dh / entry.height as f32;
+                        pixmap.draw_pixmap(
+                            0,
+                            0,
+                            tile_pm,
+                            &paint,
+                            Transform::from_translate(xf.origin_x, xf.origin_y).pre_scale(sx, sy),
+                            None,
+                        );
+                    }
                     drew_backdrop = true;
                     break;
+                }
+            }
+
+            // Composite crisp 1:1 high-DPI 512x512 tiles over the backdrop when zoomed in
+            if dw > TILE_THRESHOLD_PX || dh > TILE_THRESHOLD_PX {
+                let cols = pw_px.div_ceil(TILE_SIZE_PX);
+                let rows = ph_px.div_ceil(TILE_SIZE_PX);
+                let ox_i = xf.origin_x.round() as i32;
+                let oy_i = xf.origin_y.round() as i32;
+                let tile_paint = PixmapPaint {
+                    opacity: 1.0,
+                    blend_mode: BlendMode::SourceOver,
+                    quality: tiny_skia::FilterQuality::Nearest,
+                };
+                for row in 0..rows {
+                    for col in 0..cols {
+                        let tx = col * TILE_SIZE_PX;
+                        let ty = row * TILE_SIZE_PX;
+                        let tw = pw_px.saturating_sub(tx).min(TILE_SIZE_PX);
+                        let th = ph_px.saturating_sub(ty).min(TILE_SIZE_PX);
+                        if tw == 0 || th == 0 {
+                            continue;
+                        }
+                        let tkey = CachedTileKey {
+                            doc_key: doc_key.to_string(),
+                            page_index: *pdf_page_index,
+                            scale_quantized: target_quant,
+                            tile: Some(Tile {
+                                x: tx,
+                                y: ty,
+                                width: tw,
+                                height: th,
+                            }),
+                            reading_preset,
+                            revision_tag: 0,
+                        };
+                        if let Some(entry) = tile_cache.get(&tkey)
+                            && let Some(tile_pm) = tiny_skia::PixmapRef::from_bytes(
+                                &entry.rgba_premul,
+                                entry.width,
+                                entry.height,
+                            )
+                        {
+                            pixmap.draw_pixmap(
+                                ox_i + tx as i32,
+                                oy_i + ty as i32,
+                                tile_pm,
+                                &tile_paint,
+                                Transform::identity(),
+                                None,
+                            );
+                            drew_backdrop = true;
+                        }
+                    }
                 }
             }
             if !drew_backdrop {

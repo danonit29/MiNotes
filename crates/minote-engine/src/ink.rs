@@ -3,7 +3,7 @@ use ink_stroke_modeler_rs::{
 };
 use serde::{Deserialize, Serialize};
 
-use minote_core::{ColorRgba, PagePoint, PenConfig, PenSample, StrokeId, ToolKind};
+use minote_core::{ColorRgba, PagePoint, PenConfig, PenSample, PointerKind, StrokeId, ToolKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StrokePoint {
@@ -230,6 +230,7 @@ pub struct StrokeBuilder {
     modeler_time_s: f64,
     last_modeler_pos: (f64, f64),
     last_modeler_pressure: f64,
+    sim_pressure: f64,
     last_tilt: (f32, f32),
     pub active: Option<LiveStrokeState>,
 }
@@ -246,6 +247,7 @@ impl StrokeBuilder {
             modeler_time_s: 0.0,
             last_modeler_pos: (0.0, 0.0),
             last_modeler_pressure: 0.0,
+            sim_pressure: 0.5,
             last_tilt: (0.0, 0.0),
             active: None,
         }
@@ -304,7 +306,14 @@ impl StrokeBuilder {
         self.last_ts_us = sample.timestamp_us;
         self.modeler_time_s = 0.0;
         let pos = (f64::from(page_pt.x), f64::from(page_pt.y));
-        let pressure = f64::from(config.curve.evaluate(sample.pressure).clamp(0.01, 1.0));
+        let raw_p = if sample.kind == PointerKind::Mouse {
+            self.sim_pressure = 0.35;
+            0.35_f32
+        } else {
+            self.sim_pressure = f64::from(sample.pressure);
+            sample.pressure
+        };
+        let pressure = f64::from(config.curve.evaluate(raw_p).clamp(0.01, 1.0));
         self.last_modeler_pos = pos;
         self.last_modeler_pressure = pressure;
         self.last_tilt = (sample.tilt_x, sample.tilt_y);
@@ -345,8 +354,24 @@ impl StrokeBuilder {
             return;
         }
         let pos = (f64::from(page_pt.x), f64::from(page_pt.y));
-        let pressure = f64::from(config.curve.evaluate(sample.pressure).clamp(0.01, 1.0));
         let raw_dt_s = (sample.timestamp_us.saturating_sub(self.last_ts_us) as f64) / 1_000_000.0;
+
+        // Clamp step delta so long pauses never trigger `TooFarApart`, while enforcing strictly
+        // monotonic time so `NegativeTimeDelta` / `Duplicate` never occur.
+        let max_dt_s = (MODELER_MAX_OUTPUTS_PER_CALL as f64 - 2.0) / MODELER_MIN_OUTPUT_RATE_HZ;
+        let step_dt_s = raw_dt_s.clamp(0.0001, max_dt_s);
+
+        let raw_p = if sample.kind == PointerKind::Mouse {
+            let dx = pos.0 - self.last_modeler_pos.0;
+            let dy = pos.1 - self.last_modeler_pos.1;
+            let speed = (dx * dx + dy * dy).sqrt() / step_dt_s.max(0.001);
+            let target = (1.0 - (speed / 900.0).clamp(0.0, 1.0)) * 0.75 + 0.15;
+            self.sim_pressure += (target - self.sim_pressure) * 0.25;
+            self.sim_pressure as f32
+        } else {
+            sample.pressure
+        };
+        let pressure = f64::from(config.curve.evaluate(raw_p).clamp(0.01, 1.0));
 
         let same_pos = (pos.0 - self.last_modeler_pos.0).abs() < 1e-4
             && (pos.1 - self.last_modeler_pos.1).abs() < 1e-4;
@@ -354,10 +379,6 @@ impl StrokeBuilder {
             return;
         }
 
-        // Clamp step delta so long pauses never trigger `TooFarApart`, while enforcing strictly
-        // monotonic time so `NegativeTimeDelta` / `Duplicate` never occur.
-        let max_dt_s = (MODELER_MAX_OUTPUTS_PER_CALL as f64 - 2.0) / MODELER_MIN_OUTPUT_RATE_HZ;
-        let step_dt_s = raw_dt_s.clamp(0.0001, max_dt_s);
         self.modeler_time_s += step_dt_s;
         self.last_ts_us = sample.timestamp_us.max(self.last_ts_us);
         self.last_modeler_pos = pos;
@@ -434,13 +455,12 @@ impl StrokeBuilder {
                 ..p
             });
         }
-        let resampled = catmull_rom_resample(&live.raw_points, 1.5);
         let stroke = Stroke::new(
             StrokeId::new(),
             live.tool,
             live.color,
             live.base_width_pt,
-            resampled,
+            live.raw_points,
         );
         Some((live.page_index, stroke))
     }
@@ -525,5 +545,42 @@ mod tests {
         assert!((last.x - 90.0).abs() < 2.0);
         assert!((last.y - 80.0).abs() < 2.0);
         assert!((last.tilt_x - 0.1).abs() < 1e-4);
+    }
+
+    #[test]
+    fn mouse_input_simulates_speed_based_pressure() {
+        let cfg = PenConfig::default();
+        let mut builder = StrokeBuilder::new(cfg.smoothing_strength);
+        let s0 = PenSample {
+            pos: ScreenPoint { x: 0.0, y: 0.0 },
+            pressure: 0.5,
+            kind: PointerKind::Mouse,
+            timestamp_us: 10_000,
+            ..Default::default()
+        };
+        builder.begin(
+            0,
+            PagePoint::new(0.0, 0.0),
+            &s0,
+            ToolKind::BrushPen,
+            ColorRgba::BLACK,
+            4.0,
+            &cfg,
+        );
+        // Fast movement -> pressure should drop below slow baseline
+        let s_fast = PenSample {
+            timestamp_us: 20_000,
+            ..s0
+        };
+        builder.push(PagePoint::new(100.0, 0.0), &s_fast, &cfg);
+        let fast_p = builder.active.as_ref().unwrap().raw_points.last().unwrap().pressure;
+        // Slow movement -> pressure should rise toward slow target
+        let s_slow = PenSample {
+            timestamp_us: 220_000,
+            ..s0
+        };
+        builder.push(PagePoint::new(102.0, 0.0), &s_slow, &cfg);
+        let slow_p = builder.active.as_ref().unwrap().raw_points.last().unwrap().pressure;
+        assert!(slow_p > fast_p);
     }
 }
