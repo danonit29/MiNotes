@@ -24,6 +24,7 @@ minote-graphics = { path = "crates/minote-graphics" }
 minote-platform = { path = "crates/minote-platform" }
 
 glam = "0.29"
+ink-stroke-modeler-rs = "0.1"
 kurbo = "0.13"
 rstar = "0.12"
 serde = { version = "1", features = ["derive"] }

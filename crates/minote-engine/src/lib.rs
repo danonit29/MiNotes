@@ -6,6 +6,7 @@ pub mod selection;
 pub mod smart_shape;
 pub mod viewport;
 
+pub use ink_stroke_modeler_rs;
 pub use brush::{StrokeContour, build_stroke_contour, width_for_point};
 pub use document::{
     ImageObject, NoteDocument, Page, PageBackground, ShapeKind, ShapeObject, TapeObject,
