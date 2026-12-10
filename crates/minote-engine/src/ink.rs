@@ -1,3 +1,6 @@
+use ink_stroke_modeler_rs::{
+    ModelerInput, ModelerInputEventType, ModelerParams, ModelerResult, StrokeModeler,
+};
 use serde::{Deserialize, Serialize};
 
 use minote_core::{ColorRgba, PagePoint, PenConfig, PenSample, StrokeId, ToolKind};
@@ -198,25 +201,91 @@ pub struct LaserTrailPoint {
     pub created_ms: u64,
 }
 
+const MODELER_MIN_OUTPUT_RATE_HZ: f64 = 180.0;
+const MODELER_MAX_OUTPUTS_PER_CALL: usize = 64;
+
+/// Builds `ModelerParams` calibrated for MiNote `PagePoint` (72 DPI PDF points)
+/// and user-configured `smoothing_strength` (`0.0..=1.0`).
+#[must_use]
+fn modeler_params_for_smoothing(smoothing_strength: f32) -> ModelerParams {
+    let s = f64::from(smoothing_strength.clamp(0.0, 1.0));
+    ModelerParams {
+        wobble_smoother_timeout: 0.02 + s * 0.04,
+        wobble_smoother_speed_floor: 12.0 + s * 48.0,
+        wobble_smoother_speed_ceiling: 60.0 + s * 180.0,
+        position_modeler_spring_mass_constant: (11.0 / 32400.0) * (1.35 - s * 0.6),
+        position_modeler_drag_constant: 72.0,
+        sampling_min_output_rate: MODELER_MIN_OUTPUT_RATE_HZ,
+        sampling_end_of_stroke_stopping_distance: 0.05,
+        sampling_end_of_stroke_max_iterations: 20,
+        sampling_max_outputs_per_call: MODELER_MAX_OUTPUTS_PER_CALL,
+        stylus_state_modeler_max_input_samples: 10,
+    }
+}
+
 pub struct StrokeBuilder {
-    filter: OneEuroFilter,
+    modeler: StrokeModeler,
     start_ts_us: u64,
     last_ts_us: u64,
+    modeler_time_s: f64,
+    last_modeler_pos: (f64, f64),
+    last_modeler_pressure: f64,
+    last_tilt: (f32, f32),
     pub active: Option<LiveStrokeState>,
 }
 
 impl StrokeBuilder {
     #[must_use]
     pub fn new(smoothing_strength: f32) -> Self {
-        let min_cutoff = (3.5 - smoothing_strength.clamp(0.0, 1.0) * 2.4).max(0.6);
+        let params = modeler_params_for_smoothing(smoothing_strength);
+        let modeler = StrokeModeler::new(params).unwrap_or_default();
         Self {
-            filter: OneEuroFilter::new(min_cutoff, 0.15),
+            modeler,
             start_ts_us: 0,
             last_ts_us: 0,
+            modeler_time_s: 0.0,
+            last_modeler_pos: (0.0, 0.0),
+            last_modeler_pressure: 0.0,
+            last_tilt: (0.0, 0.0),
             active: None,
         }
     }
 
+    fn result_to_stroke_point(&self, res: &ModelerResult, fallback_dt_ms: u16) -> StrokePoint {
+        let dt_ms = ((res.time * 1000.0).round().clamp(0.0, 65535.0) as u16).max(fallback_dt_ms);
+        StrokePoint {
+            x: res.pos.0 as f32,
+            y: res.pos.1 as f32,
+            pressure: (res.pressure as f32).clamp(0.01, 1.0),
+            tilt_x: self.last_tilt.0,
+            tilt_y: self.last_tilt.1,
+            dt_ms,
+        }
+    }
+
+    fn append_modeler_results(
+        &self,
+        live: &mut LiveStrokeState,
+        results: &[ModelerResult],
+        fallback_dt_ms: u16,
+    ) {
+        for (idx, res) in results.iter().enumerate() {
+            let pt = self.result_to_stroke_point(res, fallback_dt_ms);
+            let is_last = idx + 1 == results.len();
+            if let Some(last) = live.raw_points.last() {
+                let d2 = (pt.x - last.x).powi(2) + (pt.y - last.y).powi(2);
+                if d2 < 0.02 && !is_last {
+                    continue;
+                }
+                if d2 < 0.0025 {
+                    continue;
+                }
+            }
+            live.raw_points.push(pt);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn begin(
         &mut self,
         page_index: usize,
@@ -227,74 +296,136 @@ impl StrokeBuilder {
         base_width_pt: f32,
         config: &PenConfig,
     ) {
-        let min_cutoff = (3.5 - config.smoothing_strength.clamp(0.0, 1.0) * 2.4).max(0.6);
-        self.filter = OneEuroFilter::new(min_cutoff, 0.15);
-        let (fx, fy) = self.filter.filter(page_pt.x, page_pt.y, sample.timestamp_us);
+        let params = modeler_params_for_smoothing(config.smoothing_strength);
+        if self.modeler.reset_w_params(params).is_err() {
+            self.modeler.reset();
+        }
         self.start_ts_us = sample.timestamp_us;
         self.last_ts_us = sample.timestamp_us;
-        let pressure = config.curve.evaluate(sample.pressure);
-        let pt = StrokePoint {
-            x: fx,
-            y: fy,
+        self.modeler_time_s = 0.0;
+        let pos = (f64::from(page_pt.x), f64::from(page_pt.y));
+        let pressure = f64::from(config.curve.evaluate(sample.pressure).clamp(0.01, 1.0));
+        self.last_modeler_pos = pos;
+        self.last_modeler_pressure = pressure;
+        self.last_tilt = (sample.tilt_x, sample.tilt_y);
+
+        let down_input = ModelerInput {
+            event_type: ModelerInputEventType::Down,
+            pos,
+            time: 0.0,
             pressure,
-            tilt_x: sample.tilt_x,
-            tilt_y: sample.tilt_y,
-            dt_ms: 0,
         };
+        let initial_points = match self.modeler.update(down_input) {
+            Ok(results) if !results.is_empty() => results
+                .iter()
+                .map(|r| self.result_to_stroke_point(r, 0))
+                .collect(),
+            _ => vec![StrokePoint {
+                x: page_pt.x,
+                y: page_pt.y,
+                pressure: pressure as f32,
+                tilt_x: sample.tilt_x,
+                tilt_y: sample.tilt_y,
+                dt_ms: 0,
+            }],
+        };
+
         self.active = Some(LiveStrokeState {
             page_index,
             tool,
             color,
             base_width_pt,
-            raw_points: vec![pt],
+            raw_points: initial_points,
             predicted_tip: None,
         });
     }
 
     pub fn push(&mut self, page_pt: PagePoint, sample: &PenSample, config: &PenConfig) {
-        let Some(live) = self.active.as_mut() else {
+        if self.active.is_none() {
             return;
+        }
+        let pos = (f64::from(page_pt.x), f64::from(page_pt.y));
+        let pressure = f64::from(config.curve.evaluate(sample.pressure).clamp(0.01, 1.0));
+        let raw_dt_s = (sample.timestamp_us.saturating_sub(self.last_ts_us) as f64) / 1_000_000.0;
+
+        let same_pos = (pos.0 - self.last_modeler_pos.0).abs() < 1e-4
+            && (pos.1 - self.last_modeler_pos.1).abs() < 1e-4;
+        if same_pos && (pressure - self.last_modeler_pressure).abs() < 1e-4 && raw_dt_s < 0.002 {
+            return;
+        }
+
+        // Clamp step delta so long pauses never trigger `TooFarApart`, while enforcing strictly
+        // monotonic time so `NegativeTimeDelta` / `Duplicate` never occur.
+        let max_dt_s = (MODELER_MAX_OUTPUTS_PER_CALL as f64 - 2.0) / MODELER_MIN_OUTPUT_RATE_HZ;
+        let step_dt_s = raw_dt_s.clamp(0.0001, max_dt_s);
+        self.modeler_time_s += step_dt_s;
+        self.last_ts_us = sample.timestamp_us.max(self.last_ts_us);
+        self.last_modeler_pos = pos;
+        self.last_modeler_pressure = pressure;
+        self.last_tilt = (sample.tilt_x, sample.tilt_y);
+
+        let dt_ms = ((sample.timestamp_us.saturating_sub(self.start_ts_us)) / 1000).min(65535) as u16;
+        let move_input = ModelerInput {
+            event_type: ModelerInputEventType::Move,
+            pos,
+            time: self.modeler_time_s,
+            pressure,
         };
-        let (fx, fy) = self.filter.filter(page_pt.x, page_pt.y, sample.timestamp_us);
-        if let Some(last) = live.raw_points.last() {
-            let d2 = (fx - last.x).powi(2) + (fy - last.y).powi(2);
-            if d2 < 0.05 {
-                return;
+
+        let update_res = self.modeler.update(move_input);
+        let predicted = if config.stroke_prediction {
+            self.modeler.predict().ok().and_then(|preds| {
+                preds
+                    .last()
+                    .map(|r| self.result_to_stroke_point(r, dt_ms))
+            })
+        } else {
+            None
+        };
+
+        let mut live = self.active.take().unwrap();
+        match update_res {
+            Ok(results) if !results.is_empty() => {
+                self.append_modeler_results(&mut live, &results, dt_ms);
+            }
+            _ => {
+                let fallback = StrokePoint {
+                    x: page_pt.x,
+                    y: page_pt.y,
+                    pressure: pressure as f32,
+                    tilt_x: sample.tilt_x,
+                    tilt_y: sample.tilt_y,
+                    dt_ms,
+                };
+                let should_push = live.raw_points.last().is_none_or(|last| {
+                    (fallback.x - last.x).powi(2) + (fallback.y - last.y).powi(2) >= 0.05
+                });
+                if should_push {
+                    live.raw_points.push(fallback);
+                }
             }
         }
-        let dt_ms = ((sample.timestamp_us.saturating_sub(self.start_ts_us)) / 1000).min(65535) as u16;
-        self.last_ts_us = sample.timestamp_us;
-        let pressure = config.curve.evaluate(sample.pressure);
-        let next = StrokePoint {
-            x: fx,
-            y: fy,
-            pressure,
-            tilt_x: sample.tilt_x,
-            tilt_y: sample.tilt_y,
-            dt_ms,
-        };
-        live.raw_points.push(next);
-
-        if config.stroke_prediction && live.raw_points.len() >= 2 {
-            let prev = live.raw_points[live.raw_points.len() - 2];
-            let dx = (next.x - prev.x).clamp(-14.0, 14.0);
-            let dy = (next.y - prev.y).clamp(-14.0, 14.0);
-            live.predicted_tip = Some(StrokePoint {
-                x: next.x + dx * 0.45,
-                y: next.y + dy * 0.45,
-                pressure: next.pressure,
-                tilt_x: next.tilt_x,
-                tilt_y: next.tilt_y,
-                dt_ms: next.dt_ms,
-            });
-        } else {
-            live.predicted_tip = None;
-        }
+        live.predicted_tip = predicted;
+        self.active = Some(live);
     }
 
     pub fn finish(&mut self) -> Option<(usize, Stroke)> {
         let mut live = self.active.take()?;
         live.predicted_tip = None;
+
+        self.modeler_time_s += 0.001;
+        let up_input = ModelerInput {
+            event_type: ModelerInputEventType::Up,
+            pos: self.last_modeler_pos,
+            time: self.modeler_time_s,
+            pressure: self.last_modeler_pressure,
+        };
+        let fallback_dt_ms = live.raw_points.last().map_or(0, |p| p.dt_ms);
+        if let Ok(results) = self.modeler.update(up_input) {
+            self.append_modeler_results(&mut live, &results, fallback_dt_ms);
+        }
+        self.modeler.reset();
+
         if live.raw_points.len() == 1 {
             let p = live.raw_points[0];
             live.raw_points.push(StrokePoint {
@@ -303,7 +434,7 @@ impl StrokeBuilder {
                 ..p
             });
         }
-        let resampled = catmull_rom_resample(&live.raw_points, 1.2);
+        let resampled = catmull_rom_resample(&live.raw_points, 1.5);
         let stroke = Stroke::new(
             StrokeId::new(),
             live.tool,
@@ -330,7 +461,15 @@ mod tests {
             timestamp_us: 1_000,
             ..Default::default()
         };
-        builder.begin(0, PagePoint::new(10.0, 10.0), &s0, ToolKind::FountainPen, ColorRgba::CRIMSON, 3.0, &cfg);
+        builder.begin(
+            0,
+            PagePoint::new(10.0, 10.0),
+            &s0,
+            ToolKind::FountainPen,
+            ColorRgba::CRIMSON,
+            3.0,
+            &cfg,
+        );
         let s1 = PenSample {
             pressure: 0.8,
             timestamp_us: 10_000,
@@ -341,5 +480,50 @@ mod tests {
         let (page, stroke) = builder.finish().unwrap();
         assert_eq!(page, 0);
         assert!(stroke.points.len() >= 2);
+    }
+
+    #[test]
+    fn stroke_builder_handles_long_pause_and_non_monotonic_timestamps() {
+        let cfg = PenConfig::default();
+        let mut builder = StrokeBuilder::new(cfg.smoothing_strength);
+        let s0 = PenSample {
+            pos: ScreenPoint { x: 0.0, y: 0.0 },
+            pressure: 0.5,
+            tilt_x: 0.1,
+            tilt_y: -0.2,
+            timestamp_us: 100_000,
+            ..Default::default()
+        };
+        builder.begin(
+            0,
+            PagePoint::new(50.0, 50.0),
+            &s0,
+            ToolKind::FountainPen,
+            ColorRgba::BLACK,
+            2.0,
+            &cfg,
+        );
+
+        // Non-monotonic (earlier) timestamp and duplicate position
+        let s1 = PenSample {
+            timestamp_us: 90_000,
+            ..s0
+        };
+        builder.push(PagePoint::new(50.0, 50.0), &s1, &cfg);
+
+        // Long pause (2 seconds) before moving again — must not fail with TooFarApart
+        let s2 = PenSample {
+            pressure: 0.7,
+            timestamp_us: 2_100_000,
+            ..s0
+        };
+        builder.push(PagePoint::new(90.0, 80.0), &s2, &cfg);
+
+        let (_, stroke) = builder.finish().unwrap();
+        assert!(stroke.points.len() >= 2);
+        let last = stroke.points.last().unwrap();
+        assert!((last.x - 90.0).abs() < 2.0);
+        assert!((last.y - 80.0).abs() < 2.0);
+        assert!((last.tilt_x - 0.1).abs() < 1e-4);
     }
 }
