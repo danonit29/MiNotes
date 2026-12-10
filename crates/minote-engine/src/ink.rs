@@ -210,14 +210,14 @@ const MODELER_MAX_OUTPUTS_PER_CALL: usize = 64;
 fn modeler_params_for_smoothing(smoothing_strength: f32) -> ModelerParams {
     let s = f64::from(smoothing_strength.clamp(0.0, 1.0));
     ModelerParams {
-        wobble_smoother_timeout: 0.02 + s * 0.04,
-        wobble_smoother_speed_floor: 12.0 + s * 48.0,
-        wobble_smoother_speed_ceiling: 60.0 + s * 180.0,
-        position_modeler_spring_mass_constant: (11.0 / 32400.0) * (1.35 - s * 0.6),
-        position_modeler_drag_constant: 72.0,
+        wobble_smoother_timeout: 0.015 + s * 0.03,
+        wobble_smoother_speed_floor: 12.0 + s * 44.0,
+        wobble_smoother_speed_ceiling: 60.0 + s * 170.0,
+        position_modeler_spring_mass_constant: (11.0 / 24000.0) * (1.35 - s * 0.55),
+        position_modeler_drag_constant: 76.0,
         sampling_min_output_rate: MODELER_MIN_OUTPUT_RATE_HZ,
         sampling_end_of_stroke_stopping_distance: 0.05,
-        sampling_end_of_stroke_max_iterations: 20,
+        sampling_end_of_stroke_max_iterations: 18,
         sampling_max_outputs_per_call: MODELER_MAX_OUTPUTS_PER_CALL,
         stylus_state_modeler_max_input_samples: 10,
     }

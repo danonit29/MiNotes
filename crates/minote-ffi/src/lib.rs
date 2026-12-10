@@ -2254,13 +2254,31 @@ pub unsafe extern "C" fn minote_get_live_stroke_points(
     {
         let total = live.raw_points.len() + usize::from(live.predicted_tip.is_some());
         engine.live_preview_buffer.reserve(total * 3);
+        let mut running_len = Vec::with_capacity(live.raw_points.len());
+        let mut total_length = 0.0_f32;
+        if !live.raw_points.is_empty() {
+            running_len.push(0.0_f32);
+            for i in 1..live.raw_points.len() {
+                let dx = live.raw_points[i].x - live.raw_points[i - 1].x;
+                let dy = live.raw_points[i].y - live.raw_points[i - 1].y;
+                total_length += (dx * dx + dy * dy).sqrt();
+                running_len.push(total_length);
+            }
+        }
+        let taper = minote_engine::TaperProfile::for_stroke(
+            live.tool,
+            live.base_width_pt,
+            total_length,
+        );
         for (i, pt) in live.raw_points.iter().enumerate() {
             let sp = xf.page_to_screen(pt.pos());
             let prev = if i > 0 { Some(&live.raw_points[i - 1]) } else { None };
-            let w_px = width_for_point(live.tool, live.base_width_pt, pt, prev) * xf.scale;
+            let factor = taper.factor_at(running_len[i], false);
+            let w_px =
+                (width_for_point(live.tool, live.base_width_pt, pt, prev) * factor).max(0.1) * xf.scale;
             engine.live_preview_buffer.push(sp.x);
             engine.live_preview_buffer.push(sp.y);
-            engine.live_preview_buffer.push(w_px.max(0.5));
+            engine.live_preview_buffer.push(w_px.max(0.35));
         }
         if let Some(pred) = &live.predicted_tip {
             let sp = xf.page_to_screen(pred.pos());
@@ -2268,7 +2286,7 @@ pub unsafe extern "C" fn minote_get_live_stroke_points(
             let w_px = width_for_point(live.tool, live.base_width_pt, pred, prev) * xf.scale;
             engine.live_preview_buffer.push(sp.x);
             engine.live_preview_buffer.push(sp.y);
-            engine.live_preview_buffer.push(w_px.max(0.5));
+            engine.live_preview_buffer.push(w_px.max(0.35));
         }
     }
 

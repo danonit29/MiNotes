@@ -37,6 +37,50 @@ pub fn width_for_point(
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct TaperProfile {
+    pub start_len: f32,
+    pub end_len: f32,
+    pub total_len: f32,
+}
+
+impl TaperProfile {
+    #[must_use]
+    pub fn for_stroke(tool: ToolKind, base_width_pt: f32, total_len: f32) -> Self {
+        let base = base_width_pt.max(0.5);
+        let (start_len, end_len) = match tool {
+            ToolKind::FountainPen => (0.0_f32, (base * 2.5).min(total_len * 0.35)),
+            ToolKind::BrushPen => (
+                (base * 1.4).min(total_len * 0.25),
+                (base * 3.5).min(total_len * 0.40),
+            ),
+            _ => (0.0_f32, 0.0_f32),
+        };
+        Self {
+            start_len,
+            end_len,
+            total_len,
+        }
+    }
+
+    #[must_use]
+    pub fn factor_at(self, running_len: f32, apply_end: bool) -> f32 {
+        let ts = if self.start_len > 1e-4 && running_len < self.start_len {
+            let t = (running_len / self.start_len).clamp(0.0, 1.0);
+            t * (2.0 - t)
+        } else {
+            1.0
+        };
+        let te = if apply_end && self.end_len > 1e-4 && (self.total_len - running_len) < self.end_len {
+            let t = ((self.total_len - running_len) / self.end_len).clamp(0.0, 1.0) - 1.0;
+            t * t * t + 1.0
+        } else {
+            1.0
+        };
+        ts.min(te)
+    }
+}
+
 /// Generates a closed variable-width outline ribbon with rounded caps, sharp-corner
 /// rounding, and pen tapering for GPU / tiny-skia rendering.
 #[must_use]
@@ -79,14 +123,7 @@ pub fn build_stroke_contour(stroke: &Stroke) -> StrokeContour {
     }
 
     let base = stroke.base_width_pt.max(0.5);
-    let (taper_start, taper_end) = match stroke.tool {
-        ToolKind::FountainPen => (0.0_f32, (base * 2.5).min(total_length * 0.35)),
-        ToolKind::BrushPen => (
-            (base * 1.4).min(total_length * 0.25),
-            (base * 3.5).min(total_length * 0.40),
-        ),
-        _ => (0.0_f32, 0.0_f32),
-    };
+    let taper = TaperProfile::for_stroke(stroke.tool, base, total_length);
 
     let min_dist_sq = (base * 0.12).powi(2);
     let mut left_pts: Vec<[f32; 2]> = Vec::with_capacity(pts.len());
@@ -104,21 +141,7 @@ pub fn build_stroke_contour(stroke: &Stroke) -> StrokeContour {
         let pt = [p.x, p.y];
         let prev = if i > 0 { Some(&pts[i - 1]) } else { None };
         let mut radius = width_for_point(stroke.tool, stroke.base_width_pt, p, prev) * 0.5;
-
-        let rl = running_len[i];
-        let ts = if taper_start > 1e-4 && rl < taper_start {
-            let t = (rl / taper_start).clamp(0.0, 1.0);
-            t * (2.0 - t)
-        } else {
-            1.0
-        };
-        let te = if taper_end > 1e-4 && (total_length - rl) < taper_end {
-            let t = ((total_length - rl) / taper_end).clamp(0.0, 1.0) - 1.0;
-            t * t * t + 1.0
-        } else {
-            1.0
-        };
-        radius = (radius * ts.min(te)).max(0.05);
+        radius = (radius * taper.factor_at(running_len[i], true)).max(0.05);
         last_radius = radius;
 
         let cur_vec = vectors[i];
@@ -200,14 +223,14 @@ pub fn build_stroke_contour(stroke: &Stroke) -> StrokeContour {
     let mut end_cap = Vec::new();
     const FIXED_PI: f32 = std::f32::consts::PI + 0.0001;
 
-    if taper_start <= 1e-4 && !right_pts.is_empty() {
+    if taper.start_len <= 1e-4 && !right_pts.is_empty() {
         for step in 1..=13 {
             let t = step as f32 / 13.0;
             start_cap.push(v_rot_around(right_pts[0], first_pt, FIXED_PI * t));
         }
     }
 
-    if taper_end > 1e-4 {
+    if taper.end_len > 1e-4 {
         end_cap.push(last_pt);
     } else {
         let dir = v_perp(v_mul(vectors[vectors.len() - 1], -1.0));
