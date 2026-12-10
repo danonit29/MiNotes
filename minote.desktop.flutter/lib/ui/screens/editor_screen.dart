@@ -809,15 +809,57 @@ class _LiveOverlayPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (liveStroke != null && liveStroke!.pointCount >= 1) {
-      final paint = Paint()
-        ..color = liveStroke!.isHighlighter
-            ? liveStroke!.color.withValues(alpha: 0.35)
-            : liveStroke!.color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = liveStroke!.width
-        ..strokeCap = liveStroke!.isHighlighter ? StrokeCap.square : StrokeCap.round
-        ..strokeJoin = StrokeJoin.round;
-      canvas.drawPath(liveStroke!.path, paint);
+      final stroke = liveStroke!;
+      final pts = stroke.modeledPoints;
+      if (pts != null && pts.length >= 3) {
+        if (stroke.isHighlighter) {
+          final path = Path()..moveTo(pts[0], pts[1]);
+          for (var i = 3; i + 2 < pts.length; i += 3) {
+            path.lineTo(pts[i], pts[i + 1]);
+          }
+          canvas.drawPath(
+            path,
+            Paint()
+              ..color = stroke.color.withValues(alpha: 0.35)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = pts[2]
+              ..strokeCap = StrokeCap.square
+              ..strokeJoin = StrokeJoin.round,
+          );
+        } else if (pts.length < 6) {
+          canvas.drawCircle(
+            Offset(pts[0], pts[1]),
+            pts[2] * 0.5,
+            Paint()
+              ..color = stroke.color
+              ..style = PaintingStyle.fill,
+          );
+        } else {
+          final segPaint = Paint()
+            ..color = stroke.color
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round;
+          for (var i = 0; i + 5 < pts.length; i += 3) {
+            segPaint.strokeWidth = (pts[i + 2] + pts[i + 5]) * 0.5;
+            canvas.drawLine(
+              Offset(pts[i], pts[i + 1]),
+              Offset(pts[i + 3], pts[i + 4]),
+              segPaint,
+            );
+          }
+        }
+      } else {
+        final paint = Paint()
+          ..color = stroke.isHighlighter
+              ? stroke.color.withValues(alpha: 0.35)
+              : stroke.color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke.width
+          ..strokeCap = stroke.isHighlighter ? StrokeCap.square : StrokeCap.round
+          ..strokeJoin = StrokeJoin.round;
+        canvas.drawPath(stroke.path, paint);
+      }
     }
 
     if (hoverPos != null) {

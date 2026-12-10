@@ -78,6 +78,14 @@ typedef _RenderThumbDart = Pointer<Uint8> Function(
   int,
   Pointer<Size>,
 );
+typedef _GetLiveStrokePointsNative = Pointer<Float> Function(
+  Pointer<Void>,
+  Pointer<Size>,
+);
+typedef _GetLiveStrokePointsDart = Pointer<Float> Function(
+  Pointer<Void>,
+  Pointer<Size>,
+);
 
 class RenderedBuffer {
   final int width;
@@ -99,8 +107,10 @@ class MiNoteFfi {
   late final _PollPdfDart _pollPdf;
   late final _RenderFrameDart _renderFrame;
   late final _RenderThumbDart _renderThumb;
+  late final _GetLiveStrokePointsDart _getLiveStrokePoints;
 
   Pointer<Void> _handle = nullptr;
+  final Pointer<Size> _liveLenPtr = calloc<Size>();
 
   MiNoteFfi._(this._lib) {
     _engineNew = _lib.lookupFunction<_EngineNewNative, _EngineNewDart>('minote_engine_new');
@@ -118,6 +128,8 @@ class MiNoteFfi {
         _lib.lookupFunction<_RenderFrameNative, _RenderFrameDart>('minote_render_frame');
     _renderThumb =
         _lib.lookupFunction<_RenderThumbNative, _RenderThumbDart>('minote_render_thumbnail');
+    _getLiveStrokePoints = _lib.lookupFunction<_GetLiveStrokePointsNative,
+        _GetLiveStrokePointsDart>('minote_get_live_stroke_points');
   }
 
   static MiNoteFfi open(String dataDir) {
@@ -275,10 +287,19 @@ class MiNoteFfi {
     }
   }
 
+  Float32List? getLiveStrokePoints() {
+    if (_handle == nullptr) return null;
+    final ptr = _getLiveStrokePoints(_handle, _liveLenPtr);
+    final len = _liveLenPtr.value;
+    if (ptr == nullptr || len < 3) return null;
+    return Float32List.fromList(ptr.asTypedList(len));
+  }
+
   void dispose() {
     if (_handle != nullptr) {
       _engineFree(_handle);
       _handle = nullptr;
     }
+    calloc.free(_liveLenPtr);
   }
 }

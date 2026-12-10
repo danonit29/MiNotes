@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -134,6 +135,7 @@ class LivePreviewStroke {
   final bool isHighlighter;
   Offset? _lastPoint;
   int pointCount = 0;
+  Float32List? modeledPoints;
 
   LivePreviewStroke({
     required Offset start,
@@ -147,7 +149,14 @@ class LivePreviewStroke {
     pointCount = 1;
   }
 
-  /// Appends a stylus point incrementally with 1.35px jitter filtering and midpoint Bezier smoothing.
+  void updateFromModeled(Float32List? pts) {
+    modeledPoints = pts;
+    if (pts != null && pts.length >= 3) {
+      pointCount = pts.length ~/ 3;
+    }
+  }
+
+  /// Appends a stylus point incrementally with sub-pixel jitter filtering and midpoint Bezier fallback.
   bool addPoint(Offset p) {
     final prev = _lastPoint;
     if (prev == null) {
@@ -158,7 +167,7 @@ class LivePreviewStroke {
     }
     final dx = p.dx - prev.dx;
     final dy = p.dy - prev.dy;
-    if (dx * dx + dy * dy < 0.55) {
+    if (dx * dx + dy * dy < 0.25) {
       return false;
     }
     final midX = (prev.dx + p.dx) * 0.5;
@@ -251,6 +260,7 @@ class MiNoteController extends ChangeNotifier {
 
   // High-frequency GPU overlay state (0 widget rebuilds during pen/hover)
   LivePreviewStroke? liveStroke;
+  bool _clearLiveStrokeOnNextFrame = false;
   int? _activePointerId;
   int overlayVersion = 0;
   Offset? hoverCursorPos;
@@ -546,6 +556,7 @@ class MiNoteController extends ChangeNotifier {
     }
 
     if (kindCode == 0) {
+      _clearLiveStrokeOnNextFrame = false;
       if (_activePointerId != null && _activePointerId != event.pointer) {
         // Force-close previous unclosed stroke so multi-pointer / missed-up never bridges strokes
         liveStroke = null;
@@ -596,8 +607,8 @@ class MiNoteController extends ChangeNotifier {
         return;
       }
       _activePointerId = null;
-      liveStroke = null;
-      _scheduleOverlayEmit();
+      // Keep liveStroke visible until the new canvasImage finishes decoding to avoid flicker.
+      _clearLiveStrokeOnNextFrame = liveStroke != null;
     }
 
     final dirty = _ffi.penInput(
@@ -613,6 +624,11 @@ class MiNoteController extends ChangeNotifier {
       pointerKind: ptrKind,
       timestampUs: event.timeStamp.inMicroseconds,
     );
+
+    if ((kindCode == 0 || kindCode == 1) && liveStroke != null) {
+      liveStroke!.updateFromModeled(_ffi.getLiveStrokePoints());
+      _scheduleOverlayEmit();
+    }
 
     if (kindCode == 2) {
       _applyHud(_ffi.getHud());
@@ -669,6 +685,11 @@ class MiNoteController extends ChangeNotifier {
         canvasImage = img;
         old?.dispose();
         _rendering = false;
+        if (_clearLiveStrokeOnNextFrame) {
+          _clearLiveStrokeOnNextFrame = false;
+          liveStroke = null;
+          overlayNotifier.emit();
+        }
         canvasNotifier.emit();
         if (_pendingRedraw) {
           _pendingRedraw = false;

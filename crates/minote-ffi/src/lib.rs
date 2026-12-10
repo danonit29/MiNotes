@@ -17,7 +17,7 @@ use minote_engine::{
     DocumentKind, FolderItem, LassoState, LaserTrailPoint, LibraryFilter, NoteDocument, Page,
     PageBackground, PageLayoutMode, RulerState, StrokeBuilder, TapeObject, TextObject,
     ViewportEngine, ZoomFit, create_sample_calculus_notebook, erase_partial_stroke,
-    recognize_smart_shape,
+    recognize_smart_shape, width_for_point,
 };
 use minote_graphics::{
     CanvasRenderInput, OverlayCursor, StaticPageCache, render_canvas_cached_into, render_thumbnail,
@@ -80,6 +80,7 @@ pub struct MiNoteEngineHandle {
     dpi_scale: f32,
     frame_buffer: Vec<u8>,
     thumb_buffer: Vec<u8>,
+    live_preview_buffer: Vec<f32>,
     status_message: String,
     last_pen_pressure: f32,
     last_pen_tilt_x: f32,
@@ -292,6 +293,7 @@ impl MiNoteEngineHandle {
             dpi_scale: 1.0,
             frame_buffer: Vec::new(),
             thumb_buffer: Vec::new(),
+            live_preview_buffer: Vec::new(),
             status_message: "Ready".to_string(),
             last_pen_pressure: 0.0,
             last_pen_tilt_x: 0.0,
@@ -2181,4 +2183,62 @@ pub unsafe extern "C" fn minote_render_thumbnail(
         }
     }
     engine.thumb_buffer.as_ptr()
+}
+
+/// Returns packed `[screen_x, screen_y, width_px, ...]` triples for the currently active
+/// modeled live stroke (including the predicted tip, if enabled).
+///
+/// # Safety
+/// `handle` must be a valid live engine pointer and `out_len` must be valid or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_get_live_stroke_points(
+    handle: *mut MiNoteEngineHandle,
+    out_len: *mut usize,
+) -> *const f32 {
+    if handle.is_null() {
+        if !out_len.is_null() {
+            // SAFETY: Caller passes valid or null pointer.
+            unsafe { *out_len = 0 };
+        }
+        return std::ptr::null();
+    }
+    // SAFETY: Caller passes valid handle pointer.
+    let engine = unsafe { &mut *handle };
+    engine.live_preview_buffer.clear();
+
+    if let (Some(live), Some((active_page_idx, xf))) =
+        (&engine.stroke_builder.active, engine.active_pen_xform)
+        && live.page_index == active_page_idx
+    {
+        let total = live.raw_points.len() + usize::from(live.predicted_tip.is_some());
+        engine.live_preview_buffer.reserve(total * 3);
+        for (i, pt) in live.raw_points.iter().enumerate() {
+            let sp = xf.page_to_screen(pt.pos());
+            let prev = if i > 0 { Some(&live.raw_points[i - 1]) } else { None };
+            let w_px = width_for_point(live.tool, live.base_width_pt, pt, prev) * xf.scale;
+            engine.live_preview_buffer.push(sp.x);
+            engine.live_preview_buffer.push(sp.y);
+            engine.live_preview_buffer.push(w_px.max(0.5));
+        }
+        if let Some(pred) = &live.predicted_tip {
+            let sp = xf.page_to_screen(pred.pos());
+            let prev = live.raw_points.last();
+            let w_px = width_for_point(live.tool, live.base_width_pt, pred, prev) * xf.scale;
+            engine.live_preview_buffer.push(sp.x);
+            engine.live_preview_buffer.push(sp.y);
+            engine.live_preview_buffer.push(w_px.max(0.5));
+        }
+    }
+
+    // SAFETY: Caller passes valid or null out_len pointer.
+    unsafe {
+        if !out_len.is_null() {
+            *out_len = engine.live_preview_buffer.len();
+        }
+    }
+    if engine.live_preview_buffer.is_empty() {
+        std::ptr::null()
+    } else {
+        engine.live_preview_buffer.as_ptr()
+    }
 }
