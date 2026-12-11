@@ -211,9 +211,10 @@ MiNoteData/
      - File đang gộp **từ 2–3 trách nhiệm độc lập** có lý do thay đổi khác nhau (ví dụ trộn UI layout với painter GPU, hoặc trộn quản lý Tab/Doc với Export PDF và Zoom/Tool dispatch).
      - Bổ sung một nhánh tính năng mới độc lập (ví dụ thêm `svg_export.rs` bên cạnh `pdf_export.rs`) mà việc nhồi vào file cũ làm lẫn lộn ranh giới.
 
-2. **Quy tắc Gom Folder Con (Chống Phẳng Hóa Thư Mục)**:
+2. **Quy tắc Gom Folder Con theo Tính Năng (Feature-Folder Grouping)**:
+   - Khi tách một file lớn hoặc mở rộng tính năng mới thành **từ 2 file trở lên cùng một nhóm chức năng**, **bắt buộc đưa vào thư mục con đặt tên theo tính năng đó** (ví dụ: `draw/` cho `stroke_draw.rs`, `shape_draw.rs`, `overlay_draw.rs`; `selection/` cho `lasso.rs`, `eraser.rs`, `spatial_index.rs`; `bridge/`, `input/`, `commands/` trong `minote-ffi`; `edit/`, `export/` trong `minote-pdf`; hoặc `editor/`, `library/` trong Flutter `screens/`).
+   - **Tránh tạo folder 1 file (anti-over-nesting):** Nếu phần tách ra chỉ là **1 file đơn lẻ** (ví dụ `ruler.rs`, `sample_doc.rs`) thì đặt phẳng tại thư mục hiện tại với tên file phản ánh rõ tính năng; chỉ gom vào thư mục con khi có file thứ 2 cùng nhóm hoặc số file cùng cấp vượt **`6–7` file**.
    - Một thư mục (`src/`, `screens/`, `widgets/`) chỉ nên giữ khoảng **3–6 file phẳng**.
-   - Khi số file cùng cấp vượt **`6–7` file**, bắt buộc gom theo **nhóm chức năng (feature folder)** (ví dụ `bridge/`, `input/`, `commands/` trong `minote-ffi`, `edit/`, `export/` trong `minote-pdf`, hoặc `editor/`, `library/` trong Flutter `screens/`).
 
 3. **Nguyên tắc Tách Sạch (Giữ nguyên API & Đồ thị phụ thuộc)**:
    - Tuyệt đối không tạo vòng lặp phụ thuộc giữa 7 crates (`L0` ➔ `L6`).
