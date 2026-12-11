@@ -985,6 +985,67 @@ fn draw_shape_object(pixmap: &mut Pixmap, shape: &ShapeObject, xf: &PageTransfor
             pb.line_to(x0, y1);
             pb.close();
         }
+        ShapeKind::Diamond => {
+            let x0 = p0.x.min(p1.x);
+            let x1 = p0.x.max(p1.x);
+            let y0 = p0.y.min(p1.y);
+            let y1 = p0.y.max(p1.y);
+            let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+            pb.move_to(cx, y0);
+            pb.line_to(x1, cy);
+            pb.line_to(cx, y1);
+            pb.line_to(x0, cy);
+            pb.close();
+        }
+        ShapeKind::RoundedRectangle => {
+            let x0 = p0.x.min(p1.x);
+            let x1 = p0.x.max(p1.x).max(x0 + 2.0);
+            let y0 = p0.y.min(p1.y);
+            let y1 = p0.y.max(p1.y).max(y0 + 2.0);
+            let r = ((x1 - x0).min(y1 - y0) * 0.22).clamp(2.0, 18.0 * xf.scale);
+            const K: f32 = 0.552_284_8;
+            let kr = r * K;
+            pb.move_to(x0 + r, y0);
+            pb.line_to(x1 - r, y0);
+            pb.cubic_to(x1 - r + kr, y0, x1, y0 + r - kr, x1, y0 + r);
+            pb.line_to(x1, y1 - r);
+            pb.cubic_to(x1, y1 - r + kr, x1 - r + kr, y1, x1 - r, y1);
+            pb.line_to(x0 + r, y1);
+            pb.cubic_to(x0 + r - kr, y1, x0, y1 - r + kr, x0, y1 - r);
+            pb.line_to(x0, y0 + r);
+            pb.cubic_to(x0, y0 + r - kr, x0 + r - kr, y0, x0 + r, y0);
+            pb.close();
+        }
+        ShapeKind::ElbowArrow => {
+            let mx = (p0.x + p1.x) * 0.5;
+            pb.move_to(p0.x, p0.y);
+            pb.line_to(mx, p0.y);
+            pb.line_to(mx, p1.y);
+            pb.line_to(p1.x, p1.y);
+            let dir = if p1.x >= mx { 1.0_f32 } else { -1.0_f32 };
+            let head = (7.5 * xf.scale).clamp(4.0, 14.0);
+            let wing = head * 0.55;
+            pb.move_to(p1.x, p1.y);
+            pb.line_to(p1.x - dir * head, p1.y - wing);
+            pb.move_to(p1.x, p1.y);
+            pb.line_to(p1.x - dir * head, p1.y + wing);
+        }
+        ShapeKind::CurvedArrow => {
+            let (c1x, c1y) = (p0.x + (p1.x - p0.x) * 0.55, p0.y);
+            let (c2x, c2y) = (p0.x + (p1.x - p0.x) * 0.45, p1.y);
+            pb.move_to(p0.x, p0.y);
+            pb.cubic_to(c1x, c1y, c2x, c2y, p1.x, p1.y);
+            let (dx, dy) = (p1.x - c2x, p1.y - c2y);
+            let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+            let (ux, uy) = (dx / len, dy / len);
+            let (nx, ny) = (-uy, ux);
+            let head = (7.5 * xf.scale).clamp(4.0, 14.0);
+            let wing = head * 0.55;
+            pb.move_to(p1.x, p1.y);
+            pb.line_to(p1.x - ux * head + nx * wing, p1.y - uy * head + ny * wing);
+            pb.move_to(p1.x, p1.y);
+            pb.line_to(p1.x - ux * head - nx * wing, p1.y - uy * head - ny * wing);
+        }
         ShapeKind::CoordSystem2D => {
             let x0 = p0.x.min(p1.x);
             let x1 = p0.x.max(p1.x);

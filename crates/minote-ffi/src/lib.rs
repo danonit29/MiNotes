@@ -253,6 +253,7 @@ pub struct MiNoteEngineHandle {
     active_pen_xform: Option<(usize, PageTransform)>,
     barrel_was_down: bool,
     active_shape_kind: ShapeKind,
+    shape_fill_enabled: bool,
     shape_drag: Option<(usize, PagePoint, PagePoint)>,
     lasso_transform: Option<ActiveLassoTransform>,
 }
@@ -345,6 +346,7 @@ struct StateSnapshotDto {
     smoothing_strength: f32,
     barrel_action: String,
     active_shape_kind: String,
+    shape_fill_enabled: bool,
     windows_ink_available: bool,
     wintab_detected: bool,
     live_pen_pressure: f32,
@@ -468,6 +470,7 @@ enum EngineCommand {
     SelectShapeTool {
         kind: String,
     },
+    ToggleShapeFill,
     DeleteSelection,
     InsertShape {
         kind: String,
@@ -548,6 +551,7 @@ impl MiNoteEngineHandle {
             active_pen_xform: None,
             barrel_was_down: false,
             active_shape_kind: ShapeKind::Rectangle,
+            shape_fill_enabled: false,
             shape_drag: None,
             lasso_transform: None,
         })
@@ -985,6 +989,10 @@ impl MiNoteEngineHandle {
                 self.active_tool = ToolKind::Shape;
                 self.dirty_canvas = true;
             }
+            EngineCommand::ToggleShapeFill => {
+                self.shape_fill_enabled = !self.shape_fill_enabled;
+                self.dirty_canvas = true;
+            }
             EngineCommand::DeleteSelection => {
                 self.delete_lasso_selection();
             }
@@ -1314,6 +1322,10 @@ impl MiNoteEngineHandle {
                             ShapeKind::Rectangle => ExportShapeKind::Rectangle,
                             ShapeKind::Ellipse => ExportShapeKind::Ellipse,
                             ShapeKind::Triangle => ExportShapeKind::Triangle,
+                            ShapeKind::Diamond => ExportShapeKind::Diamond,
+                            ShapeKind::RoundedRectangle => ExportShapeKind::RoundedRectangle,
+                            ShapeKind::ElbowArrow => ExportShapeKind::ElbowArrow,
+                            ShapeKind::CurvedArrow => ExportShapeKind::CurvedArrow,
                             ShapeKind::CoordSystem2D => ExportShapeKind::CoordSystem2D,
                             ShapeKind::Grid => ExportShapeKind::Grid,
                         },
@@ -1529,6 +1541,7 @@ impl MiNoteEngineHandle {
                 p1,
                 PALETTE[self.active_color_index],
                 self.stroke_width_pt,
+                self.shape_fill_enabled,
             ),
         ))
     }
@@ -1884,6 +1897,7 @@ impl MiNoteEngineHandle {
                             end,
                             PALETTE[self.active_color_index],
                             self.stroke_width_pt,
+                            self.shape_fill_enabled,
                         );
                         session.history.execute(
                             DocumentCommand::AddShape {
@@ -2255,6 +2269,7 @@ impl MiNoteEngineHandle {
             }
             .to_string(),
             active_shape_kind: shape_kind_to_str(self.active_shape_kind).to_string(),
+            shape_fill_enabled: self.shape_fill_enabled,
             windows_ink_available: caps.windows_ink_available,
             wintab_detected: caps.wintab_driver_detected,
             live_pen_pressure: self.last_pen_pressure,

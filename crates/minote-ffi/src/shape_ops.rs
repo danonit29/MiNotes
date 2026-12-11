@@ -31,6 +31,10 @@ pub(crate) fn shape_kind_from_str(kind: &str) -> ShapeKind {
         "arrow" => ShapeKind::Arrow,
         "ellipse" => ShapeKind::Ellipse,
         "triangle" => ShapeKind::Triangle,
+        "diamond" => ShapeKind::Diamond,
+        "rounded_rect" => ShapeKind::RoundedRectangle,
+        "elbow_arrow" => ShapeKind::ElbowArrow,
+        "curved_arrow" => ShapeKind::CurvedArrow,
         "coord_2d" => ShapeKind::CoordSystem2D,
         "grid" => ShapeKind::Grid,
         _ => ShapeKind::Rectangle,
@@ -44,6 +48,10 @@ pub(crate) fn shape_kind_to_str(kind: ShapeKind) -> &'static str {
         ShapeKind::Rectangle => "rectangle",
         ShapeKind::Ellipse => "ellipse",
         ShapeKind::Triangle => "triangle",
+        ShapeKind::Diamond => "diamond",
+        ShapeKind::RoundedRectangle => "rounded_rect",
+        ShapeKind::ElbowArrow => "elbow_arrow",
+        ShapeKind::CurvedArrow => "curved_arrow",
         ShapeKind::CoordSystem2D => "coord_2d",
         ShapeKind::Grid => "grid",
     }
@@ -56,22 +64,39 @@ pub(crate) fn build_drag_shape(
     p1: PagePoint,
     color: ColorRgba,
     stroke_width_pt: f32,
+    fill_enabled: bool,
 ) -> ShapeObject {
     let dist = ((p1.x - p0.x).powi(2) + (p1.y - p0.y).powi(2)).sqrt();
+    let directional = matches!(
+        kind,
+        ShapeKind::Line | ShapeKind::Arrow | ShapeKind::ElbowArrow | ShapeKind::CurvedArrow
+    );
     let rect_pt = if dist < 6.0 {
-        [p0.x - 90.0, p0.y - 70.0, p0.x + 90.0, p0.y + 70.0]
-    } else if matches!(kind, ShapeKind::Line | ShapeKind::Arrow) {
+        if directional {
+            [p0.x, p0.y, p0.x + 120.0, p0.y + 40.0]
+        } else {
+            [p0.x - 90.0, p0.y - 70.0, p0.x + 90.0, p0.y + 70.0]
+        }
+    } else if directional {
         [p0.x, p0.y, p1.x, p1.y]
     } else {
         [p0.x.min(p1.x), p0.y.min(p1.y), p0.x.max(p1.x), p0.y.max(p1.y)]
     };
+    let closed = matches!(
+        kind,
+        ShapeKind::Rectangle
+            | ShapeKind::RoundedRectangle
+            | ShapeKind::Ellipse
+            | ShapeKind::Triangle
+            | ShapeKind::Diamond
+    );
     ShapeObject {
         id: ObjectId::new(),
         kind,
         rect_pt,
         color,
         stroke_width_pt: stroke_width_pt.clamp(1.0, 4.0),
-        fill_color: None,
+        fill_color: (fill_enabled && closed).then_some(ColorRgba::new(color.r, color.g, color.b, 56)),
     }
 }
 
@@ -190,6 +215,7 @@ mod tests {
             PagePoint::new(200.0, 160.0),
             ColorRgba::BLACK,
             2.0,
+            false,
         ));
         page
     }
@@ -202,6 +228,7 @@ mod tests {
             PagePoint::new(301.0, 301.0),
             ColorRgba::BLACK,
             2.0,
+            false,
         );
         assert_eq!(tiny.rect_pt, [210.0, 230.0, 390.0, 370.0]);
         let drag = build_drag_shape(
@@ -210,16 +237,20 @@ mod tests {
             PagePoint::new(100.0, 100.0),
             ColorRgba::BLACK,
             2.0,
+            true,
         );
         assert_eq!(drag.rect_pt, [100.0, 100.0, 200.0, 160.0]);
+        assert!(drag.fill_color.is_some());
         let arrow = build_drag_shape(
             ShapeKind::Arrow,
             PagePoint::new(200.0, 160.0),
             PagePoint::new(100.0, 100.0),
             ColorRgba::BLACK,
             2.0,
+            true,
         );
         assert_eq!(arrow.rect_pt, [200.0, 160.0, 100.0, 100.0]);
+        assert!(arrow.fill_color.is_none());
     }
 
     #[test]

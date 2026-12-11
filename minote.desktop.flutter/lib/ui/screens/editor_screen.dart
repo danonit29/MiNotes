@@ -11,6 +11,7 @@ import '../../core/state/app_state.dart';
 import '../../core/theme/design_tokens.dart';
 import '../dialogs/settings_dialog.dart';
 import '../widgets/lucide_icons.dart';
+import '../widgets/shapes_floating_pill.dart';
 import '../widgets/window_chrome.dart';
 
 class EditorScreen extends StatefulWidget {
@@ -32,6 +33,7 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _showMoreTools = false;
   bool _showWidthFlyout = false;
   bool _showColorFlyout = false;
+  bool _showShapesBar = false;
   bool _settingsModalOpen = false;
   double _lastMeasuredCanvasW = 0.0;
   double _lastMeasuredCanvasH = 0.0;
@@ -279,6 +281,42 @@ class _EditorScreenState extends State<EditorScreen> {
                           active: c.activeTool == 'text',
                           tooltip: 'Text Tool (IME)',
                           onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'text'}),
+                        ),
+                        Tooltip(
+                          message: 'Shapes & Connectors',
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () {
+                              setState(() {
+                                if (c.activeTool != 'shape') {
+                                  c.dispatch({'cmd': 'select_shape_tool', 'kind': c.activeShapeKind});
+                                  _showShapesBar = true;
+                                } else {
+                                  _showShapesBar = !_showShapesBar;
+                                }
+                                _showPenFlyout = false;
+                                _showMoreTools = false;
+                                _showWidthFlyout = false;
+                                _showColorFlyout = false;
+                              });
+                            },
+                            child: Container(
+                              width: 32,
+                              height: 32,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: (c.activeTool == 'shape' || c.activeTool == 'smart_shape')
+                                    ? t.selection
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: ShapesToolbarIcon(
+                                color: (c.activeTool == 'shape' || c.activeTool == 'smart_shape')
+                                    ? t.accent
+                                    : t.textPrimary,
+                              ),
+                            ),
+                          ),
                         ),
                         AnimatedIconBtn(
                           lucideIcon: MiIcon.moreHorizontal,
@@ -534,6 +572,18 @@ class _EditorScreenState extends State<EditorScreen> {
                       controller: c,
                       tokens: t,
                       onClose: () => setState(() => _showColorFlyout = false),
+                    ),
+                  ),
+                if ((_showShapesBar || c.activeTool == 'shape') &&
+                    !c.focusMode &&
+                    !c.activeIsTextDoc)
+                  Positioned(
+                    left: c.editorDrawerOpen ? 236 : 70,
+                    top: 8,
+                    child: ShapesFloatingPill(
+                      controller: c,
+                      tokens: t,
+                      onOpenMoreShapes: () => setState(() => _showMoreTools = true),
                     ),
                   ),
 
@@ -1756,10 +1806,14 @@ class _MoreToolsFlyout extends StatelessWidget {
               ),
               for (final sh in const [
                 ('rectangle', 'Draw Rectangle (Drag)'),
+                ('rounded_rect', 'Draw Rounded Rect (Drag)'),
                 ('ellipse', 'Draw Ellipse (Drag)'),
+                ('triangle', 'Draw Triangle (Drag)'),
+                ('diamond', 'Draw Diamond (Drag)'),
+                ('elbow_arrow', 'Draw Elbow Connector (Drag)'),
+                ('curved_arrow', 'Draw Curved Connector (Drag)'),
                 ('line', 'Draw Line (Drag)'),
                 ('arrow', 'Draw Arrow (Drag)'),
-                ('triangle', 'Draw Triangle (Drag)'),
               ])
                 _FlyoutRow(
                   label: sh.$2,

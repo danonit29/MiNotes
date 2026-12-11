@@ -35,6 +35,10 @@ pub enum ExportShapeKind {
     Triangle,
     CoordSystem2D,
     Grid,
+    Diamond,
+    RoundedRectangle,
+    ElbowArrow,
+    CurvedArrow,
 }
 
 #[derive(Clone, Debug)]
@@ -182,7 +186,11 @@ fn append_shape_ops(ops: &mut Vec<Operation>, shape: &ExportShape, h: f32) {
     ops.push(color_op("RG", shape.color));
     let closed = matches!(
         shape.kind,
-        ExportShapeKind::Rectangle | ExportShapeKind::Ellipse | ExportShapeKind::Triangle
+        ExportShapeKind::Rectangle
+            | ExportShapeKind::RoundedRectangle
+            | ExportShapeKind::Ellipse
+            | ExportShapeKind::Triangle
+            | ExportShapeKind::Diamond
     );
     let fill = shape.fill_color.filter(|_| closed);
     if let Some(fc) = fill {
@@ -229,6 +237,61 @@ fn append_shape_ops(ops: &mut Vec<Operation>, shape: &ExportShape, h: f32) {
                 p.l(x1, y1);
                 p.l(x0, y1);
                 p.close();
+            }
+            ExportShapeKind::Diamond => {
+                let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+                p.m(cx, y0);
+                p.l(x1, cy);
+                p.l(cx, y1);
+                p.l(x0, cy);
+                p.close();
+            }
+            ExportShapeKind::RoundedRectangle => {
+                let w = (x1 - x0).max(2.0);
+                let h_r = (y1 - y0).max(2.0);
+                let r = (w.min(h_r) * 0.22).clamp(2.0, 18.0);
+                const K: f32 = 0.552_284_8;
+                let kr = r * K;
+                p.m(x0 + r, y0);
+                p.l(x1 - r, y0);
+                p.c(x1 - r + kr, y0, x1, y0 + r - kr, x1, y0 + r);
+                p.l(x1, y1 - r);
+                p.c(x1, y1 - r + kr, x1 - r + kr, y1, x1 - r, y1);
+                p.l(x0 + r, y1);
+                p.c(x0 + r - kr, y1, x0, y1 - r + kr, x0, y1 - r);
+                p.l(x0, y0 + r);
+                p.c(x0, y0 + r - kr, x0 + r - kr, y0, x0 + r, y0);
+                p.close();
+            }
+            ExportShapeKind::ElbowArrow => {
+                let mx = (ax + bx) * 0.5;
+                p.m(ax, ay);
+                p.l(mx, ay);
+                p.l(mx, by);
+                p.l(bx, by);
+                let dir = if bx >= mx { 1.0_f32 } else { -1.0_f32 };
+                let head = 7.5_f32;
+                let wing = head * 0.55;
+                p.m(bx, by);
+                p.l(bx - dir * head, by - wing);
+                p.m(bx, by);
+                p.l(bx - dir * head, by + wing);
+            }
+            ExportShapeKind::CurvedArrow => {
+                let (c1x, c1y) = (ax + (bx - ax) * 0.55, ay);
+                let (c2x, c2y) = (ax + (bx - ax) * 0.45, by);
+                p.m(ax, ay);
+                p.c(c1x, c1y, c2x, c2y, bx, by);
+                let (dx, dy) = (bx - c2x, by - c2y);
+                let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+                let (ux, uy) = (dx / len, dy / len);
+                let (nx, ny) = (-uy, ux);
+                let head = 7.5_f32;
+                let wing = head * 0.55;
+                p.m(bx, by);
+                p.l(bx - ux * head + nx * wing, by - uy * head + ny * wing);
+                p.m(bx, by);
+                p.l(bx - ux * head - nx * wing, by - uy * head - ny * wing);
             }
             ExportShapeKind::CoordSystem2D => {
                 let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
@@ -977,6 +1040,10 @@ mod tests {
                 ExportShapeKind::Rectangle,
                 ExportShapeKind::Ellipse,
                 ExportShapeKind::Triangle,
+                ExportShapeKind::Diamond,
+                ExportShapeKind::RoundedRectangle,
+                ExportShapeKind::ElbowArrow,
+                ExportShapeKind::CurvedArrow,
                 ExportShapeKind::CoordSystem2D,
                 ExportShapeKind::Grid,
             ]

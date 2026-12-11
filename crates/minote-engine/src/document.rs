@@ -55,6 +55,10 @@ pub enum ShapeKind {
     Arrow,
     CoordSystem2D,
     Grid,
+    Diamond,
+    RoundedRectangle,
+    ElbowArrow,
+    CurvedArrow,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

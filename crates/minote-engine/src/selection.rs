@@ -308,7 +308,10 @@ fn stroke_near_point(s: &Stroke, pt: PagePoint, tol: f32) -> bool {
 fn shape_sample_points(sh: &ShapeObject) -> Vec<PagePoint> {
     let r = normalized_rect(sh.rect_pt);
     let (cx, cy) = ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
-    if matches!(sh.kind, ShapeKind::Line | ShapeKind::Arrow) {
+    if matches!(
+        sh.kind,
+        ShapeKind::Line | ShapeKind::Arrow | ShapeKind::ElbowArrow | ShapeKind::CurvedArrow
+    ) {
         let [ax, ay, bx, by] = sh.rect_pt;
         return (0..=8)
             .map(|i| {
@@ -344,7 +347,32 @@ pub fn point_hits_shape(pt: PagePoint, shape: &ShapeObject, tol_pt: f32) -> bool
             let [ax, ay, bx, by] = shape.rect_pt;
             dist_to_segment(pt, PagePoint::new(ax, ay), PagePoint::new(bx, by)) <= tol
         }
-        ShapeKind::Rectangle => {
+        ShapeKind::ElbowArrow => {
+            let [ax, ay, bx, by] = shape.rect_pt;
+            let mx = (ax + bx) * 0.5;
+            dist_to_segment(pt, PagePoint::new(ax, ay), PagePoint::new(mx, ay)) <= tol
+                || dist_to_segment(pt, PagePoint::new(mx, ay), PagePoint::new(mx, by)) <= tol
+                || dist_to_segment(pt, PagePoint::new(mx, by), PagePoint::new(bx, by)) <= tol
+        }
+        ShapeKind::CurvedArrow => {
+            let [ax, ay, bx, by] = shape.rect_pt;
+            let (c1x, c1y) = (ax + (bx - ax) * 0.55, ay);
+            let (c2x, c2y) = (ax + (bx - ax) * 0.45, by);
+            let mut prev = PagePoint::new(ax, ay);
+            for i in 1..=12 {
+                let t = i as f32 / 12.0;
+                let u = 1.0 - t;
+                let x = u * u * u * ax + 3.0 * u * u * t * c1x + 3.0 * u * t * t * c2x + t * t * t * bx;
+                let y = u * u * u * ay + 3.0 * u * u * t * c1y + 3.0 * u * t * t * c2y + t * t * t * by;
+                let cur = PagePoint::new(x, y);
+                if dist_to_segment(pt, prev, cur) <= tol {
+                    return true;
+                }
+                prev = cur;
+            }
+            false
+        }
+        ShapeKind::Rectangle | ShapeKind::RoundedRectangle => {
             if inside && filled {
                 return true;
             }
@@ -371,6 +399,17 @@ pub fn point_hits_shape(pt: PagePoint, shape: &ShapeObject, tol_pt: f32) -> bool
                 || dist_to_segment(pt, b, c) <= tol
                 || dist_to_segment(pt, c, a) <= tol;
             near_edge || (filled && point_in_polygon(pt, &[a, b, c]))
+        }
+        ShapeKind::Diamond => {
+            let a = PagePoint::new(cx, y0);
+            let b = PagePoint::new(x1, cy);
+            let c = PagePoint::new(cx, y1);
+            let d = PagePoint::new(x0, cy);
+            let near_edge = dist_to_segment(pt, a, b) <= tol
+                || dist_to_segment(pt, b, c) <= tol
+                || dist_to_segment(pt, c, d) <= tol
+                || dist_to_segment(pt, d, a) <= tol;
+            near_edge || (filled && point_in_polygon(pt, &[a, b, c, d]))
         }
         ShapeKind::CoordSystem2D => {
             dist_to_segment(pt, PagePoint::new(x0, cy), PagePoint::new(x1, cy)) <= tol

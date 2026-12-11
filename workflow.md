@@ -122,7 +122,9 @@ J:\MiNotes\
         │   │   │   └── win32_window.dart       # Win32WindowControls (startDrag, minimize, toggleMaximize, close)
         │   │   └── state/app_state.dart        # MiNoteController (ChangeNotifier, live stroke preview, PDF 16ms polling, autosave 15s)
         │   └── ui/
-        │       ├── widgets/window_chrome.dart  # MiNoteBrandMark, WindowControlsBar, ThemePillToggle, AnimatedIconBtn
+        │       ├── widgets/
+        │       │   ├── window_chrome.dart      # MiNoteBrandMark, WindowControlsBar, ThemePillToggle, AnimatedIconBtn
+        │       │   └── shapes_floating_pill.dart # Thanh pill hình học nổi ngang (Fill, Elbow/Curved, Rect/Ellipse/Triangle/Diamond/RoundedRect)
         │       ├── dialogs/settings_dialog.dart# Modal Settings: Theme, Pen Backend (Windows Ink/WinTab), Pressure Curve & Test Pad
         │       ├── screens/library_screen.dart # Màn hình Library (Sidebar, Search Ctrl+K, + New menu 7 mục, Document & Folder cards)
         │       └── screens/editor_screen.dart  # Màn hình Editor (Top TabBar, Main Toolbar, Pen/Color/Width/More/Pages/Outline/Search popups & Left Drawer, Zoom pill, Canvas)

@@ -253,6 +253,7 @@ class MiNoteController extends ChangeNotifier {
   double smoothingStrength = 0.55;
   String barrelAction = 'eraser';
   String activeShapeKind = 'rectangle';
+  bool shapeFillEnabled = false;
   bool windowsInkAvailable = true;
 
   String get stabilizationLabel {
@@ -416,6 +417,7 @@ class MiNoteController extends ChangeNotifier {
     smoothingStrength = (s['smoothing_strength'] as num?)?.toDouble() ?? 0.55;
     barrelAction = s['barrel_action'] as String? ?? 'eraser';
     activeShapeKind = s['active_shape_kind'] as String? ?? 'rectangle';
+    shapeFillEnabled = s['shape_fill_enabled'] as bool? ?? false;
     windowsInkAvailable = s['windows_ink_available'] as bool? ?? true;
     wintabDetected = s['wintab_detected'] as bool? ?? false;
     livePenPressure = (s['live_pen_pressure'] as num?)?.toDouble() ?? 0.0;
