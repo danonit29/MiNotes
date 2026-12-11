@@ -245,8 +245,8 @@ impl StrokeBuilder {
         let modeler = StrokeModeler::new(params).unwrap_or_default();
         Self {
             modeler,
-            one_euro: OneEuroFilter::new(4.5, 0.12),
-            use_modeler: smoothing_strength > 0.38,
+            one_euro: OneEuroFilter::new(3.2, 0.08),
+            use_modeler: smoothing_strength > 0.72,
             filter_low_latency: smoothing_strength > 0.08,
             start_ts_us: 0,
             last_ts_us: 0,
@@ -304,9 +304,13 @@ impl StrokeBuilder {
         base_width_pt: f32,
         config: &PenConfig,
     ) {
-        self.use_modeler = config.smoothing_strength > 0.38;
+        self.use_modeler = config.smoothing_strength > 0.72;
         self.filter_low_latency = config.smoothing_strength > 0.08;
-        self.one_euro = OneEuroFilter::new(4.5, 0.12);
+        self.one_euro = if config.smoothing_strength <= 0.38 {
+            OneEuroFilter::new(4.5, 0.12)
+        } else {
+            OneEuroFilter::new(2.6, 0.05)
+        };
         if self.use_modeler {
             let params = modeler_params_for_smoothing(config.smoothing_strength);
             if self.modeler.reset_w_params(params).is_err() {
@@ -502,6 +506,19 @@ impl StrokeBuilder {
                 self.append_modeler_results(&mut live, &results, fallback_dt_ms);
             }
             self.modeler.reset();
+        } else if let Some(last) = live.raw_points.last().copied() {
+            let ex = self.last_modeler_pos.0 as f32;
+            let ey = self.last_modeler_pos.1 as f32;
+            if (ex - last.x).powi(2) + (ey - last.y).powi(2) > 0.06 {
+                live.raw_points.push(StrokePoint {
+                    x: ex,
+                    y: ey,
+                    pressure: self.last_modeler_pressure as f32,
+                    tilt_x: self.last_tilt.0,
+                    tilt_y: self.last_tilt.1,
+                    dt_ms: last.dt_ms.saturating_add(1),
+                });
+            }
         }
 
         if live.raw_points.len() == 1 {
@@ -535,7 +552,11 @@ mod tests {
 
     #[test]
     fn stroke_builder_smooths_and_predicts() {
-        let cfg = PenConfig::default();
+        let cfg = PenConfig {
+            smoothing_strength: 0.90,
+            stroke_prediction: true,
+            ..Default::default()
+        };
         let mut builder = StrokeBuilder::new(cfg.smoothing_strength);
         let s0 = PenSample {
             pos: ScreenPoint { x: 0.0, y: 0.0 },

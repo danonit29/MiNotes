@@ -115,7 +115,7 @@ impl Default for PenConfig {
             curve: PressureCurve::default(),
             barrel_action: PenButtonAction::TemporaryEraser,
             palm_rejection: true,
-            stroke_prediction: true,
+            stroke_prediction: false,
             smoothing_strength: 0.55,
         }
     }
