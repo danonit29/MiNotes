@@ -121,7 +121,10 @@ pub(crate) fn draw_shape_object(pixmap: &mut Pixmap, shape: &ShapeObject, xf: &P
             let x1 = p0.x.max(p1.x).max(x0 + 2.0);
             let y0 = p0.y.min(p1.y);
             let y1 = p0.y.max(p1.y).max(y0 + 2.0);
-            let r = ((x1 - x0).min(y1 - y0) * 0.22).clamp(2.0, 18.0 * xf.scale);
+            let min_side = (x1 - x0).min(y1 - y0);
+            let r = (min_side * 0.22)
+                .min(18.0 * xf.scale)
+                .clamp(0.0, (min_side * 0.49).max(0.0));
             const K: f32 = 0.552_284_8;
             let kr = r * K;
             pb.move_to(x0 + r, y0);
@@ -767,5 +770,33 @@ pub(crate) fn draw_overlay_cursor(pixmap: &mut Pixmap, cur: &OverlayCursor, dpi_
                 None,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use minote_core::ObjectId;
+
+    #[test]
+    fn rounded_rectangle_does_not_panic_at_thumbnail_scale() {
+        let mut pixmap = Pixmap::new(64, 64).expect("pixmap");
+        let xf = PageTransform {
+            origin_x: 0.0,
+            origin_y: 0.0,
+            scale: 0.0433,
+            width_pt: 595.0,
+            height_pt: 842.0,
+            rotation_deg: 0,
+        };
+        let shape = ShapeObject {
+            id: ObjectId::new(),
+            kind: ShapeKind::RoundedRectangle,
+            rect_pt: [50.0, 50.0, 250.0, 180.0],
+            color: ColorRgba::rgb(30, 60, 200),
+            fill_color: Some(ColorRgba::new(30, 60, 200, 64)),
+            stroke_width_pt: 2.0,
+        };
+        draw_shape_object(&mut pixmap, &shape, &xf);
     }
 }
