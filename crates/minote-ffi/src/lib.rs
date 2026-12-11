@@ -14,22 +14,21 @@ use minote_core::{
     PenBackendMode, PenSample, PointerKind, ScreenPoint, ThemeMode, ToolKind,
 };
 use minote_engine::{
-    DocumentKind, FolderItem, LassoState, LaserTrailPoint, LibraryFilter, NoteDocument, Page,
-    PageBackground, PageLayoutMode, RulerState, StrokeBuilder, TapeObject, TextObject,
-    ViewportEngine, ZoomFit, create_sample_calculus_notebook, erase_partial_stroke,
-    recognize_smart_shape, width_for_point,
+    DocumentKind, FolderItem, LaserTrailPoint, LassoState, LibraryFilter, NoteDocument, Page, PageBackground,
+    PageLayoutMode, RulerState, StrokeBuilder, TapeObject, TextObject, ViewportEngine, ZoomFit,
+    create_sample_calculus_notebook, erase_partial_stroke, recognize_smart_shape, width_for_point,
 };
 use minote_graphics::{
     CanvasRenderInput, OverlayCursor, StaticPageCache, render_canvas_cached_into, render_thumbnail,
 };
 use minote_pdf::{
-    AutoPdfBackend, ExportAnnotationRect, ExportPageOverlay, ExportStroke, LopdfEditor,
-    OutlineItem, PdfBackend, PdfHandle, PdfRenderPool, PdfSource, ReadingColors, ReadingPreset,
-    RenderRequest, SearchHit, generate_sample_physics_pdf,
+    AutoPdfBackend, ExportAnnotationRect, ExportPageOverlay, ExportStroke, LopdfEditor, OutlineItem,
+    PdfBackend, PdfHandle, PdfRenderPool, PdfSource, ReadingColors, ReadingPreset, RenderRequest, SearchHit,
+    generate_sample_physics_pdf,
 };
-use minote_platform::{PenEvent, PenInputProvider, detect_platform_capabilities};
 #[cfg(target_os = "windows")]
 use minote_platform::windows::Win32PenProvider;
+use minote_platform::{PenEvent, PenInputProvider, detect_platform_capabilities};
 use minote_storage::{
     AppSettings, CachedTileKey, DocumentCommand, HistoryManager, LruTileCache, MiNoteWorkspace,
     ReadingPosition, TileEntry,
@@ -144,12 +143,8 @@ impl FrameRenderWorker {
                         dpi_scale: job.dpi_scale,
                         pdf_epoch: job.pdf_epoch,
                     };
-                    let (width, height) = render_canvas_cached_into(
-                        &mut input,
-                        &mut page_cache,
-                        &mut out_rgba,
-                        true,
-                    );
+                    let (width, height) =
+                        render_canvas_cached_into(&mut input, &mut page_cache, &mut out_rgba, true);
                     drop(cache_guard);
 
                     if let Ok(mut rg) = ready_bg.lock() {
@@ -351,31 +346,73 @@ fn default_smoothing_strength() -> f32 {
 enum EngineCommand {
     GetState,
     ToggleTheme,
-    SetThemeMode { mode: String },
-    SetLibraryFilter { filter: String, folder_id: String },
-    SetLibrarySearch { query: String },
-    OpenDocument { id: String },
-    SwitchTab { id: String },
-    CloseTab { id: String },
+    SetThemeMode {
+        mode: String,
+    },
+    SetLibraryFilter {
+        filter: String,
+        folder_id: String,
+    },
+    SetLibrarySearch {
+        query: String,
+    },
+    OpenDocument {
+        id: String,
+    },
+    SwitchTab {
+        id: String,
+    },
+    CloseTab {
+        id: String,
+    },
     GoHome,
-    CreateNew { kind: String },
-    CreateFolder { name: String },
-    ToggleFavorite { id: String },
-    RenameDocument { id: String, title: String },
-    MoveToTrash { id: String },
-    RestoreFromTrash { id: String },
-    DeleteForever { id: String },
-    ExportPdf { id: String },
-    ExportMinote { id: String },
+    CreateNew {
+        kind: String,
+    },
+    CreateFolder {
+        name: String,
+    },
+    ToggleFavorite {
+        id: String,
+    },
+    RenameDocument {
+        id: String,
+        title: String,
+    },
+    MoveToTrash {
+        id: String,
+    },
+    RestoreFromTrash {
+        id: String,
+    },
+    DeleteForever {
+        id: String,
+    },
+    ExportPdf {
+        id: String,
+    },
+    ExportMinote {
+        id: String,
+    },
     MergePdf,
     SplitPdf,
-    SelectTool { tool: String },
-    SelectColor { index: usize },
-    SetStrokeWidth { width: f32 },
-    SetDpiScale { dpi_scale: f32 },
+    SelectTool {
+        tool: String,
+    },
+    SelectColor {
+        index: usize,
+    },
+    SetStrokeWidth {
+        width: f32,
+    },
+    SetDpiScale {
+        dpi_scale: f32,
+    },
     Undo,
     Redo,
-    ZoomStep { factor: f32 },
+    ZoomStep {
+        factor: f32,
+    },
     ZoomFitWidth,
     ZoomFitPage,
     ResetViewportOrigin,
@@ -384,11 +421,23 @@ enum EngineCommand {
     CycleReadingMode,
     InsertBlankPage,
     RotateCurrentPage,
-    GoToPage { index: usize },
-    ToggleBookmark { index: usize },
-    SearchPdf { query: String },
-    AddTextAt { x: f32, y: f32, text: String },
-    UpdateTextDocBody { body: String },
+    GoToPage {
+        index: usize,
+    },
+    ToggleBookmark {
+        index: usize,
+    },
+    SearchPdf {
+        query: String,
+    },
+    AddTextAt {
+        x: f32,
+        y: f32,
+        text: String,
+    },
+    UpdateTextDocBody {
+        body: String,
+    },
     SetPenConfig {
         backend: String,
         gamma: f32,
@@ -396,6 +445,9 @@ enum EngineCommand {
         stroke_prediction: bool,
         #[serde(default = "default_smoothing_strength")]
         smoothing_strength: f32,
+    },
+    InsertShape {
+        kind: String,
     },
     SaveAll,
     SaveAllQuiet,
@@ -749,11 +801,8 @@ impl MiNoteEngineHandle {
                     && let Some(s) = self.sessions.get_mut(&id)
                 {
                     let insert_at = s.viewport.current_page + 1;
-                    let page = Page::new_paper(
-                        PaperSize::A4Portrait,
-                        PaperTemplate::Grid,
-                        PaperColor::PureWhite,
-                    );
+                    let page =
+                        Page::new_paper(PaperSize::A4Portrait, PaperTemplate::Grid, PaperColor::PureWhite);
                     let jp = self.workspace.journal_path(id);
                     s.history.execute(
                         DocumentCommand::InsertPage {
@@ -812,10 +861,7 @@ impl MiNoteEngineHandle {
                     && let Some(s) = self.sessions.get_mut(&id)
                     && let Some(handle) = s.pdf_handle
                 {
-                    s.search_hits = self
-                        .pdf_backend
-                        .search(handle, &query, false)
-                        .unwrap_or_default();
+                    s.search_hits = self.pdf_backend.search(handle, &query, false).unwrap_or_default();
                     if let Some(first) = s.search_hits.first()
                         && let Some(page_idx) = s.doc.pages.iter().position(|p| {
                             matches!(
@@ -891,6 +937,39 @@ impl MiNoteEngineHandle {
             EngineCommand::SaveAll | EngineCommand::SaveAllQuiet => {
                 self.save_all_open();
             }
+            EngineCommand::InsertShape { kind } => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    let page_idx = s.viewport.current_page;
+                    if let Some(page) = s.doc.pages.get(page_idx) {
+                        let cx = page.width_pt * 0.5;
+                        let cy = page.height_pt * 0.5;
+                        let shape_kind = match kind.as_str() {
+                            "grid" => minote_engine::ShapeKind::Grid,
+                            _ => minote_engine::ShapeKind::CoordSystem2D,
+                        };
+                        let shape = minote_engine::ShapeObject {
+                            id: ObjectId::new(),
+                            kind: shape_kind,
+                            rect_pt: [cx - 110.0, cy - 85.0, cx + 110.0, cy + 85.0],
+                            color: PALETTE[self.active_color_index],
+                            stroke_width_pt: self.stroke_width_pt.clamp(1.0, 4.0),
+                            fill_color: None,
+                        };
+                        let jp = self.workspace.journal_path(id);
+                        s.history.execute(
+                            DocumentCommand::AddShape {
+                                page_index: page_idx,
+                                shape,
+                            },
+                            &mut s.doc,
+                            Some(&jp),
+                        );
+                        self.dirty_canvas = true;
+                    }
+                }
+            }
         }
     }
 
@@ -917,11 +996,7 @@ impl MiNoteEngineHandle {
                     viewport.reset_origin();
                 }
             } else {
-                if doc
-                    .pages
-                    .first()
-                    .is_some_and(|p| p.width_pt > p.height_pt)
-                {
+                if doc.pages.first().is_some_and(|p| p.width_pt > p.height_pt) {
                     viewport.fit = ZoomFit::FitPage;
                 }
                 viewport.set_viewport_size(&doc.pages, self.last_canvas_w, self.last_canvas_h);
@@ -1204,10 +1279,7 @@ impl MiNoteEngineHandle {
     }
 
     fn merge_pdfs(&mut self) {
-        let Some(files) = rfd::FileDialog::new()
-            .add_filter("PDF", &["pdf"])
-            .pick_files()
-        else {
+        let Some(files) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).pick_files() else {
             return;
         };
         if files.len() < 2 {
@@ -1267,7 +1339,9 @@ impl MiNoteEngineHandle {
         };
         let doc_key = doc_id.as_str_hyphenated();
         let preset = session.doc.reading_colors.preset as u8;
-        let specs = session.viewport.required_pdf_tiles(&session.doc.pages, self.dpi_scale);
+        let specs = session
+            .viewport
+            .required_pdf_tiles(&session.doc.pages, self.dpi_scale);
         for spec in specs {
             let quant = (spec.scale * 100.0).round() as u32;
             let key = CachedTileKey {
@@ -1514,10 +1588,7 @@ impl MiNoteEngineHandle {
                         for s in &before {
                             if candidates.contains(&s.id) {
                                 if effective_tool == ToolKind::WholeEraser {
-                                    if s.points
-                                        .iter()
-                                        .any(|pt| pt.pos().distance_to(page_pt) <= radius)
-                                    {
+                                    if s.points.iter().any(|pt| pt.pos().distance_to(page_pt) <= radius) {
                                         changed = true;
                                         continue;
                                     }
@@ -1560,8 +1631,7 @@ impl MiNoteEngineHandle {
                 2 if self.lasso.drawing => {
                     self.lasso.drawing = false;
                     if let Some(page) = session.doc.pages.get(page_idx) {
-                        let (sel, bounds) =
-                            self.lasso.hit_test(&page.strokes, &page.spatial_index);
+                        let (sel, bounds) = self.lasso.hit_test(&page.strokes, &page.spatial_index);
                         self.lasso.selected_strokes = sel;
                         self.lasso.selected_bounds = bounds;
                     }
@@ -1586,9 +1656,7 @@ impl MiNoteEngineHandle {
                             &self.settings.pen,
                         );
                     }
-                    1 => self
-                        .stroke_builder
-                        .push(page_pt, &sample, &self.settings.pen),
+                    1 => self.stroke_builder.push(page_pt, &sample, &self.settings.pen),
                     2 => {
                         self.finish_stroke();
                         needs_redraw = true;
@@ -2210,11 +2278,7 @@ pub unsafe extern "C" fn minote_scroll(
 /// # Safety
 /// `handle` must be a valid live engine pointer returned by `minote_engine_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn minote_resize_canvas(
-    handle: *mut MiNoteEngineHandle,
-    w: f32,
-    h: f32,
-) -> i32 {
+pub unsafe extern "C" fn minote_resize_canvas(handle: *mut MiNoteEngineHandle, w: f32, h: f32) -> i32 {
     if handle.is_null() {
         return 0;
     }
@@ -2341,12 +2405,8 @@ pub unsafe extern "C" fn minote_render_frame(
         dpi_scale: engine.dpi_scale,
         pdf_epoch: engine.pdf_epoch,
     };
-    let (frame_w, frame_h) = render_canvas_cached_into(
-        &mut input,
-        &mut engine.page_cache,
-        &mut engine.frame_buffer,
-        true,
-    );
+    let (frame_w, frame_h) =
+        render_canvas_cached_into(&mut input, &mut engine.page_cache, &mut engine.frame_buffer, true);
 
     // SAFETY: Output pointers checked/assumed valid from FFI caller.
     unsafe {
@@ -2404,9 +2464,7 @@ pub unsafe extern "C" fn minote_render_thumbnail(
             })
             .is_some()
         });
-        if !has_any_backdrop
-            && let Some(pdf_path) = &session.doc.pdf_asset_path
-        {
+        if !has_any_backdrop && let Some(pdf_path) = &session.doc.pdf_asset_path {
             engine.pdf_pool.submit(
                 doc_key.clone(),
                 PdfSource::Path(pdf_path.clone()),
@@ -2463,7 +2521,11 @@ pub unsafe extern "C" fn minote_get_live_stroke_points(
         engine.live_preview_buffer.reserve(total * 3);
         for (i, pt) in live.raw_points.iter().enumerate() {
             let sp = xf.page_to_screen(pt.pos());
-            let prev = if i > 0 { Some(&live.raw_points[i - 1]) } else { None };
+            let prev = if i > 0 {
+                Some(&live.raw_points[i - 1])
+            } else {
+                None
+            };
             let w_px = width_for_point(live.tool, live.base_width_pt, pt, prev) * xf.scale;
             engine.live_preview_buffer.push(sp.x);
             engine.live_preview_buffer.push(sp.y);

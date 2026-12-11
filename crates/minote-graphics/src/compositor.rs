@@ -9,7 +9,7 @@ use minote_core::{
     ColorRgba, PagePoint, PageTransform, PaperColor, PaperTemplate, ScreenPoint, StrokeId, ToolKind,
 };
 use minote_engine::{
-    LassoState, LaserTrailPoint, LiveStrokeState, NoteDocument, Page, PageBackground, PageLayoutMode,
+    LaserTrailPoint, LassoState, LiveStrokeState, NoteDocument, Page, PageBackground, PageLayoutMode,
     PlacedPage, RulerState, ShapeKind, ShapeObject, Stroke, TapeObject, ViewportEngine,
     build_stroke_segments,
     viewport::{BASE_BACKDROP_SIDE, TILE_SIZE_PX, TILE_THRESHOLD_PX},
@@ -197,10 +197,7 @@ pub fn render_canvas_cached_into(
         page_cache.frame_pixmap =
             Some(Pixmap::new(w, h).unwrap_or_else(|| Pixmap::new(16, 16).expect("pixmap")));
     }
-    let mut pixmap = page_cache
-        .frame_pixmap
-        .take()
-        .expect("frame pixmap allocated");
+    let mut pixmap = page_cache.frame_pixmap.take().expect("frame pixmap allocated");
     pixmap.fill(Color::from_rgba8(
         input.canvas_bg.r,
         input.canvas_bg.g,
@@ -229,8 +226,7 @@ pub fn render_canvas_cached_into(
         } else {
             // Subtle drop shadow when gaps are visible
             if input.viewport.show_gaps
-                && let Some(shadow_rect) =
-                    Rect::from_xywh(ox_i as f32 + 3.0, oy_i as f32 + 4.0, dw, dh)
+                && let Some(shadow_rect) = Rect::from_xywh(ox_i as f32 + 3.0, oy_i as f32 + 4.0, dw, dh)
             {
                 let mut sp = Paint::default();
                 sp.set_color(Color::from_rgba8(0, 0, 0, 42));
@@ -267,6 +263,9 @@ pub fn render_canvas_cached_into(
                     .iter()
                     .zip(&page.strokes)
                     .all(|(id, s)| *id == s.id.0.as_u128())
+                && !page.strokes[cached.stroke_ids.len()..]
+                    .iter()
+                    .any(|s| s.tool == ToolKind::Highlighter)
             {
                 for stroke in &page.strokes[cached.stroke_ids.len()..] {
                     let selected = input.lasso.selected_strokes.contains(&stroke.id);
@@ -300,12 +299,15 @@ pub fn render_canvas_cached_into(
                     input.search_hits,
                 );
                 draw_page_objects(&mut page_pm, page, &local_xf);
-                let mut stroke_ids = Vec::with_capacity(page.strokes.len());
-                for stroke in &page.strokes {
-                    let selected = input.lasso.selected_strokes.contains(&stroke.id);
-                    draw_vector_stroke(&mut page_pm, stroke, &local_xf, selected);
-                    stroke_ids.push(stroke.id.0.as_u128());
-                }
+                draw_strokes_layered(
+                    &mut page_pm,
+                    &page.strokes,
+                    &local_xf,
+                    &input.lasso.selected_strokes,
+                    None,
+                );
+                let stroke_ids: Vec<u128> =
+                    page.strokes.iter().map(|s| s.id.0.as_u128()).collect();
 
                 let paint = PixmapPaint {
                     opacity: 1.0,
@@ -391,7 +393,12 @@ pub fn render_thumbnail(
         let min_y = b[1] - pad;
         let max_x = b[2] + pad;
         let max_y = b[3] + pad;
-        (min_x, min_y, (max_x - min_x).max(120.0), (max_y - min_y).max(120.0))
+        (
+            min_x,
+            min_y,
+            (max_x - min_x).max(120.0),
+            (max_y - min_y).max(120.0),
+        )
     } else {
         (0.0, 0.0, page.width_pt.max(1.0), page.height_pt.max(1.0))
     };
@@ -409,9 +416,7 @@ pub fn render_thumbnail(
     pixmap.fill(Color::from_rgba8(245, 245, 248, 255));
     draw_page_background_and_pdf(&mut pixmap, page, &xf, doc_key, reading_preset, tile_cache, &[]);
     draw_page_objects(&mut pixmap, page, &xf);
-    for s in &page.strokes {
-        draw_vector_stroke(&mut pixmap, s, &xf, false);
-    }
+    draw_strokes_layered(&mut pixmap, &page.strokes, &xf, &[], None);
     pixmap.take()
 }
 
@@ -456,12 +461,13 @@ fn render_infinite_board_page(
         .into_iter()
         .collect();
 
-    for stroke in &page.strokes {
-        if visible_ids.contains(&stroke.id) {
-            let selected = lasso.selected_strokes.contains(&stroke.id);
-            draw_vector_stroke(pixmap, stroke, xf, selected);
-        }
-    }
+    draw_strokes_layered(
+        pixmap,
+        &page.strokes,
+        xf,
+        &lasso.selected_strokes,
+        Some(&visible_ids),
+    );
 }
 
 fn draw_infinite_paper_pattern(
@@ -631,11 +637,8 @@ fn draw_page_background_and_pdf(
                     revision_tag: 0,
                 };
                 if let Some(entry) = tile_cache.get(&key)
-                    && let Some(tile_pm) = tiny_skia::PixmapRef::from_bytes(
-                        &entry.rgba_premul,
-                        entry.width,
-                        entry.height,
-                    )
+                    && let Some(tile_pm) =
+                        tiny_skia::PixmapRef::from_bytes(&entry.rgba_premul, entry.width, entry.height)
                 {
                     let exact_px = entry.width == pw_px && entry.height == ph_px;
                     let paint = PixmapPaint {
@@ -944,6 +947,68 @@ fn draw_shape_object(pixmap: &mut Pixmap, shape: &ShapeObject, xf: &PageTransfor
             pb.line_to(x0, y1);
             pb.close();
         }
+        ShapeKind::CoordSystem2D => {
+            let x0 = p0.x.min(p1.x);
+            let x1 = p0.x.max(p1.x);
+            let y0 = p0.y.min(p1.y);
+            let y1 = p0.y.max(p1.y);
+            let cx = (x0 + x1) * 0.5;
+            let cy = (y0 + y1) * 0.5;
+            let head = (6.5 * xf.scale).clamp(4.0, 12.0);
+            let wing = head * 0.52;
+            // Horizontal X-axis + right arrowhead
+            pb.move_to(x0, cy);
+            pb.line_to(x1, cy);
+            pb.move_to(x1, cy);
+            pb.line_to(x1 - head, cy - wing);
+            pb.move_to(x1, cy);
+            pb.line_to(x1 - head, cy + wing);
+            // Vertical Y-axis + top arrowhead
+            pb.move_to(cx, y1);
+            pb.line_to(cx, y0);
+            pb.move_to(cx, y0);
+            pb.line_to(cx - wing, y0 + head);
+            pb.move_to(cx, y0);
+            pb.line_to(cx + wing, y0 + head);
+            // Axis tick marks
+            let tick_step = (16.0 * xf.scale).max(8.0);
+            let tick_half = (3.0 * xf.scale).clamp(2.0, 5.0);
+            let mut tx = tick_step;
+            while cx + tx < x1 - head {
+                pb.move_to(cx + tx, cy - tick_half);
+                pb.line_to(cx + tx, cy + tick_half);
+                pb.move_to(cx - tx, cy - tick_half);
+                pb.line_to(cx - tx, cy + tick_half);
+                tx += tick_step;
+            }
+            let mut ty = tick_step;
+            while cy - ty > y0 + head {
+                pb.move_to(cx - tick_half, cy - ty);
+                pb.line_to(cx + tick_half, cy - ty);
+                pb.move_to(cx - tick_half, cy + ty);
+                pb.line_to(cx + tick_half, cy + ty);
+                ty += tick_step;
+            }
+        }
+        ShapeKind::Grid => {
+            let x0 = p0.x.min(p1.x);
+            let x1 = p0.x.max(p1.x);
+            let y0 = p0.y.min(p1.y);
+            let y1 = p0.y.max(p1.y);
+            let step = (18.0 * xf.scale).max(8.0);
+            let mut gx = x0;
+            while gx <= x1 + 0.5 {
+                pb.move_to(gx, y0);
+                pb.line_to(gx, y1);
+                gx += step;
+            }
+            let mut gy = y0;
+            while gy <= y1 + 0.5 {
+                pb.move_to(x0, gy);
+                pb.line_to(x1, gy);
+                gy += step;
+            }
+        }
     }
     let Some(path) = pb.finish() else {
         return;
@@ -956,7 +1021,12 @@ fn draw_shape_object(pixmap: &mut Pixmap, shape: &ShapeObject, xf: &PageTransfor
     }
     if shape.stroke_width_pt > 0.0 {
         let mut sp = Paint::default();
-        sp.set_color(Color::from_rgba8(shape.color.r, shape.color.g, shape.color.b, shape.color.a));
+        sp.set_color(Color::from_rgba8(
+            shape.color.r,
+            shape.color.g,
+            shape.color.b,
+            shape.color.a,
+        ));
         sp.anti_alias = true;
         let st = SkiaStroke {
             width: (shape.stroke_width_pt * xf.scale).max(1.0),
@@ -1013,6 +1083,93 @@ fn draw_tape_object(pixmap: &mut Pixmap, tape: &TapeObject, xf: &PageTransform) 
     }
 }
 
+fn draw_strokes_layered(
+    pixmap: &mut Pixmap,
+    strokes: &[Stroke],
+    xf: &PageTransform,
+    selected_strokes: &[StrokeId],
+    filter_ids: Option<&HashSet<StrokeId>>,
+) {
+    // Pass 1: Highlighters always sit underneath ink; Pass 2: Pen / Pencil / Brush strokes.
+    for highlighter_pass in [true, false] {
+        for stroke in strokes {
+            if (stroke.tool == ToolKind::Highlighter) != highlighter_pass {
+                continue;
+            }
+            if let Some(vis) = filter_ids
+                && !vis.contains(&stroke.id)
+            {
+                continue;
+            }
+            let selected = selected_strokes.contains(&stroke.id);
+            draw_vector_stroke(pixmap, stroke, xf, selected);
+        }
+    }
+}
+
+fn draw_pencil_textured_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &PageTransform) {
+    let segments = build_stroke_segments(stroke);
+    if segments.is_empty() {
+        return;
+    }
+    let mut pb_light = PathBuilder::new();
+    let mut pb_mid = PathBuilder::new();
+    let mut pb_dark = PathBuilder::new();
+
+    for seg in segments {
+        let s0 = xf.page_to_screen(seg.p0);
+        let s1 = xf.page_to_screen(seg.p1);
+        let r0 = (seg.r0 * xf.scale).max(0.45);
+        let r1 = (seg.r1 * xf.scale).max(0.45);
+        let dx = s1.x - s0.x;
+        let dy = s1.y - s0.y;
+        let len = (dx * dx + dy * dy).sqrt();
+        let step_px = (len / 1.4).ceil().clamp(1.0, 48.0) as usize;
+
+        for st in 0..=step_px {
+            let t = st as f32 / step_px as f32;
+            let px = seg.p0.x + (seg.p1.x - seg.p0.x) * t;
+            let py = seg.p0.y + (seg.p1.y - seg.p0.y) * t;
+            let sx = s0.x + dx * t;
+            let sy = s0.y + dy * t;
+            let r = r0 + (r1 - r0) * t;
+
+            // Deterministic spatial hash in PagePoint space so grain stays locked when zooming/panning
+            let qx = (px * 13.0).round() as i32 as u32;
+            let qy = (py * 13.0).round() as i32 as u32;
+            let mut h = qx.wrapping_mul(374_761_393) ^ qy.wrapping_mul(668_265_263);
+
+            for _ in 0..3 {
+                h = h.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let ang = ((h & 0xFF) as f32 / 255.0) * std::f32::consts::TAU;
+                let dist = (((h >> 8) & 0xFF) as f32 / 255.0).sqrt() * r;
+                let grain_r = (0.45 + (((h >> 16) & 0x3F) as f32 / 63.0) * 0.55) * (r * 0.42).clamp(0.45, 1.35);
+                let gx = sx + ang.cos() * dist;
+                let gy = sy + ang.sin() * dist;
+                let bucket = (h >> 24) % 3;
+                if let Some(rect) = Rect::from_xywh(gx - grain_r, gy - grain_r, grain_r * 2.0, grain_r * 2.0) {
+                    match bucket {
+                        0 => pb_light.push_oval(rect),
+                        1 => pb_mid.push_oval(rect),
+                        _ => pb_dark.push_oval(rect),
+                    }
+                }
+            }
+        }
+    }
+
+    let base_a = f32::from(stroke.color.a);
+    for (pb, mult) in [(pb_light, 0.35_f32), (pb_mid, 0.60_f32), (pb_dark, 0.85_f32)] {
+        if let Some(path) = pb.finish() {
+            let mut p = Paint::default();
+            let a = (base_a * mult).round().clamp(20.0, 235.0) as u8;
+            p.set_color(Color::from_rgba8(stroke.color.r, stroke.color.g, stroke.color.b, a));
+            p.anti_alias = true;
+            pixmap.fill_path(&path, &p, FillRule::Winding, Transform::identity(), None);
+        }
+    }
+}
+
 fn draw_vector_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &PageTransform, selected: bool) {
     if stroke.points.len() < 2 {
         return;
@@ -1024,7 +1181,12 @@ fn draw_vector_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &PageTransform, 
     } else {
         stroke.color.a
     };
-    paint.set_color(Color::from_rgba8(stroke.color.r, stroke.color.g, stroke.color.b, alpha));
+    paint.set_color(Color::from_rgba8(
+        stroke.color.r,
+        stroke.color.g,
+        stroke.color.b,
+        alpha,
+    ));
     paint.anti_alias = true;
     if stroke.tool == ToolKind::Highlighter {
         paint.blend_mode = BlendMode::Multiply;
@@ -1071,7 +1233,11 @@ fn draw_vector_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &PageTransform, 
             pb.line_to(prev.x, prev.y);
         }
         if let Some(path) = pb.finish() {
-            let width_mult = if stroke.tool == ToolKind::Highlighter { 4.2 } else { 1.0 };
+            let width_mult = if stroke.tool == ToolKind::Highlighter {
+                4.2
+            } else {
+                1.0
+            };
             let st = SkiaStroke {
                 width: (stroke.base_width_pt * width_mult * xf.scale).max(1.0),
                 line_cap: if stroke.tool == ToolKind::Highlighter {
@@ -1087,7 +1253,12 @@ fn draw_vector_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &PageTransform, 
         return;
     }
 
-    // RNote-style variable-width capsule path for FountainPen, BrushPen, Pencil
+    if stroke.tool == ToolKind::Pencil {
+        draw_pencil_textured_stroke(pixmap, stroke, xf);
+        return;
+    }
+
+    // RNote-style variable-width capsule path for FountainPen, BrushPen
     let segments = build_stroke_segments(stroke);
     if segments.is_empty() {
         return;
@@ -1167,12 +1338,7 @@ fn draw_live_stroke(pixmap: &mut Pixmap, live: &LiveStrokeState, xf: &PageTransf
     draw_vector_stroke(pixmap, &temp, xf, false);
 }
 
-fn draw_laser_trail(
-    pixmap: &mut Pixmap,
-    page_index: usize,
-    trail: &[LaserTrailPoint],
-    xf: &PageTransform,
-) {
+fn draw_laser_trail(pixmap: &mut Pixmap, page_index: usize, trail: &[LaserTrailPoint], xf: &PageTransform) {
     let pts: Vec<&LaserTrailPoint> = trail.iter().filter(|t| t.page_index == page_index).collect();
     if pts.len() < 2 {
         return;

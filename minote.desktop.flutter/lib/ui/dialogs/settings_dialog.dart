@@ -75,12 +75,19 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             selectedColor: t.selection,
                             backgroundColor: t.appBg,
                             labelStyle: TextStyle(
-                              color: c.themeMode == m ? t.accent : t.textPrimary,
+                              color: c.themeMode == m
+                                  ? t.accent
+                                  : t.textPrimary,
                               fontWeight: FontWeight.w600,
                               fontSize: 12,
                             ),
-                            side: BorderSide(color: c.themeMode == m ? t.accent : t.border),
-                            onSelected: (_) => c.dispatch({'cmd': 'set_theme_mode', 'mode': m}),
+                            side: BorderSide(
+                              color: c.themeMode == m ? t.accent : t.border,
+                            ),
+                            onSelected: (_) => c.dispatch({
+                              'cmd': 'set_theme_mode',
+                              'mode': m,
+                            }),
                           ),
                       ],
                     ),
@@ -103,11 +110,15 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             selectedColor: t.selection,
                             backgroundColor: t.appBg,
                             labelStyle: TextStyle(
-                              color: c.penBackend == b.$1 ? t.accent : t.textPrimary,
+                              color: c.penBackend == b.$1
+                                  ? t.accent
+                                  : t.textPrimary,
                               fontWeight: FontWeight.w600,
                               fontSize: 12,
                             ),
-                            side: BorderSide(color: c.penBackend == b.$1 ? t.accent : t.border),
+                            side: BorderSide(
+                              color: c.penBackend == b.$1 ? t.accent : t.border,
+                            ),
                             onSelected: (_) => c.dispatch({
                               'cmd': 'set_pen_config',
                               'backend': b.$1,
@@ -162,7 +173,56 @@ class _SettingsDialogState extends State<SettingsDialog> {
                           border: Border.all(color: t.border),
                         ),
                         child: CustomPaint(
-                          painter: _PressureCurvePainter(c.pressureGamma, t.accent, t.border),
+                          painter: _PressureCurvePainter(
+                            c.pressureGamma,
+                            t.accent,
+                            t.border,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      const SizedBox(width: 150),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final p in const [
+                              ('Flat', 0.40),
+                              ('Soft', 0.65),
+                              ('Linear', 1.00),
+                              ('Firm', 1.45),
+                            ])
+                              ChoiceChip(
+                                label: Text(p.$1),
+                                selected: (c.pressureGamma - p.$2).abs() < 0.06,
+                                selectedColor: t.selection,
+                                backgroundColor: t.appBg,
+                                labelStyle: TextStyle(
+                                  color: (c.pressureGamma - p.$2).abs() < 0.06
+                                      ? t.accent
+                                      : t.textPrimary,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12,
+                                ),
+                                side: BorderSide(
+                                  color: (c.pressureGamma - p.$2).abs() < 0.06
+                                      ? t.accent
+                                      : t.border,
+                                ),
+                                onSelected: (_) => c.dispatch({
+                                  'cmd': 'set_pen_config',
+                                  'backend': c.penBackend,
+                                  'gamma': p.$2,
+                                  'palm_rejection': c.palmRejection,
+                                  'stroke_prediction': c.strokePrediction,
+                                  'smoothing_strength': c.smoothingStrength,
+                                }),
+                              ),
+                          ],
                         ),
                       ),
                     ],
@@ -176,7 +236,10 @@ class _SettingsDialogState extends State<SettingsDialog> {
                           contentPadding: EdgeInsets.zero,
                           title: Text(
                             'Palm Rejection',
-                            style: TextStyle(color: t.textPrimary, fontSize: 13),
+                            style: TextStyle(
+                              color: t.textPrimary,
+                              fontSize: 13,
+                            ),
                           ),
                           value: c.palmRejection,
                           activeTrackColor: t.accent,
@@ -197,7 +260,10 @@ class _SettingsDialogState extends State<SettingsDialog> {
                           contentPadding: EdgeInsets.zero,
                           title: Text(
                             'Stroke Prediction',
-                            style: TextStyle(color: t.textPrimary, fontSize: 13),
+                            style: TextStyle(
+                              color: t.textPrimary,
+                              fontSize: 13,
+                            ),
                           ),
                           value: c.strokePrediction,
                           activeTrackColor: t.accent,
@@ -278,7 +344,13 @@ class _SettingsDialogState extends State<SettingsDialog> {
                       const Spacer(),
                       TextButton(
                         onPressed: () => setState(() => _testPoints.clear()),
-                        child: Text('Clear', style: TextStyle(color: t.textSecondary, fontSize: 12)),
+                        child: Text(
+                          'Clear',
+                          style: TextStyle(
+                            color: t.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -332,7 +404,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final range = (e.pressureMax - e.pressureMin).abs();
     final p = e.kind == PointerDeviceKind.mouse
         ? (hover ? 0.0 : 0.65)
-        : (range > 1e-4 ? ((e.pressure - e.pressureMin) / range).clamp(0.0, 1.0) : 0.7);
+        : (range > 1e-4
+              ? ((e.pressure - e.pressureMin) / range).clamp(0.0, 1.0)
+              : 0.7);
     setState(() {
       _lastPressure = p;
       _lastTiltX = math.sin(e.tilt) * math.cos(e.orientation);
@@ -350,7 +424,11 @@ class _SettingRow extends StatelessWidget {
   final String label;
   final MiNoteTokens tokens;
   final Widget child;
-  const _SettingRow({required this.label, required this.tokens, required this.child});
+  const _SettingRow({
+    required this.label,
+    required this.tokens,
+    required this.child,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -358,7 +436,10 @@ class _SettingRow extends StatelessWidget {
       children: [
         SizedBox(
           width: 150,
-          child: Text(label, style: TextStyle(color: tokens.textPrimary, fontSize: 13)),
+          child: Text(
+            label,
+            style: TextStyle(color: tokens.textPrimary, fontSize: 13),
+          ),
         ),
         Expanded(child: child),
       ],
@@ -383,7 +464,10 @@ class _PressureCurvePainter extends CustomPainter {
     for (var i = 0; i <= 24; i++) {
       final t = i / 24.0;
       final y = math.pow(t, gamma).toDouble().clamp(0.0, 1.0);
-      final pt = Offset(6 + t * (size.width - 12), size.height - 6 - y * (size.height - 12));
+      final pt = Offset(
+        6 + t * (size.width - 12),
+        size.height - 6 - y * (size.height - 12),
+      );
       if (i == 0) {
         path.moveTo(pt.dx, pt.dy);
       } else {
@@ -401,7 +485,8 @@ class _PressureCurvePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _PressureCurvePainter oldDelegate) => oldDelegate.gamma != gamma;
+  bool shouldRepaint(covariant _PressureCurvePainter oldDelegate) =>
+      oldDelegate.gamma != gamma;
 }
 
 class _TestPadPainter extends CustomPainter {

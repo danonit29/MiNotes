@@ -1724,6 +1724,25 @@ class _MoreToolsFlyout extends StatelessWidget {
           ),
           Divider(color: t.border, height: 8),
           _FlyoutRow(
+            label: 'Insert 2D Axes',
+            active: false,
+            tokens: t,
+            onTap: () {
+              c.dispatch({'cmd': 'insert_shape', 'kind': 'coord_2d'});
+              onClose();
+            },
+          ),
+          _FlyoutRow(
+            label: 'Insert Math Grid',
+            active: false,
+            tokens: t,
+            onTap: () {
+              c.dispatch({'cmd': 'insert_shape', 'kind': 'grid'});
+              onClose();
+            },
+          ),
+          Divider(color: t.border, height: 8),
+          _FlyoutRow(
             label: 'Layout: ${c.layoutMode}',
             active: false,
             tokens: t,
