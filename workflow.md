@@ -59,7 +59,9 @@ J:\MiNotes\
 │   │       ├── hayro_backend.rs                # HayroPdfBackend (memmap2 + Hayro 0.9 + Tile 512x512 + catch_unwind) & AutoPdfBackend
 │   │       ├── pool.rs                         # PdfRenderPool (background workers qua crossbeam-channel, bump_generation)
 │   │       ├── text_extract.rs                 # TextCollector impl hayro_interpret::Device -> PageText, TextGlyph, SearchHit & find()
-│   │       └── edit_lopdf.rs                   # LopdfEditor (Outline, Rotate, Delete, Merge, Split, Export Vector Ink PDF) + generate_sample_physics_pdf()
+│   │       ├── edit_lopdf.rs                   # LopdfEditor (Outline, Rotate, Delete, Merge, Split)
+│   │       ├── pdf_export.rs                   # Export Vector PDF: capsule thanh đậm, ExtGState Highlighter, hình học
+│   │       └── sample_pdf.rs                   # generate_sample_physics_pdf() tạo PDF mẫu kèm Outline thật
 │   │
 │   ├── minote-engine/                          # [L2] Lõi nghiệp vụ thống nhất (Document, Ink, Brush, Selection, Viewport)
 │   │   ├── Cargo.toml
@@ -89,7 +91,10 @@ J:\MiNotes\
 │   │   └── src/
 │   │       ├── lib.rs
 │   │       ├── text_draw.rs                    # draw_text_block() font bitmap 5x7 dựng sẵn cho Canvas
-│   │       └── compositor.rs                   # render_canvas() 6 lớp + render_thumbnail() xuất Premultiplied RGBA8
+│   │       ├── cache.rs                        # StaticPageCache & compute_base_content_hash(), stroke_sig()
+│   │       ├── paper.rs                        # draw_paper_pattern() & draw_infinite_paper_pattern()
+│   │       ├── ink_draw.rs                     # Vẽ nét mực, Pencil hạt, hình học, Tape, Ruler & Selection box
+│   │       └── compositor.rs                   # render_canvas() ghép 6 lớp & PDF 512x512 tiles + render_thumbnail()
 │   │
 │   ├── minote-platform/                        # [L4] Trừu tượng phần cứng bảng vẽ & OS
 │   │   ├── Cargo.toml
@@ -101,8 +106,14 @@ J:\MiNotes\
 │   └── minote-ffi/                             # [L5] Cầu nối C-ABI sang Flutter (`minote_ffi.dll`)
 │       ├── Cargo.toml                          # crate-type = ["cdylib", "rlib"]
 │       └── src/
-│           ├── lib.rs                          # Export extern "C" (engine lifecycle, dispatch_json, pen_input, scroll, resize_canvas, poll_pdf, render_frame, render_thumbnail) + seed sample data
-│           └── shape_ops.rs                    # Helper thuần: kéo-vẽ hình (build_drag_shape), Lasso move/resize/delete (ActiveLassoTransform), eraser_hits_shape
+│           ├── lib.rs                          # MiNoteEngineHandle & Export extern "C" C-ABI (engine, scroll, resize, pen, render, thumb)
+│           ├── dto.rs                          # StateSnapshotDto, HudSnapshotDto, EngineCommand
+│           ├── worker.rs                       # FrameRenderWorker luồng render khung hình nền
+│           ├── commands.rs                     # Thực thi EngineCommand, quản lý Doc/Tab/PDF & Export PDF/minote
+│           ├── pen_input.rs                    # handle_pen() điều phối XP-Pen/chuột, Shape drag, Lasso transform & Eraser
+│           ├── snapshot.rs                     # snapshot_json() & unpremultiply_rgba_in_place()
+│           ├── seed.rs                         # seed_sample_data_if_empty() dữ liệu mẫu khởi tạo lần đầu
+│           └── shape_ops.rs                    # Helper thuần: kéo-vẽ hình (build_drag_shape), Lasso move/resize/delete, eraser_hits_shape
 │
 └── minote.desktop.flutter/                     # [L6] Ứng dụng Flutter Desktop (xuất ra MiNote.exe + nhúng minote_ffi.dll)
         ├── pubspec.yaml                        # material_ui: ^1.1.0, ffi: ^2.1.3, cupertino_icons: ^1.0.8
@@ -126,8 +137,16 @@ J:\MiNotes\
         │       │   ├── window_chrome.dart      # MiNoteBrandMark, WindowControlsBar, ThemePillToggle, AnimatedIconBtn
         │       │   └── shapes_floating_pill.dart # Thanh pill hình học nổi ngang (Fill, Elbow/Curved, Rect/Ellipse/Triangle/Diamond/RoundedRect)
         │       ├── dialogs/settings_dialog.dart# Modal Settings: Theme, Pen Backend (Windows Ink/WinTab), Pressure Curve & Test Pad
-        │       ├── screens/library_screen.dart # Màn hình Library (Sidebar, Search Ctrl+K, + New menu 7 mục, Document & Folder cards)
-        │       └── screens/editor_screen.dart  # Màn hình Editor (Top TabBar, Main Toolbar, Pen/Color/Width/More/Pages/Outline/Search popups & Left Drawer, Zoom pill, Canvas)
+        │       ├── screens/
+        │       │   ├── library_screen.dart     # Màn hình Library (layout, filter, dialogs)
+        │       │   ├── library/
+        │       │   │   ├── library_sidebar_widgets.dart # Sidebar nav, folder rows & + New menu 7 mục
+        │       │   │   └── library_cards.dart  # Document cards, bìa vở/PDF & Folder grid cards
+        │       │   ├── editor_screen.dart      # Màn hình Editor (TabBar, Toolbar, Canvas viewport & gestures)
+        │       │   └── editor/
+        │       │       ├── editor_painters.dart # _CanvasScenePainter & _LiveOverlayPainter (GPU ui.Vertices)
+        │       │       ├── editor_drawer.dart  # Left Drawer (Pages, Bookmarks, Outline, PDF Search)
+        │       │       └── editor_flyouts.dart # Popovers Pen/Width/Color/More & Toolbar chips
         └── test/
             └── widget_test.dart                # Kiểm thử Design Tokens & Window Chrome widgets
 ```

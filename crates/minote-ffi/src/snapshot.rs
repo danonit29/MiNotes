@@ -1,0 +1,298 @@
+//! JSON snapshot serialization and premultiplied pixel conversion helpers.
+
+use minote_core::{PenBackendMode, ThemeMode, ToolKind, pen::PenButtonAction};
+use minote_engine::{DocumentKind, LibraryFilter, PageBackground, PageLayoutMode};
+use minote_pdf::{OutlineItem, ReadingPreset};
+use minote_platform::detect_platform_capabilities;
+
+use crate::MiNoteEngineHandle;
+use crate::dto::{
+    DocCardDto, FolderDto, OutlineDto, PageMetaDto, SearchHitDto, StateSnapshotDto, TabDto,
+};
+use crate::shape_ops::shape_kind_to_str;
+
+impl MiNoteEngineHandle {
+    pub(crate) fn snapshot_json(&self) -> String {
+        let mut folders: Vec<FolderDto> = self
+            .workspace
+            .db
+            .list_folders()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| FolderDto {
+                id: f.id.as_str_hyphenated(),
+                name: f.name,
+                count: f.item_count,
+            })
+            .collect();
+        folders.sort_by_key(|f| match f.name.as_str() {
+            "Mathematics" => (0, f.name.clone()),
+            "Physics" => (1, f.name.clone()),
+            "Personal" => (2, f.name.clone()),
+            _ => (3, f.name.clone()),
+        });
+
+        let now = chrono::Utc::now();
+        let documents = self
+            .workspace
+            .db
+            .list_documents(self.filter, &self.search_query)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| {
+                let is_pdf = d.kind == DocumentKind::PdfDocument;
+                let kind = match d.kind {
+                    DocumentKind::Notebook => "notebook",
+                    DocumentKind::PdfDocument => "pdf",
+                    DocumentKind::Whiteboard => "whiteboard",
+                    DocumentKind::TextDocument => "text",
+                    DocumentKind::QuickNote => "quick_note",
+                    DocumentKind::ImageAnnotation => "image",
+                };
+                let age = now.signed_duration_since(d.updated_at);
+                let rel = if age.num_days() >= 1 {
+                    format!("{} d ago", age.num_days())
+                } else if age.num_hours() >= 1 {
+                    format!("{} h ago", age.num_hours())
+                } else if age.num_minutes() >= 1 {
+                    format!("{} m ago", age.num_minutes())
+                } else {
+                    "just now".to_string()
+                };
+                let unit = if d.page_count == 1 { "page" } else { "pages" };
+                DocCardDto {
+                    id: d.id.as_str_hyphenated(),
+                    title: d.title,
+                    subtitle: format!("{} {} • {}", d.page_count, unit, rel),
+                    kind: kind.to_string(),
+                    is_pdf,
+                    is_favorite: d.is_favorite,
+                    is_trashed: d.is_trashed,
+                    spine_r: d.cover_color.r,
+                    spine_g: d.cover_color.g,
+                    spine_b: d.cover_color.b,
+                    folder_id: d.folder_id.map(|f| f.as_str_hyphenated()),
+                }
+            })
+            .collect();
+
+        let open_tabs = self
+            .tab_order
+            .iter()
+            .filter_map(|id| {
+                let s = self.sessions.get(id)?;
+                Some(TabDto {
+                    id: id.as_str_hyphenated(),
+                    title: s.doc.title.clone(),
+                    is_pdf: s.doc.kind == DocumentKind::PdfDocument,
+                    active: Some(*id) == self.active_doc_id,
+                })
+            })
+            .collect();
+
+        let (
+            active_doc_title,
+            active_is_pdf,
+            active_is_text_doc,
+            text_doc_body,
+            can_undo,
+            can_redo,
+            zoom_percent,
+            current_page,
+            page_count,
+            layout_mode,
+            show_gaps,
+            reading_mode,
+            pages_meta,
+            outline,
+            search_hits,
+        ) = if let Some(s) = self.active_doc_id.and_then(|id| self.sessions.get(&id)) {
+            let layout = match s.viewport.layout {
+                PageLayoutMode::ContinuousVertical => "continuous",
+                PageLayoutMode::SinglePage => "single",
+                PageLayoutMode::TwoPageSpread => "two",
+                PageLayoutMode::Infinite => "infinite",
+            };
+            let reading = match s.doc.reading_colors.preset {
+                ReadingPreset::Original => "original",
+                ReadingPreset::Sepia => "sepia",
+                ReadingPreset::NightDark | ReadingPreset::HighContrastYellow => "night",
+            };
+            let pages_meta = s
+                .doc
+                .pages
+                .iter()
+                .enumerate()
+                .map(|(i, p)| PageMetaDto {
+                    index: i,
+                    label: format!("{}", i + 1),
+                    is_pdf: matches!(p.background, PageBackground::PdfPage { .. }),
+                    bookmarked: p.bookmarked,
+                })
+                .collect();
+            let outline = flatten_outline(&s.outline, 0);
+            let search_hits = s
+                .search_hits
+                .iter()
+                .map(|h| SearchHitDto {
+                    page_index: h.page,
+                    snippet: h.snippet.clone(),
+                })
+                .collect();
+            (
+                s.doc.title.clone(),
+                s.doc.kind == DocumentKind::PdfDocument,
+                s.doc.kind == DocumentKind::TextDocument,
+                s.doc.text_body.clone(),
+                s.history.can_undo(),
+                s.history.can_redo(),
+                (s.viewport.zoom * 100.0).round() as i32,
+                s.viewport.current_page,
+                s.doc.pages.len(),
+                layout.to_string(),
+                s.viewport.show_gaps,
+                reading.to_string(),
+                pages_meta,
+                outline,
+                search_hits,
+            )
+        } else {
+            (
+                String::new(),
+                false,
+                false,
+                String::new(),
+                false,
+                false,
+                100,
+                0,
+                1,
+                "continuous".to_string(),
+                true,
+                "original".to_string(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+        };
+
+        let caps = detect_platform_capabilities();
+        let (filter_name, folder_str) = match self.filter {
+            LibraryFilter::AllDocuments => ("all".to_string(), String::new()),
+            LibraryFilter::Favorites => ("favorites".to_string(), String::new()),
+            LibraryFilter::Trash => ("trash".to_string(), String::new()),
+            LibraryFilter::Folder(fid) => ("folder".to_string(), fid.as_str_hyphenated()),
+        };
+
+        let dto = StateSnapshotDto {
+            theme_mode: match self.settings.theme {
+                ThemeMode::System => "system",
+                ThemeMode::Dark => "dark",
+                ThemeMode::Light => "light",
+            }
+            .to_string(),
+            is_dark: !matches!(self.settings.theme, ThemeMode::Light),
+            library_filter: filter_name,
+            active_folder_id: folder_str,
+            search_query: self.search_query.clone(),
+            folders,
+            documents,
+            open_tabs,
+            active_doc_id: self.active_doc_id.map(|id| id.as_str_hyphenated()),
+            active_doc_title,
+            active_is_pdf,
+            active_is_text_doc,
+            text_doc_body,
+            active_tool: tool_to_str(self.active_tool).to_string(),
+            active_color_index: self.active_color_index,
+            stroke_width_pt: self.stroke_width_pt,
+            can_undo,
+            can_redo,
+            ruler_visible: self.ruler.visible,
+            zoom_percent,
+            current_page,
+            page_count,
+            layout_mode,
+            show_gaps,
+            reading_mode,
+            pages_meta,
+            outline,
+            search_hits,
+            pen_backend: match self.settings.pen.backend {
+                PenBackendMode::Auto => "auto",
+                PenBackendMode::WindowsInk => "windows_ink",
+                PenBackendMode::WinTab => "wintab",
+            }
+            .to_string(),
+            pressure_gamma: self.settings.pen.curve.gamma,
+            palm_rejection: self.settings.pen.palm_rejection,
+            stroke_prediction: self.settings.pen.stroke_prediction,
+            smoothing_strength: self.settings.pen.smoothing_strength,
+            barrel_action: match self.settings.pen.barrel_action {
+                PenButtonAction::TemporaryEraser => "eraser",
+                PenButtonAction::TemporaryLasso => "lasso",
+                PenButtonAction::ColorCycle => "color_cycle",
+                PenButtonAction::None => "none",
+            }
+            .to_string(),
+            active_shape_kind: shape_kind_to_str(self.active_shape_kind).to_string(),
+            shape_fill_enabled: self.shape_fill_enabled,
+            windows_ink_available: caps.windows_ink_available,
+            wintab_detected: caps.wintab_driver_detected,
+            live_pen_pressure: self.last_pen_pressure,
+            live_pen_tilt_x: self.last_pen_tilt_x,
+            live_pen_tilt_y: self.last_pen_tilt_y,
+            live_pen_hover: self.last_pen_hover,
+            status_message: self.status_message.clone(),
+        };
+
+        serde_json::to_string(&dto).unwrap_or_else(|_| "{}".to_string())
+    }
+}
+
+pub(crate) fn tool_to_str(t: ToolKind) -> &'static str {
+    match t {
+        ToolKind::Hand => "hand",
+        ToolKind::FountainPen => "fountain",
+        ToolKind::BallpointPen => "ballpoint",
+        ToolKind::Pencil => "pencil",
+        ToolKind::BrushPen => "brush",
+        ToolKind::Highlighter => "highlighter",
+        ToolKind::WholeEraser => "whole_eraser",
+        ToolKind::PartialEraser => "partial_eraser",
+        ToolKind::Lasso => "lasso",
+        ToolKind::Shape => "shape",
+        ToolKind::SmartShape => "smart_shape",
+        ToolKind::LaserPointer => "laser",
+        ToolKind::Ruler => "ruler",
+        ToolKind::TextTool => "text",
+        ToolKind::ImageTool => "image",
+        ToolKind::TapeTool => "tape",
+    }
+}
+
+fn flatten_outline(items: &[OutlineItem], indent: usize) -> Vec<OutlineDto> {
+    let mut out = Vec::new();
+    for it in items {
+        out.push(OutlineDto {
+            title: it.title.clone(),
+            page_index: it.page_index.map_or(-1, |p| p as i32),
+            indent,
+        });
+        out.extend(flatten_outline(&it.children, indent + 1));
+    }
+    out
+}
+
+/// Converts premultiplied RGBA8 pixels to straight RGBA8 expected by `ui.decodeImageFromPixels`.
+pub(crate) fn unpremultiply_rgba_in_place(buf: &mut [u8]) {
+    for px in buf.as_chunks_mut::<4>().0 {
+        let a = px[3];
+        if a > 0 && a < 255 {
+            let inv = 255.0 / f32::from(a);
+            px[0] = (f32::from(px[0]) * inv).round().clamp(0.0, 255.0) as u8;
+            px[1] = (f32::from(px[1]) * inv).round().clamp(0.0, 255.0) as u8;
+            px[2] = (f32::from(px[2]) * inv).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}

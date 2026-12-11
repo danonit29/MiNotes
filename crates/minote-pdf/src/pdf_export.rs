@@ -1,0 +1,544 @@
+//! Vector PDF export for variable-width ink capsules, translucent multiply highlighters and shapes.
+
+use std::path::Path;
+
+use lopdf::content::{Content, Operation};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
+use minote_core::{ColorRgba, PagePoint};
+
+use crate::backend::PdfError;
+
+/// Variable-width round-capped capsule between two page points (RNote-style ink outline).
+#[derive(Clone, Copy, Debug)]
+pub struct ExportCapsule {
+    pub p0: PagePoint,
+    pub r0: f32,
+    pub p1: PagePoint,
+    pub r1: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExportStroke {
+    pub points: Vec<PagePoint>,
+    pub color: ColorRgba,
+    pub width_pt: f32,
+    pub is_highlighter: bool,
+    /// When non-empty the stroke is exported as filled variable-width vector capsules.
+    pub capsules: Vec<ExportCapsule>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportShapeKind {
+    Line,
+    Arrow,
+    Rectangle,
+    Ellipse,
+    Triangle,
+    CoordSystem2D,
+    Grid,
+    Diamond,
+    RoundedRectangle,
+    ElbowArrow,
+    CurvedArrow,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExportShape {
+    pub kind: ExportShapeKind,
+    pub rect_pt: [f32; 4],
+    pub color: ColorRgba,
+    pub stroke_width_pt: f32,
+    pub fill_color: Option<ColorRgba>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExportAnnotationRect {
+    pub rect_pt: [f32; 4],
+    pub color: ColorRgba,
+    pub text: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ExportPageOverlay {
+    pub page_index: usize,
+    pub is_blank_inserted: bool,
+    pub width_pt: f32,
+    pub height_pt: f32,
+    pub strokes: Vec<ExportStroke>,
+    pub highlights: Vec<ExportAnnotationRect>,
+    pub shapes: Vec<ExportShape>,
+}
+
+pub(crate) const HIGHLIGHT_GS_NAME: &str = "GSMinoteHL";
+
+fn real(v: f32) -> Object {
+    Object::Real(f64::from(v))
+}
+
+/// Path emitter that takes page coordinates (origin top-left) and flips Y into PDF space.
+struct PdfPath<'a> {
+    ops: &'a mut Vec<Operation>,
+    h: f32,
+}
+
+impl PdfPath<'_> {
+    fn m(&mut self, x: f32, y: f32) {
+        self.ops.push(Operation::new("m", vec![real(x), real(self.h - y)]));
+    }
+
+    fn l(&mut self, x: f32, y: f32) {
+        self.ops.push(Operation::new("l", vec![real(x), real(self.h - y)]));
+    }
+
+    fn c(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32) {
+        self.ops.push(Operation::new(
+            "c",
+            vec![
+                real(x1),
+                real(self.h - y1),
+                real(x2),
+                real(self.h - y2),
+                real(x3),
+                real(self.h - y3),
+            ],
+        ));
+    }
+
+    fn close(&mut self) {
+        self.ops.push(Operation::new("h", vec![]));
+    }
+
+    fn capsule(&mut self, cap: &ExportCapsule) {
+        const CAP_K: f32 = 4.0 / 3.0;
+        let r0 = cap.r0.max(0.2);
+        let r1 = cap.r1.max(0.2);
+        let (s0, s1) = (cap.p0, cap.p1);
+        let dx = s1.x - s0.x;
+        let dy = s1.y - s0.y;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-3 {
+            let k = r0 * CAP_K;
+            self.m(s0.x, s0.y - r0);
+            self.c(s0.x + k, s0.y - r0, s0.x + k, s0.y + r0, s0.x, s0.y + r0);
+            self.c(s0.x - k, s0.y + r0, s0.x - k, s0.y - r0, s0.x, s0.y - r0);
+            self.close();
+            return;
+        }
+        let (ux, uy) = (dx / len, dy / len);
+        let (nx, ny) = (-uy, ux);
+        let (k0, k1) = (r0 * CAP_K, r1 * CAP_K);
+        let (p0px, p0py) = (s0.x + nx * r0, s0.y + ny * r0);
+        let (p0nx, p0ny) = (s0.x - nx * r0, s0.y - ny * r0);
+        let (p1px, p1py) = (s1.x + nx * r1, s1.y + ny * r1);
+        let (p1nx, p1ny) = (s1.x - nx * r1, s1.y - ny * r1);
+        self.m(p0nx, p0ny);
+        self.c(p0nx - ux * k0, p0ny - uy * k0, p0px - ux * k0, p0py - uy * k0, p0px, p0py);
+        self.l(p1px, p1py);
+        self.c(p1px + ux * k1, p1py + uy * k1, p1nx + ux * k1, p1ny + uy * k1, p1nx, p1ny);
+        self.close();
+    }
+
+    fn ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32) {
+        const K: f32 = 0.552_284_8;
+        self.m(cx + rx, cy);
+        self.c(cx + rx, cy + K * ry, cx + K * rx, cy + ry, cx, cy + ry);
+        self.c(cx - K * rx, cy + ry, cx - rx, cy + K * ry, cx - rx, cy);
+        self.c(cx - rx, cy - K * ry, cx - K * rx, cy - ry, cx, cy - ry);
+        self.c(cx + K * rx, cy - ry, cx + rx, cy - K * ry, cx + rx, cy);
+        self.close();
+    }
+}
+
+fn color_op(name: &str, c: ColorRgba) -> Operation {
+    Operation::new(
+        name,
+        vec![
+            Object::Real(f64::from(c.r) / 255.0),
+            Object::Real(f64::from(c.g) / 255.0),
+            Object::Real(f64::from(c.b) / 255.0),
+        ],
+    )
+}
+
+fn append_shape_ops(ops: &mut Vec<Operation>, shape: &ExportShape, h: f32) {
+    let [ax, ay, bx, by] = shape.rect_pt;
+    let (x0, x1) = (ax.min(bx), ax.max(bx));
+    let (y0, y1) = (ay.min(by), ay.max(by));
+    ops.push(Operation::new("q", vec![]));
+    ops.push(Operation::new("J", vec![Object::Integer(1)]));
+    ops.push(Operation::new("j", vec![Object::Integer(1)]));
+    ops.push(Operation::new("w", vec![real(shape.stroke_width_pt.max(0.5))]));
+    ops.push(color_op("RG", shape.color));
+    let closed = matches!(
+        shape.kind,
+        ExportShapeKind::Rectangle
+            | ExportShapeKind::RoundedRectangle
+            | ExportShapeKind::Ellipse
+            | ExportShapeKind::Triangle
+            | ExportShapeKind::Diamond
+    );
+    let fill = shape.fill_color.filter(|_| closed);
+    if let Some(fc) = fill {
+        ops.push(color_op("rg", fc));
+    }
+    {
+        let mut p = PdfPath { ops, h };
+        match shape.kind {
+            ExportShapeKind::Line => {
+                p.m(ax, ay);
+                p.l(bx, by);
+            }
+            ExportShapeKind::Arrow => {
+                p.m(ax, ay);
+                p.l(bx, by);
+                let (dx, dy) = (bx - ax, by - ay);
+                let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+                let (ux, uy) = (dx / len, dy / len);
+                let (nx, ny) = (-uy, ux);
+                let head = 7.5_f32;
+                let wing = head * 0.55;
+                p.m(bx, by);
+                p.l(bx - ux * head + nx * wing, by - uy * head + ny * wing);
+                p.m(bx, by);
+                p.l(bx - ux * head - nx * wing, by - uy * head - ny * wing);
+            }
+            ExportShapeKind::Rectangle => {
+                p.m(x0, y0);
+                p.l(x1.max(x0 + 1.0), y0);
+                p.l(x1.max(x0 + 1.0), y1.max(y0 + 1.0));
+                p.l(x0, y1.max(y0 + 1.0));
+                p.close();
+            }
+            ExportShapeKind::Ellipse => {
+                p.ellipse(
+                    (x0 + x1) * 0.5,
+                    (y0 + y1) * 0.5,
+                    ((x1 - x0) * 0.5).max(1.0),
+                    ((y1 - y0) * 0.5).max(1.0),
+                );
+            }
+            ExportShapeKind::Triangle => {
+                p.m((x0 + x1) * 0.5, y0);
+                p.l(x1, y1);
+                p.l(x0, y1);
+                p.close();
+            }
+            ExportShapeKind::Diamond => {
+                let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+                p.m(cx, y0);
+                p.l(x1, cy);
+                p.l(cx, y1);
+                p.l(x0, cy);
+                p.close();
+            }
+            ExportShapeKind::RoundedRectangle => {
+                let w = (x1 - x0).max(2.0);
+                let h_r = (y1 - y0).max(2.0);
+                let r = (w.min(h_r) * 0.22).clamp(2.0, 18.0);
+                const K: f32 = 0.552_284_8;
+                let kr = r * K;
+                p.m(x0 + r, y0);
+                p.l(x1 - r, y0);
+                p.c(x1 - r + kr, y0, x1, y0 + r - kr, x1, y0 + r);
+                p.l(x1, y1 - r);
+                p.c(x1, y1 - r + kr, x1 - r + kr, y1, x1 - r, y1);
+                p.l(x0 + r, y1);
+                p.c(x0 + r - kr, y1, x0, y1 - r + kr, x0, y1 - r);
+                p.l(x0, y0 + r);
+                p.c(x0, y0 + r - kr, x0 + r - kr, y0, x0 + r, y0);
+                p.close();
+            }
+            ExportShapeKind::ElbowArrow => {
+                let mx = (ax + bx) * 0.5;
+                p.m(ax, ay);
+                p.l(mx, ay);
+                p.l(mx, by);
+                p.l(bx, by);
+                let dir = if bx >= mx { 1.0_f32 } else { -1.0_f32 };
+                let head = 7.5_f32;
+                let wing = head * 0.55;
+                p.m(bx, by);
+                p.l(bx - dir * head, by - wing);
+                p.m(bx, by);
+                p.l(bx - dir * head, by + wing);
+            }
+            ExportShapeKind::CurvedArrow => {
+                let (c1x, c1y) = (ax + (bx - ax) * 0.55, ay);
+                let (c2x, c2y) = (ax + (bx - ax) * 0.45, by);
+                p.m(ax, ay);
+                p.c(c1x, c1y, c2x, c2y, bx, by);
+                let (dx, dy) = (bx - c2x, by - c2y);
+                let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+                let (ux, uy) = (dx / len, dy / len);
+                let (nx, ny) = (-uy, ux);
+                let head = 7.5_f32;
+                let wing = head * 0.55;
+                p.m(bx, by);
+                p.l(bx - ux * head + nx * wing, by - uy * head + ny * wing);
+                p.m(bx, by);
+                p.l(bx - ux * head - nx * wing, by - uy * head - ny * wing);
+            }
+            ExportShapeKind::CoordSystem2D => {
+                let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+                let head = 6.5_f32;
+                let wing = head * 0.52;
+                p.m(x0, cy);
+                p.l(x1, cy);
+                p.m(x1, cy);
+                p.l(x1 - head, cy - wing);
+                p.m(x1, cy);
+                p.l(x1 - head, cy + wing);
+                p.m(cx, y1);
+                p.l(cx, y0);
+                p.m(cx, y0);
+                p.l(cx - wing, y0 + head);
+                p.m(cx, y0);
+                p.l(cx + wing, y0 + head);
+                let tick_step = 16.0_f32;
+                let tick_half = 3.0_f32;
+                let mut tx = tick_step;
+                while cx + tx < x1 - head {
+                    p.m(cx + tx, cy - tick_half);
+                    p.l(cx + tx, cy + tick_half);
+                    p.m(cx - tx, cy - tick_half);
+                    p.l(cx - tx, cy + tick_half);
+                    tx += tick_step;
+                }
+                let mut ty = tick_step;
+                while cy - ty > y0 + head {
+                    p.m(cx - tick_half, cy - ty);
+                    p.l(cx + tick_half, cy - ty);
+                    p.m(cx - tick_half, cy + ty);
+                    p.l(cx + tick_half, cy + ty);
+                    ty += tick_step;
+                }
+            }
+            ExportShapeKind::Grid => {
+                let step = 18.0_f32;
+                let mut gx = x0;
+                while gx <= x1 + 0.5 {
+                    p.m(gx, y0);
+                    p.l(gx, y1);
+                    gx += step;
+                }
+                let mut gy = y0;
+                while gy <= y1 + 0.5 {
+                    p.m(x0, gy);
+                    p.l(x1, gy);
+                    gy += step;
+                }
+            }
+        }
+    }
+    let paint = match (fill.is_some(), shape.stroke_width_pt > 0.0) {
+        (true, true) => "B",
+        (true, false) => "f",
+        _ => "S",
+    };
+    ops.push(Operation::new(paint, vec![]));
+    ops.push(Operation::new("Q", vec![]));
+}
+
+/// Registers `/GSMinoteHL` (translucent multiply) in the page resources without touching other pages.
+fn ensure_page_extgstate(doc: &mut Document, page_id: ObjectId, gs_id: ObjectId) {
+    fn resolve_dict(doc: &Document, obj: &Object) -> Option<Dictionary> {
+        match obj {
+            Object::Dictionary(d) => Some(d.clone()),
+            Object::Reference(id) => doc.get_dictionary(*id).ok().cloned(),
+            _ => None,
+        }
+    }
+
+    let mut resources: Option<Dictionary> = None;
+    let mut cursor = Some(page_id);
+    for _ in 0..16 {
+        let Some(id) = cursor else {
+            break;
+        };
+        let Ok(dict) = doc.get_dictionary(id) else {
+            break;
+        };
+        if let Ok(res) = dict.get(b"Resources") {
+            resources = resolve_dict(doc, res);
+            break;
+        }
+        cursor = dict.get(b"Parent").and_then(Object::as_reference).ok();
+    }
+    let mut resources = resources.unwrap_or_default();
+    let mut ext = resources
+        .get(b"ExtGState")
+        .ok()
+        .and_then(|o| resolve_dict(doc, o))
+        .unwrap_or_default();
+    ext.set(HIGHLIGHT_GS_NAME, Object::Reference(gs_id));
+    resources.set("ExtGState", Object::Dictionary(ext));
+    if let Ok(page_dict) = doc.get_dictionary_mut(page_id) {
+        page_dict.set("Resources", Object::Dictionary(resources));
+    }
+}
+
+pub(crate) fn export_annotated_pdf_impl(
+    source_pdf: Option<&Path>,
+    overlays: &[ExportPageOverlay],
+    output_path: &Path,
+) -> Result<(), PdfError> {
+    let mut doc = match source_pdf {
+        Some(path) => Document::load(path).map_err(|e| PdfError::Edit(e.to_string()))?,
+        None => Document::with_version("1.5"),
+    };
+    let hl_gs_id = doc.add_object(dictionary! {
+        "Type" => "ExtGState",
+        "ca" => 0.37_f64,
+        "CA" => 0.37_f64,
+        "BM" => "Multiply",
+    });
+
+    if source_pdf.is_none() {
+        let pages_id = doc.new_object_id();
+        let mut kids = Vec::new();
+        for ov in overlays {
+            let page_id = doc.new_object_id();
+            let mut page_dict = Dictionary::new();
+            page_dict.set("Type", "Page");
+            page_dict.set("Parent", pages_id);
+            page_dict.set(
+                "MediaBox",
+                vec![
+                    Object::Real(0.0),
+                    Object::Real(0.0),
+                    Object::Real(f64::from(ov.width_pt)),
+                    Object::Real(f64::from(ov.height_pt)),
+                ],
+            );
+            page_dict.set(
+                "Resources",
+                dictionary! {
+                    "ExtGState" => dictionary! { HIGHLIGHT_GS_NAME => hl_gs_id },
+                },
+            );
+            let ops = build_overlay_ops(ov);
+            let content = Content { operations: ops };
+            let encoded = content.encode().map_err(|e| PdfError::Edit(e.to_string()))?;
+            let content_id = doc.add_object(Stream::new(Dictionary::new(), encoded));
+            page_dict.set("Contents", content_id);
+            doc.objects.insert(page_id, Object::Dictionary(page_dict));
+            kids.push(Object::Reference(page_id));
+        }
+        let mut pages_dict = Dictionary::new();
+        pages_dict.set("Type", "Pages");
+        pages_dict.set("Count", kids.len() as i64);
+        pages_dict.set("Kids", kids);
+        doc.objects.insert(pages_id, Object::Dictionary(pages_dict));
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+    } else {
+        let pages = doc.get_pages();
+        for ov in overlays {
+            let page_num = (ov.page_index as u32) + 1;
+            if let Some(&page_id) = pages.get(&page_num) {
+                let ops = build_overlay_ops(ov);
+                if ops.is_empty() {
+                    continue;
+                }
+                ensure_page_extgstate(&mut doc, page_id, hl_gs_id);
+                doc.add_to_page_content(page_id, Content { operations: ops })
+                    .map_err(|e| PdfError::Edit(e.to_string()))?;
+            }
+        }
+    }
+
+    doc.save(output_path).map_err(|e| PdfError::Edit(e.to_string()))?;
+    Ok(())
+}
+
+fn build_overlay_ops(ov: &ExportPageOverlay) -> Vec<Operation> {
+    let mut ops = Vec::new();
+    let h = ov.height_pt;
+
+    for hl in &ov.highlights {
+        let [x0, y0, x1, y1] = hl.rect_pt;
+        let pdf_y = h - y1;
+        let rh = (y1 - y0).max(1.0);
+        let rw = (x1 - x0).max(1.0);
+        ops.push(Operation::new("q", vec![]));
+        ops.push(Operation::new(
+            "gs",
+            vec![Object::Name(HIGHLIGHT_GS_NAME.as_bytes().to_vec())],
+        ));
+        ops.push(color_op("rg", hl.color));
+        ops.push(Operation::new(
+            "re",
+            vec![real(x0), real(pdf_y), real(rw), real(rh)],
+        ));
+        ops.push(Operation::new("f", vec![]));
+        ops.push(Operation::new("Q", vec![]));
+    }
+
+    // Highlighter strokes sit underneath ink, translucent + multiply like the on-screen canvas.
+    for stroke in ov.strokes.iter().filter(|s| s.is_highlighter) {
+        if stroke.points.len() < 2 {
+            continue;
+        }
+        ops.push(Operation::new("q", vec![]));
+        ops.push(Operation::new(
+            "gs",
+            vec![Object::Name(HIGHLIGHT_GS_NAME.as_bytes().to_vec())],
+        ));
+        ops.push(Operation::new("J", vec![Object::Integer(2)]));
+        ops.push(Operation::new("j", vec![Object::Integer(1)]));
+        ops.push(Operation::new("w", vec![real(stroke.width_pt.max(1.0))]));
+        ops.push(color_op("RG", stroke.color));
+        {
+            let mut p = PdfPath { ops: &mut ops, h };
+            p.m(stroke.points[0].x, stroke.points[0].y);
+            for pt in stroke.points.iter().skip(1) {
+                p.l(pt.x, pt.y);
+            }
+        }
+        ops.push(Operation::new("S", vec![]));
+        ops.push(Operation::new("Q", vec![]));
+    }
+
+    for shape in &ov.shapes {
+        append_shape_ops(&mut ops, shape, h);
+    }
+
+    for stroke in ov.strokes.iter().filter(|s| !s.is_highlighter) {
+        if !stroke.capsules.is_empty() {
+            ops.push(Operation::new("q", vec![]));
+            ops.push(color_op("rg", stroke.color));
+            for batch in stroke.capsules.chunks(64) {
+                {
+                    let mut p = PdfPath { ops: &mut ops, h };
+                    for cap in batch {
+                        p.capsule(cap);
+                    }
+                }
+                ops.push(Operation::new("f", vec![]));
+            }
+            ops.push(Operation::new("Q", vec![]));
+            continue;
+        }
+        if stroke.points.len() < 2 {
+            continue;
+        }
+        ops.push(Operation::new("q", vec![]));
+        ops.push(Operation::new("J", vec![Object::Integer(1)]));
+        ops.push(Operation::new("j", vec![Object::Integer(1)]));
+        ops.push(Operation::new("w", vec![real(stroke.width_pt.max(0.5))]));
+        ops.push(color_op("RG", stroke.color));
+        {
+            let mut p = PdfPath { ops: &mut ops, h };
+            p.m(stroke.points[0].x, stroke.points[0].y);
+            for pt in stroke.points.iter().skip(1) {
+                p.l(pt.x, pt.y);
+            }
+        }
+        ops.push(Operation::new("S", vec![]));
+        ops.push(Operation::new("Q", vec![]));
+    }
+    ops
+}

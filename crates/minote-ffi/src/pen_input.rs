@@ -1,0 +1,523 @@
+//! Pen/stylus input routing, active shape drag, lasso transforms, and ink finishing.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use minote_core::{ObjectId, PenSample, PointerKind, ToolKind, pen::PenButtonAction};
+use minote_engine::{LaserTrailPoint, ShapeObject, TapeObject, erase_partial_stroke, recognize_smart_shape};
+use minote_storage::DocumentCommand;
+
+use crate::shape_ops::{
+    apply_lasso_transform, begin_lasso_transform, build_drag_shape, content_without_selection,
+    eraser_hits_shape,
+};
+use crate::{MiNoteEngineHandle, PALETTE};
+
+impl MiNoteEngineHandle {
+    pub(crate) fn reset_transient_selection(&mut self) {
+        self.lasso.clear();
+        self.lasso_transform = None;
+        self.shape_drag = None;
+    }
+
+    pub(crate) fn current_live_shape(&self) -> Option<(usize, ShapeObject)> {
+        let (page, p0, p1) = self.shape_drag?;
+        if p0.distance_to(p1) < 6.0 {
+            return None;
+        }
+        Some((
+            page,
+            build_drag_shape(
+                self.active_shape_kind,
+                p0,
+                p1,
+                PALETTE[self.active_color_index],
+                self.stroke_width_pt,
+                self.shape_fill_enabled,
+            ),
+        ))
+    }
+
+    /// Removes every lasso-selected stroke / shape / text as one undoable step.
+    pub(crate) fn delete_lasso_selection(&mut self) {
+        let Some(page_idx) = self.lasso.page_index else {
+            return;
+        };
+        if !self.lasso.has_selection() {
+            return;
+        }
+        let Some(doc_id) = self.active_doc_id else {
+            return;
+        };
+        let jp = self.workspace.journal_path(doc_id);
+        let Some(s) = self.sessions.get_mut(&doc_id) else {
+            return;
+        };
+        let Some(page) = s.doc.pages.get(page_idx) else {
+            return;
+        };
+        let (after_strokes, after_shapes, after_texts) = content_without_selection(&self.lasso, page);
+        let cmd = DocumentCommand::ReplacePageContent {
+            page_index: page_idx,
+            before_strokes: page.strokes.clone(),
+            after_strokes,
+            before_shapes: page.shapes.clone(),
+            after_shapes,
+            before_texts: page.texts.clone(),
+            after_texts,
+        };
+        s.history.execute(cmd, &mut s.doc, Some(&jp));
+        s.doc.modified_at = chrono::Utc::now();
+        self.lasso.clear();
+        self.dirty_canvas = true;
+    }
+
+    /// Commits a finished lasso move / resize drag into history as a single undo step.
+    pub(crate) fn commit_lasso_transform(&mut self) {
+        let Some(tf) = self.lasso_transform.take() else {
+            return;
+        };
+        if !tf.changed {
+            return;
+        }
+        let Some(doc_id) = self.active_doc_id else {
+            return;
+        };
+        let jp = self.workspace.journal_path(doc_id);
+        let Some(s) = self.sessions.get_mut(&doc_id) else {
+            return;
+        };
+        let Some(page) = s.doc.pages.get_mut(tf.page_index) else {
+            return;
+        };
+        let after_strokes = std::mem::replace(&mut page.strokes, tf.before_strokes.clone());
+        let after_shapes = std::mem::replace(&mut page.shapes, tf.before_shapes.clone());
+        let after_texts = std::mem::replace(&mut page.texts, tf.before_texts.clone());
+        s.history.execute(
+            DocumentCommand::ReplacePageContent {
+                page_index: tf.page_index,
+                before_strokes: tf.before_strokes,
+                after_strokes,
+                before_shapes: tf.before_shapes,
+                after_shapes,
+                before_texts: tf.before_texts,
+                after_texts,
+            },
+            &mut s.doc,
+            Some(&jp),
+        );
+        s.doc.modified_at = chrono::Utc::now();
+        self.dirty_canvas = true;
+    }
+
+    pub(crate) fn handle_pen(&mut self, kind_code: i32, sample: PenSample) -> bool {
+        self.last_pen_pressure = sample.pressure;
+        self.last_pen_tilt_x = sample.tilt_x;
+        self.last_pen_tilt_y = sample.tilt_y;
+        self.last_pen_hover = sample.hover;
+
+        // 3 = hover, 4 = leave: rendered as zero-cost GPU overlay in Flutter, no CPU canvas redraw.
+        if kind_code == 3 || kind_code == 4 {
+            return false;
+        }
+
+        let Some(doc_id) = self.active_doc_id else {
+            return false;
+        };
+        let Some(session) = self.sessions.get_mut(&doc_id) else {
+            return false;
+        };
+
+        if self.settings.pen.palm_rejection
+            && sample.kind == PointerKind::Touch
+            && self.stroke_builder.active.is_some()
+        {
+            return false;
+        }
+
+        let barrel_action = self.settings.pen.barrel_action;
+        if !sample.barrel_pressed || kind_code == 2 {
+            self.barrel_was_down = false;
+        }
+        if sample.barrel_pressed && !sample.eraser_inverted && barrel_action == PenButtonAction::ColorCycle {
+            if kind_code != 2 && !self.barrel_was_down {
+                self.barrel_was_down = true;
+                if self.stroke_builder.active.is_some() {
+                    self.finish_stroke();
+                }
+                self.active_color_index = (self.active_color_index + 1) % PALETTE.len();
+                self.status_message = "Switched ink color".to_string();
+            }
+            return false;
+        }
+
+        let effective_tool = if kind_code == 2 && (self.lasso.drawing || self.lasso_transform.is_some()) {
+            ToolKind::Lasso
+        } else if sample.eraser_inverted {
+            ToolKind::PartialEraser
+        } else if sample.barrel_pressed {
+            match barrel_action {
+                PenButtonAction::TemporaryEraser => ToolKind::PartialEraser,
+                PenButtonAction::TemporaryLasso => ToolKind::Lasso,
+                PenButtonAction::ColorCycle | PenButtonAction::None => self.active_tool,
+            }
+        } else {
+            self.active_tool
+        };
+
+        self.cursor = None;
+
+        if effective_tool == ToolKind::Hand {
+            match kind_code {
+                0 => self.last_drag_screen = Some(sample.pos),
+                1 => {
+                    if let Some(prev) = self.last_drag_screen {
+                        session.viewport.scroll_by(
+                            &session.doc.pages,
+                            prev.x - sample.pos.x,
+                            prev.y - sample.pos.y,
+                        );
+                        self.last_drag_screen = Some(sample.pos);
+                        self.request_visible_pdf_tiles();
+                    }
+                }
+                _ => self.last_drag_screen = None,
+            }
+            self.dirty_canvas = true;
+            return true;
+        }
+
+        // O(1) coordinate mapping during active stroke drag (PointerMove)
+        let mapped = if kind_code == 1
+            && let Some((cached_idx, xf)) = self.active_pen_xform
+        {
+            Some((cached_idx, xf.screen_to_page(sample.pos)))
+        } else if let Some((idx, pt, xf)) = session
+            .viewport
+            .hit_test_page_with_xform(&session.doc.pages, sample.pos)
+        {
+            if kind_code == 0 {
+                self.active_pen_xform = Some((idx, xf));
+            }
+            Some((idx, pt))
+        } else {
+            None
+        };
+
+        if kind_code == 2 {
+            self.active_pen_xform = None;
+        }
+
+        let Some((page_idx, mut page_pt)) = mapped else {
+            if kind_code == 2 {
+                self.shape_drag = None;
+                self.commit_lasso_transform();
+                self.finish_stroke();
+                self.dirty_canvas = true;
+                return true;
+            }
+            return false;
+        };
+
+        if self.ruler.visible && effective_tool.is_drawing_ink() {
+            page_pt = self.ruler.snap_point(page_pt, 16.0);
+        }
+
+        let jp = self.workspace.journal_path(doc_id);
+        let mut needs_redraw = false;
+        match effective_tool {
+            ToolKind::TapeTool => {
+                if kind_code == 0 {
+                    if let Some(page) = session.doc.pages.get(page_idx)
+                        && let Some(hit) = page.tapes.iter().find(|t| {
+                            page_pt.x >= t.rect_pt[0]
+                                && page_pt.x <= t.rect_pt[2]
+                                && page_pt.y >= t.rect_pt[1]
+                                && page_pt.y <= t.rect_pt[3]
+                        })
+                    {
+                        session.history.execute(
+                            DocumentCommand::ToggleTape {
+                                page_index: page_idx,
+                                tape_id: hit.id,
+                                new_revealed: !hit.revealed,
+                            },
+                            &mut session.doc,
+                            Some(&jp),
+                        );
+                    } else {
+                        session.history.execute(
+                            DocumentCommand::AddTape {
+                                page_index: page_idx,
+                                tape: TapeObject {
+                                    id: ObjectId::new(),
+                                    rect_pt: [
+                                        page_pt.x - 75.0,
+                                        page_pt.y - 16.0,
+                                        page_pt.x + 75.0,
+                                        page_pt.y + 16.0,
+                                    ],
+                                    color: PALETTE[self.active_color_index],
+                                    revealed: false,
+                                },
+                            },
+                            &mut session.doc,
+                            Some(&jp),
+                        );
+                    }
+                    needs_redraw = true;
+                }
+            }
+            ToolKind::LaserPointer => {
+                if kind_code == 0 || kind_code == 1 {
+                    let now_ms = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis() as u64);
+                    self.laser_trail.push(LaserTrailPoint {
+                        page_index: page_idx,
+                        pos: page_pt,
+                        created_ms: now_ms,
+                    });
+                    needs_redraw = true;
+                } else if kind_code == 2 {
+                    self.laser_trail.clear();
+                    needs_redraw = true;
+                }
+            }
+            ToolKind::PartialEraser | ToolKind::WholeEraser => {
+                if (kind_code == 0 || kind_code == 1)
+                    && let Some(page) = session.doc.pages.get(page_idx)
+                {
+                    let radius = 12.0;
+                    let candidates = page.spatial_index.query_rect(
+                        page_pt.x - radius,
+                        page_pt.y - radius,
+                        page_pt.x + radius,
+                        page_pt.y + radius,
+                    );
+                    let hit_shape_ids: Vec<ObjectId> = page
+                        .shapes
+                        .iter()
+                        .filter(|sh| eraser_hits_shape(page_pt, sh, radius))
+                        .map(|sh| sh.id)
+                        .collect();
+                    if !candidates.is_empty() || !hit_shape_ids.is_empty() {
+                        let before = page.strokes.clone();
+                        let mut after = Vec::with_capacity(before.len());
+                        let mut changed = false;
+                        for s in &before {
+                            if candidates.contains(&s.id) {
+                                if effective_tool == ToolKind::WholeEraser {
+                                    if s.points.iter().any(|pt| pt.pos().distance_to(page_pt) <= radius) {
+                                        changed = true;
+                                        continue;
+                                    }
+                                    after.push(s.clone());
+                                } else {
+                                    let (hit, parts) = erase_partial_stroke(s, page_pt, radius);
+                                    changed |= hit;
+                                    after.extend(parts);
+                                }
+                            } else {
+                                after.push(s.clone());
+                            }
+                        }
+                        if !hit_shape_ids.is_empty() {
+                            let before_shapes = page.shapes.clone();
+                            let after_shapes = before_shapes
+                                .iter()
+                                .filter(|s| !hit_shape_ids.contains(&s.id))
+                                .cloned()
+                                .collect();
+                            let texts = page.texts.clone();
+                            session.history.execute(
+                                DocumentCommand::ReplacePageContent {
+                                    page_index: page_idx,
+                                    before_strokes: before,
+                                    after_strokes: after,
+                                    before_shapes,
+                                    after_shapes,
+                                    before_texts: texts.clone(),
+                                    after_texts: texts,
+                                },
+                                &mut session.doc,
+                                Some(&jp),
+                            );
+                            if self
+                                .lasso
+                                .selected_shapes
+                                .iter()
+                                .any(|id| hit_shape_ids.contains(id))
+                            {
+                                self.lasso.clear();
+                            }
+                            needs_redraw = true;
+                        } else if changed {
+                            session.history.execute(
+                                DocumentCommand::ReplacePageStrokes {
+                                    page_index: page_idx,
+                                    before,
+                                    after,
+                                },
+                                &mut session.doc,
+                                Some(&jp),
+                            );
+                            needs_redraw = true;
+                        }
+                    }
+                }
+            }
+            ToolKind::Shape => match kind_code {
+                0 => {
+                    self.shape_drag = Some((page_idx, page_pt, page_pt));
+                    needs_redraw = true;
+                }
+                1 => {
+                    if let Some((drag_page, _, cur)) = self.shape_drag.as_mut()
+                        && *drag_page == page_idx
+                    {
+                        *cur = page_pt;
+                        needs_redraw = true;
+                    }
+                }
+                2 => {
+                    if let Some((drag_page, p0, p1)) = self.shape_drag.take() {
+                        let end = if drag_page == page_idx { page_pt } else { p1 };
+                        let shape = build_drag_shape(
+                            self.active_shape_kind,
+                            p0,
+                            end,
+                            PALETTE[self.active_color_index],
+                            self.stroke_width_pt,
+                            self.shape_fill_enabled,
+                        );
+                        session.history.execute(
+                            DocumentCommand::AddShape {
+                                page_index: drag_page,
+                                shape,
+                            },
+                            &mut session.doc,
+                            Some(&jp),
+                        );
+                        session.doc.modified_at = chrono::Utc::now();
+                        needs_redraw = true;
+                    }
+                }
+                _ => {}
+            },
+            ToolKind::Lasso => match kind_code {
+                0 => {
+                    let started = session
+                        .doc
+                        .pages
+                        .get(page_idx)
+                        .and_then(|page| begin_lasso_transform(&self.lasso, page, page_idx, page_pt));
+                    if let Some(tf) = started {
+                        self.lasso_transform = Some(tf);
+                    } else {
+                        self.lasso.clear();
+                        self.lasso.drawing = true;
+                        self.lasso.polygon.push(page_pt);
+                    }
+                    needs_redraw = true;
+                }
+                1 => {
+                    if let Some(tf) = self.lasso_transform.as_mut() {
+                        let tf_page = tf.page_index;
+                        if let Some(page) = session.doc.pages.get_mut(tf_page) {
+                            apply_lasso_transform(tf, &mut self.lasso, page, page_pt);
+                            session.doc.revisions.bump(tf_page);
+                        }
+                        needs_redraw = true;
+                    } else if self.lasso.drawing {
+                        self.lasso.polygon.push(page_pt);
+                        needs_redraw = true;
+                    }
+                }
+                2 => {
+                    if self.lasso_transform.is_some() {
+                        self.commit_lasso_transform();
+                        needs_redraw = true;
+                    } else if self.lasso.drawing {
+                        self.lasso.drawing = false;
+                        if let Some(page) = session.doc.pages.get(page_idx) {
+                            self.lasso.select_on_page(
+                                page_idx,
+                                &page.strokes,
+                                &page.spatial_index,
+                                &page.shapes,
+                                &page.texts,
+                            );
+                        }
+                        needs_redraw = true;
+                    }
+                }
+                _ => {}
+            },
+            _ => {
+                let color = PALETTE[self.active_color_index];
+                match kind_code {
+                    0 => {
+                        if self.stroke_builder.active.is_some() {
+                            self.finish_stroke();
+                        }
+                        self.stroke_builder.begin(
+                            page_idx,
+                            page_pt,
+                            &sample,
+                            effective_tool,
+                            color,
+                            self.stroke_width_pt,
+                            &self.settings.pen,
+                        );
+                    }
+                    1 => self.stroke_builder.push(page_pt, &sample, &self.settings.pen),
+                    2 => {
+                        self.finish_stroke();
+                        needs_redraw = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if needs_redraw {
+            self.dirty_canvas = true;
+        }
+        needs_redraw
+    }
+
+    pub(crate) fn finish_stroke(&mut self) {
+        let Some((page_idx, stroke)) = self.stroke_builder.finish() else {
+            return;
+        };
+        let Some(doc_id) = self.active_doc_id else {
+            return;
+        };
+        let Some(session) = self.sessions.get_mut(&doc_id) else {
+            return;
+        };
+        let jp = self.workspace.journal_path(doc_id);
+        if matches!(stroke.tool, ToolKind::Shape | ToolKind::SmartShape)
+            && let Some(shape) = recognize_smart_shape(&stroke)
+        {
+            session.history.execute(
+                DocumentCommand::AddShape {
+                    page_index: page_idx,
+                    shape,
+                },
+                &mut session.doc,
+                Some(&jp),
+            );
+        } else {
+            session.history.execute(
+                DocumentCommand::AddStroke {
+                    page_index: page_idx,
+                    stroke,
+                },
+                &mut session.doc,
+                Some(&jp),
+            );
+        }
+        session.doc.modified_at = chrono::Utc::now();
+        self.dirty_canvas = true;
+    }
+}

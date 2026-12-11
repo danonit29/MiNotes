@@ -1,0 +1,259 @@
+part of '../editor_screen.dart';
+
+class _CanvasScenePainter extends CustomPainter {
+  final ui.Image? image;
+  final double devicePixelRatio;
+  _CanvasScenePainter({required this.image, required this.devicePixelRatio});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (image != null) {
+      final exact1to1 = image!.width == (size.width * devicePixelRatio).round() &&
+          image!.height == (size.height * devicePixelRatio).round();
+      final src = Rect.fromLTWH(
+        0,
+        0,
+        image!.width.toDouble(),
+        image!.height.toDouble(),
+      );
+      canvas.drawImageRect(
+        image!,
+        src,
+        Offset.zero & size,
+        Paint()..filterQuality = exact1to1 ? FilterQuality.none : FilterQuality.low,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CanvasScenePainter oldDelegate) =>
+      oldDelegate.image != image || oldDelegate.devicePixelRatio != devicePixelRatio;
+}
+
+class _LiveOverlayPainter extends CustomPainter {
+  final LivePreviewStroke? liveStroke;
+  final List<LivePreviewStroke> pendingStrokes;
+  final Offset? hoverPos;
+  final double hoverRadius;
+  final bool isEraser;
+  final bool isLaser;
+  final int version;
+
+  _LiveOverlayPainter({
+    required this.liveStroke,
+    required this.pendingStrokes,
+    required this.hoverPos,
+    required this.hoverRadius,
+    required this.isEraser,
+    required this.isLaser,
+    required this.version,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final pending in pendingStrokes) {
+      _paintStroke(canvas, pending);
+    }
+    if (liveStroke != null && liveStroke!.pointCount >= 1) {
+      _paintStroke(canvas, liveStroke!);
+    }
+
+    if (hoverPos != null) {
+      final ringColor = isEraser
+          ? const Color(0xFFD33240)
+          : (isLaser ? const Color(0xFFEF4444) : const Color(0xFF5A5F6E));
+      canvas.drawCircle(
+        hoverPos!,
+        hoverRadius,
+        Paint()
+          ..color = ringColor.withValues(alpha: 0.72)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4,
+      );
+    }
+  }
+
+  void _paintStroke(Canvas canvas, LivePreviewStroke stroke) {
+    if (stroke.pointCount < 1) return;
+    final pts = stroke.modeledPoints;
+    if (pts != null && pts.length >= 3) {
+      if (stroke.isHighlighter) {
+        final path = Path()..moveTo(pts[0], pts[1]);
+        for (var i = 3; i + 2 < pts.length; i += 3) {
+          path.lineTo(pts[i], pts[i + 1]);
+        }
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = stroke.color.withValues(alpha: 0.35)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = pts[2]
+            ..strokeCap = StrokeCap.square
+            ..strokeJoin = StrokeJoin.round,
+        );
+      } else if (pts.length < 6) {
+        canvas.drawCircle(
+          Offset(pts[0], pts[1]),
+          pts[2] * 0.5,
+          Paint()
+            ..color = stroke.color
+            ..style = PaintingStyle.fill,
+        );
+      } else {
+        // Render smooth variable-width quads via GPU ui.Vertices (zero CPU Path tessellation)
+        var vertices = stroke.cachedVertices;
+        if (vertices == null) {
+          final n = pts.length ~/ 3;
+          final maxFloats = (n - 1) * 12 + n * 18;
+          final raw = Float32List(maxFloats);
+          var ptr = 0;
+
+          var prevX = pts[0];
+          var prevY = pts[1];
+          var prevR = math.max(0.25, pts[2] * 0.5);
+          var prevPosX = prevX;
+          var prevPosY = prevY;
+          var prevNegX = prevX;
+          var prevNegY = prevY;
+          var hasPrevEdge = false;
+
+          for (var i = 1; i < n; i++) {
+            final idx = i * 3;
+            final x = pts[idx];
+            final y = pts[idx + 1];
+            final r = math.max(0.25, pts[idx + 2] * 0.5);
+            final dx = x - prevX;
+            final dy = y - prevY;
+            final len = math.sqrt(dx * dx + dy * dy);
+            if (len < 0.15 && i < n - 1) {
+              continue;
+            }
+            if (len < 1e-3) {
+              continue;
+            }
+            final nx = -dy / len;
+            final ny = dx / len;
+
+            final p0PosX = prevX + nx * prevR;
+            final p0PosY = prevY + ny * prevR;
+            final p0NegX = prevX - nx * prevR;
+            final p0NegY = prevY - ny * prevR;
+
+            final p1PosX = x + nx * r;
+            final p1PosY = y + ny * r;
+            final p1NegX = x - nx * r;
+            final p1NegY = y - ny * r;
+
+            if (hasPrevEdge) {
+              raw[ptr++] = prevX;
+              raw[ptr++] = prevY;
+              raw[ptr++] = prevPosX;
+              raw[ptr++] = prevPosY;
+              raw[ptr++] = p0PosX;
+              raw[ptr++] = p0PosY;
+
+              raw[ptr++] = prevX;
+              raw[ptr++] = prevY;
+              raw[ptr++] = p0NegX;
+              raw[ptr++] = p0NegY;
+              raw[ptr++] = prevNegX;
+              raw[ptr++] = prevNegY;
+            }
+
+            raw[ptr++] = p0PosX;
+            raw[ptr++] = p0PosY;
+            raw[ptr++] = p1PosX;
+            raw[ptr++] = p1PosY;
+            raw[ptr++] = p1NegX;
+            raw[ptr++] = p1NegY;
+
+            raw[ptr++] = p0PosX;
+            raw[ptr++] = p0PosY;
+            raw[ptr++] = p1NegX;
+            raw[ptr++] = p1NegY;
+            raw[ptr++] = p0NegX;
+            raw[ptr++] = p0NegY;
+
+            prevX = x;
+            prevY = y;
+            prevR = r;
+            prevPosX = p1PosX;
+            prevPosY = p1PosY;
+            prevNegX = p1NegX;
+            prevNegY = p1NegY;
+            hasPrevEdge = true;
+          }
+
+          if (ptr >= 6) {
+            vertices = ui.Vertices.raw(
+              ui.VertexMode.triangles,
+              Float32List.sublistView(raw, 0, ptr),
+            );
+            stroke.cachedVertices = vertices;
+          }
+        }
+
+        final fillPaint = Paint()
+          ..color = stroke.color
+          ..style = PaintingStyle.fill
+          ..isAntiAlias = true;
+        if (vertices != null) {
+          canvas.drawVertices(vertices, BlendMode.srcOver, fillPaint);
+        }
+        canvas.drawCircle(Offset(pts[0], pts[1]), math.max(0.25, pts[2] * 0.5), fillPaint);
+        final lastIdx = (pts.length ~/ 3 - 1) * 3;
+        canvas.drawCircle(
+          Offset(pts[lastIdx], pts[lastIdx + 1]),
+          math.max(0.25, pts[lastIdx + 2] * 0.5),
+          fillPaint,
+        );
+      }
+    } else {
+      final paint = Paint()
+        ..color = stroke.isHighlighter
+            ? stroke.color.withValues(alpha: 0.35)
+            : stroke.color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke.width
+        ..strokeCap = stroke.isHighlighter ? StrokeCap.square : StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      canvas.drawPath(stroke.path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LiveOverlayPainter oldDelegate) =>
+      oldDelegate.version != version;
+}
+
+class _StrokePreviewWavePainter extends CustomPainter {
+  final Color color;
+  final double width;
+  _StrokePreviewWavePainter(this.color, this.width);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, size.height * 0.65)
+      ..cubicTo(
+        size.width * 0.30,
+        0,
+        size.width * 0.65,
+        size.height,
+        size.width,
+        size.height * 0.35,
+      );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (width * 0.55).clamp(1.2, 4.2)
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _StrokePreviewWavePainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.width != width;
+}

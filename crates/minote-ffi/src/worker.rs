@@ -1,0 +1,161 @@
+//! Background canvas compositor worker thread so UI frames never block on software rendering.
+
+use std::sync::{Arc, Condvar, Mutex};
+
+use minote_core::ColorRgba;
+use minote_engine::{LaserTrailPoint, LassoState, NoteDocument, RulerState, ShapeObject, ViewportEngine};
+use minote_graphics::{CanvasRenderInput, StaticPageCache, render_canvas_cached_into};
+use minote_pdf::SearchHit;
+use minote_storage::LruTileCache;
+
+pub(crate) struct RenderJob {
+    pub generation: u64,
+    pub doc: NoteDocument,
+    pub doc_key: String,
+    pub viewport: ViewportEngine,
+    pub laser_trail: Vec<LaserTrailPoint>,
+    pub lasso: LassoState,
+    pub ruler: RulerState,
+    pub search_hits: Vec<SearchHit>,
+    pub canvas_bg: ColorRgba,
+    pub dpi_scale: f32,
+    pub pdf_epoch: u64,
+    pub live_shape: Option<(usize, ShapeObject)>,
+}
+
+pub(crate) struct RenderedFrameResult {
+    pub generation: u64,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+struct PendingRenderQueue {
+    job: Option<RenderJob>,
+    shutdown: bool,
+}
+
+pub(crate) struct FrameRenderWorker {
+    pending: Arc<(Mutex<PendingRenderQueue>, Condvar)>,
+    ready: Arc<Mutex<Option<RenderedFrameResult>>>,
+    next_generation: u64,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl FrameRenderWorker {
+    pub fn new(tile_cache: Arc<Mutex<LruTileCache>>) -> Self {
+        let pending = Arc::new((
+            Mutex::new(PendingRenderQueue {
+                job: None,
+                shutdown: false,
+            }),
+            Condvar::new(),
+        ));
+        let ready = Arc::new(Mutex::new(None::<RenderedFrameResult>));
+        let pending_bg = pending.clone();
+        let ready_bg = ready.clone();
+
+        let handle = std::thread::Builder::new()
+            .name("minote-render-worker".to_string())
+            .spawn(move || {
+                let mut page_cache = StaticPageCache::new(16);
+                let mut out_rgba = Vec::new();
+                loop {
+                    let job = {
+                        let (lock, cvar) = &*pending_bg;
+                        let mut guard = match lock.lock() {
+                            Ok(g) => g,
+                            Err(_) => break,
+                        };
+                        while guard.job.is_none() && !guard.shutdown {
+                            guard = match cvar.wait(guard) {
+                                Ok(g) => g,
+                                Err(_) => return,
+                            };
+                        }
+                        if guard.shutdown && guard.job.is_none() {
+                            break;
+                        }
+                        guard.job.take()
+                    };
+
+                    let Some(job) = job else {
+                        continue;
+                    };
+                    let Ok(mut cache_guard) = tile_cache.lock() else {
+                        continue;
+                    };
+                    let mut input = CanvasRenderInput {
+                        doc: &job.doc,
+                        doc_key: &job.doc_key,
+                        viewport: &job.viewport,
+                        tile_cache: &mut cache_guard,
+                        live_stroke: None,
+                        laser_trail: &job.laser_trail,
+                        lasso: &job.lasso,
+                        ruler: &job.ruler,
+                        search_hits: &job.search_hits,
+                        cursor: None,
+                        canvas_bg: job.canvas_bg,
+                        dpi_scale: job.dpi_scale,
+                        pdf_epoch: job.pdf_epoch,
+                        live_shape: job.live_shape.clone(),
+                    };
+                    let (width, height) =
+                        render_canvas_cached_into(&mut input, &mut page_cache, &mut out_rgba, true);
+                    drop(cache_guard);
+
+                    if let Ok(mut rg) = ready_bg.lock() {
+                        let rgba = std::mem::take(&mut out_rgba);
+                        if let Some(prev) = rg.take() {
+                            out_rgba = prev.rgba;
+                            out_rgba.clear();
+                        }
+                        *rg = Some(RenderedFrameResult {
+                            generation: job.generation,
+                            width,
+                            height,
+                            rgba,
+                        });
+                    }
+                }
+            })
+            .ok();
+
+        Self {
+            pending,
+            ready,
+            next_generation: 1,
+            handle,
+        }
+    }
+
+    pub fn submit(&mut self, mut job: RenderJob) -> u64 {
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.saturating_add(1);
+        job.generation = generation;
+        let (lock, cvar) = &*self.pending;
+        if let Ok(mut guard) = lock.lock() {
+            guard.job = Some(job);
+            cvar.notify_one();
+        }
+        generation
+    }
+
+    pub fn take_ready(&self) -> Option<RenderedFrameResult> {
+        self.ready.lock().ok().and_then(|mut g| g.take())
+    }
+}
+
+impl Drop for FrameRenderWorker {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.pending;
+        if let Ok(mut guard) = lock.lock() {
+            guard.shutdown = true;
+            cvar.notify_all();
+        }
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
