@@ -1,6 +1,6 @@
 pub mod cache;
 pub mod compositor;
-pub mod ink_draw;
+pub mod draw;
 pub mod paper;
 pub mod text_draw;
 

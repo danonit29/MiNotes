@@ -12,7 +12,7 @@ use minote_pdf::{SearchHit, Tile};
 use minote_storage::{CachedTileKey, LruTileCache};
 
 use crate::cache::{CachedPageEntry, PageCacheKey, StaticPageCache, compute_base_content_hash, stroke_sig};
-use crate::ink_draw::{
+use crate::draw::{
     draw_laser_trail, draw_lasso_polygon, draw_live_stroke, draw_overlay_cursor, draw_page_objects,
     draw_ruler, draw_selection_box, draw_shape_object, draw_strokes_layered, draw_vector_stroke,
 };

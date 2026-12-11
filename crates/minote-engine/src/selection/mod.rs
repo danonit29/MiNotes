@@ -1,0 +1,108 @@
+//! Spatial index, lasso selection/transforms, and partial stroke eraser.
+
+mod eraser;
+mod lasso;
+mod spatial_index;
+
+pub use eraser::erase_partial_stroke;
+pub use lasso::{
+    LassoState, normalized_rect, point_hits_shape, point_in_polygon, recolor_strokes,
+    scale_shapes_in_box, scale_strokes_anisotropic, scale_rotate_strokes, scale_texts_in_box,
+    translate_shapes, translate_strokes, translate_texts,
+};
+pub use spatial_index::{IndexedStroke, StrokeSpatialIndex};
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use minote_core::{ColorRgba, ObjectId, PagePoint, StrokeId};
+    use crate::document::{ShapeKind, ShapeObject};
+    use crate::ink::{Stroke, StrokePoint};
+    use minote_core::ToolKind;
+
+    #[test]
+    fn partial_eraser_splits_stroke_and_updates_rtree() {
+        let pts: Vec<StrokePoint> = (0..10)
+            .map(|i| StrokePoint {
+                x: i as f32 * 10.0,
+                y: 50.0,
+                pressure: 0.7,
+                tilt_x: 0.0,
+                tilt_y: 0.0,
+                dt_ms: i as u16 * 5,
+            })
+            .collect();
+        let s = Stroke::new(
+            StrokeId::new(),
+            ToolKind::BallpointPen,
+            ColorRgba::BLACK,
+            2.0,
+            pts,
+        );
+        let (changed, parts) = erase_partial_stroke(&s, PagePoint::new(45.0, 50.0), 12.0);
+        assert!(changed);
+        assert_eq!(parts.len(), 2);
+
+        let idx = StrokeSpatialIndex::build(&parts);
+        assert_eq!(idx.query_rect(0.0, 40.0, 35.0, 60.0).len(), 1);
+    }
+
+    fn mk_shape(kind: ShapeKind, rect: [f32; 4]) -> ShapeObject {
+        ShapeObject {
+            id: ObjectId::new(),
+            kind,
+            rect_pt: rect,
+            color: ColorRgba::BLACK,
+            stroke_width_pt: 2.0,
+            fill_color: None,
+        }
+    }
+
+    #[test]
+    fn lasso_taps_selects_and_transforms_shapes() {
+        let axes = mk_shape(ShapeKind::CoordSystem2D, [100.0, 100.0, 300.0, 260.0]);
+        let grid = mk_shape(ShapeKind::Grid, [400.0, 100.0, 520.0, 200.0]);
+        let rect = mk_shape(ShapeKind::Rectangle, [100.0, 400.0, 200.0, 460.0]);
+        assert!(point_hits_shape(PagePoint::new(200.0, 100.0), &axes, 8.0));
+        assert!(!point_hits_shape(PagePoint::new(150.0, 130.0), &axes, 8.0));
+        assert!(point_hits_shape(PagePoint::new(450.0, 150.0), &grid, 8.0));
+        assert!(!point_hits_shape(PagePoint::new(150.0, 430.0), &rect, 8.0));
+        assert!(point_hits_shape(PagePoint::new(100.0, 430.0), &rect, 8.0));
+
+        let mut shapes = vec![axes.clone(), grid.clone(), rect.clone()];
+        let idx = StrokeSpatialIndex::default();
+        let mut lasso = LassoState {
+            polygon: vec![PagePoint::new(200.0, 101.0)],
+            ..Default::default()
+        };
+        lasso.select_on_page(2, &[], &idx, &shapes, &[]);
+        assert_eq!(lasso.selected_shapes, vec![axes.id]);
+        assert_eq!(lasso.page_index, Some(2));
+        assert_eq!(lasso.selected_bounds, Some([100.0, 100.0, 300.0, 260.0]));
+
+        translate_shapes(&mut shapes, &lasso.selected_shapes, 10.0, -5.0);
+        assert_eq!(shapes[0].rect_pt, [110.0, 95.0, 310.0, 255.0]);
+        scale_shapes_in_box(
+            &mut shapes,
+            &lasso.selected_shapes,
+            PagePoint::new(110.0, 95.0),
+            2.0,
+            0.5,
+        );
+        assert_eq!(shapes[0].rect_pt, [110.0, 95.0, 510.0, 175.0]);
+        assert_eq!(shapes[1].rect_pt, grid.rect_pt);
+
+        let mut region = LassoState {
+            polygon: vec![
+                PagePoint::new(80.0, 380.0),
+                PagePoint::new(260.0, 380.0),
+                PagePoint::new(260.0, 480.0),
+                PagePoint::new(80.0, 480.0),
+            ],
+            ..Default::default()
+        };
+        region.select_on_page(0, &[], &idx, &shapes, &[]);
+        assert_eq!(region.selected_shapes, vec![rect.id]);
+        region.clear();
+        assert!(!region.has_selection());
+    }
+}

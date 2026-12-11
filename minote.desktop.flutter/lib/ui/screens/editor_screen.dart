@@ -1,4 +1,4 @@
-﻿import 'dart:math' as math;
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -16,6 +16,7 @@ import '../widgets/window_chrome.dart';
 
 part 'editor/editor_painters.dart';
 part 'editor/editor_drawer.dart';
+part 'editor/editor_toolbar_items.dart';
 part 'editor/editor_flyouts.dart';
 
 class EditorScreen extends StatefulWidget {
