@@ -215,6 +215,7 @@ MiNoteData/
    - Khi tách một file lớn hoặc mở rộng tính năng mới thành **từ 2 file trở lên cùng một nhóm chức năng**, **bắt buộc đưa vào thư mục con đặt tên theo tính năng đó** (ví dụ: `draw/` cho `stroke_draw.rs`, `shape_draw.rs`, `overlay_draw.rs`; `selection/` cho `lasso.rs`, `eraser.rs`, `spatial_index.rs`; `bridge/`, `input/`, `commands/` trong `minote-ffi`; `edit/`, `export/` trong `minote-pdf`; hoặc `editor/`, `library/` trong Flutter `screens/`).
    - **Tránh tạo folder 1 file (anti-over-nesting):** Nếu phần tách ra chỉ là **1 file đơn lẻ** (ví dụ `ruler.rs`, `sample_doc.rs`) thì đặt phẳng tại thư mục hiện tại với tên file phản ánh rõ tính năng; chỉ gom vào thư mục con khi có file thứ 2 cùng nhóm hoặc số file cùng cấp vượt **`6–7` file**.
    - Một thư mục (`src/`, `screens/`, `widgets/`) chỉ nên giữ khoảng **3–6 file phẳng**.
+   - **Mở rộng tính năng mới:** Khi thêm tính năng độc lập, **cho phép và khuyến khích tạo file con hoặc thư mục con mới** (ví dụ `audio/`, `ocr/` nếu ≥ 2 file; hoặc thêm file phẳng vào nhóm phù hợp nếu chỉ 1 file) thay vì nhồi vào file cũ; không chẻ vụn thành nhiều file 20–30 dòng và phải đặt đúng tầng crate trong đồ thị phụ thuộc (`L0 ➔ L6`).
 
 3. **Nguyên tắc Tách Sạch (Giữ nguyên API & Đồ thị phụ thuộc)**:
    - Tuyệt đối không tạo vòng lặp phụ thuộc giữa 7 crates (`L0` ➔ `L6`).
