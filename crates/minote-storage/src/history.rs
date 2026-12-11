@@ -6,9 +6,7 @@ use std::sync::{OnceLock, mpsc};
 use serde::{Deserialize, Serialize};
 
 use minote_core::{MiNoteError, Result, StrokeId};
-use minote_engine::{
-    NoteDocument, Page, ShapeObject, Stroke, TapeObject, TextObject,
-};
+use minote_engine::{NoteDocument, Page, ShapeObject, Stroke, TapeObject, TextObject};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum DocumentCommand {
@@ -54,6 +52,16 @@ pub enum DocumentCommand {
         page_index: usize,
         old_deg: u16,
         new_deg: u16,
+    },
+    /// Atomic edit of strokes + shapes + texts on one page (lasso move/resize/delete, shape erase).
+    ReplacePageContent {
+        page_index: usize,
+        before_strokes: Vec<Stroke>,
+        after_strokes: Vec<Stroke>,
+        before_shapes: Vec<ShapeObject>,
+        after_shapes: Vec<ShapeObject>,
+        before_texts: Vec<TextObject>,
+        after_texts: Vec<TextObject>,
     },
 }
 
@@ -125,15 +133,27 @@ impl DocumentCommand {
                 }
             }
             Self::RotatePdfPage {
-                page_index,
-                new_deg,
-                ..
+                page_index, new_deg, ..
             } => {
                 if let Some(p) = doc.pages.get_mut(*page_index)
-                    && let minote_engine::PageBackground::PdfPage { rotation_deg, .. } =
-                        &mut p.background
+                    && let minote_engine::PageBackground::PdfPage { rotation_deg, .. } = &mut p.background
                 {
                     *rotation_deg = *new_deg;
+                    doc.revisions.bump(*page_index);
+                }
+            }
+            Self::ReplacePageContent {
+                page_index,
+                after_strokes,
+                after_shapes,
+                after_texts,
+                ..
+            } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    p.strokes = after_strokes.clone();
+                    p.shapes = after_shapes.clone();
+                    p.texts = after_texts.clone();
+                    p.rebuild_spatial_index();
                     doc.revisions.bump(*page_index);
                 }
             }
@@ -207,15 +227,27 @@ impl DocumentCommand {
                 doc.revisions.bump_all();
             }
             Self::RotatePdfPage {
-                page_index,
-                old_deg,
-                ..
+                page_index, old_deg, ..
             } => {
                 if let Some(p) = doc.pages.get_mut(*page_index)
-                    && let minote_engine::PageBackground::PdfPage { rotation_deg, .. } =
-                        &mut p.background
+                    && let minote_engine::PageBackground::PdfPage { rotation_deg, .. } = &mut p.background
                 {
                     *rotation_deg = *old_deg;
+                    doc.revisions.bump(*page_index);
+                }
+            }
+            Self::ReplacePageContent {
+                page_index,
+                before_strokes,
+                before_shapes,
+                before_texts,
+                ..
+            } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    p.strokes = before_strokes.clone();
+                    p.shapes = before_shapes.clone();
+                    p.texts = before_texts.clone();
+                    p.rebuild_spatial_index();
                     doc.revisions.bump(*page_index);
                 }
             }
@@ -274,10 +306,7 @@ impl OperationJournal {
             fs::create_dir_all(parent)?;
         }
         let line = serde_json::to_string(cmd).map_err(|e| MiNoteError::Serde(e.to_string()))?;
-        let mut f = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(journal_path)?;
+        let mut f = OpenOptions::new().create(true).append(true).open(journal_path)?;
         writeln!(f, "{line}")?;
         f.flush()?;
         Ok(())
@@ -340,12 +369,7 @@ impl HistoryManager {
         !self.redo_stack.is_empty()
     }
 
-    pub fn execute(
-        &mut self,
-        cmd: DocumentCommand,
-        doc: &mut NoteDocument,
-        journal_path: Option<&Path>,
-    ) {
+    pub fn execute(&mut self, cmd: DocumentCommand, doc: &mut NoteDocument, journal_path: Option<&Path>) {
         cmd.apply(doc);
         if let Some(jp) = journal_path {
             let _ = OperationJournal::append(jp, &cmd);

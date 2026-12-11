@@ -47,6 +47,8 @@ pub struct CanvasRenderInput<'a> {
     pub canvas_bg: ColorRgba,
     pub dpi_scale: f32,
     pub pdf_epoch: u64,
+    /// In-progress drag-to-size shape preview (page index + shape).
+    pub live_shape: Option<(usize, ShapeObject)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -126,6 +128,16 @@ fn fnv1a_mix(mut h: u64, val: u64) -> u64 {
     h.wrapping_mul(1_099_511_628_211)
 }
 
+/// Per-stroke signature (id + bounding box) so moved/resized strokes invalidate the incremental page cache.
+fn stroke_sig(s: &Stroke) -> u128 {
+    let id = s.id.0.as_u128();
+    let mut h = fnv1a_mix(14_695_981_039_346_656_037, (id as u64) ^ ((id >> 64) as u64));
+    for v in s.bbox {
+        h = fnv1a_mix(h, u64::from(v.to_bits()));
+    }
+    (id & !u128::from(u64::MAX)) | u128::from(h)
+}
+
 fn compute_base_content_hash(
     page: &Page,
     lasso: &LassoState,
@@ -140,11 +152,27 @@ fn compute_base_content_hash(
     h = fnv1a_mix(h, page.shapes.len() as u64);
     for sh in &page.shapes {
         h = fnv1a_mix(h, sh.id.0.as_u128() as u64);
+        h = fnv1a_mix(h, sh.kind as u64);
+        h = fnv1a_mix(h, u64::from(sh.stroke_width_pt.to_bits()));
+        for v in sh.rect_pt {
+            h = fnv1a_mix(h, u64::from(v.to_bits()));
+        }
     }
     h = fnv1a_mix(h, page.texts.len() as u64);
     for tx in &page.texts {
         h = fnv1a_mix(h, tx.id.0.as_u128() as u64);
         h = fnv1a_mix(h, tx.text.len() as u64);
+        for v in tx.rect_pt {
+            h = fnv1a_mix(h, u64::from(v.to_bits()));
+        }
+    }
+    h = fnv1a_mix(h, lasso.selected_shapes.len() as u64);
+    for id in &lasso.selected_shapes {
+        h = fnv1a_mix(h, id.0.as_u128() as u64);
+    }
+    h = fnv1a_mix(h, lasso.selected_texts.len() as u64);
+    for id in &lasso.selected_texts {
+        h = fnv1a_mix(h, id.0.as_u128() as u64);
     }
     h = fnv1a_mix(h, page.tapes.len() as u64);
     for tp in &page.tapes {
@@ -262,7 +290,7 @@ pub fn render_canvas_cached_into(
                     .stroke_ids
                     .iter()
                     .zip(&page.strokes)
-                    .all(|(id, s)| *id == s.id.0.as_u128())
+                    .all(|(id, s)| *id == stroke_sig(s))
                 && !page.strokes[cached.stroke_ids.len()..]
                     .iter()
                     .any(|s| s.tool == ToolKind::Highlighter)
@@ -270,7 +298,7 @@ pub fn render_canvas_cached_into(
                 for stroke in &page.strokes[cached.stroke_ids.len()..] {
                     let selected = input.lasso.selected_strokes.contains(&stroke.id);
                     draw_vector_stroke(&mut cached.pixmap, stroke, &local_xf, selected);
-                    cached.stroke_ids.push(stroke.id.0.as_u128());
+                    cached.stroke_ids.push(stroke_sig(stroke));
                 }
                 let paint = PixmapPaint {
                     opacity: 1.0,
@@ -298,7 +326,7 @@ pub fn render_canvas_cached_into(
                     input.tile_cache,
                     input.search_hits,
                 );
-                draw_page_objects(&mut page_pm, page, &local_xf);
+                draw_page_objects(&mut page_pm, page, &local_xf, input.lasso);
                 draw_strokes_layered(
                     &mut page_pm,
                     &page.strokes,
@@ -306,8 +334,7 @@ pub fn render_canvas_cached_into(
                     &input.lasso.selected_strokes,
                     None,
                 );
-                let stroke_ids: Vec<u128> =
-                    page.strokes.iter().map(|s| s.id.0.as_u128()).collect();
+                let stroke_ids: Vec<u128> = page.strokes.iter().map(stroke_sig).collect();
 
                 let paint = PixmapPaint {
                     opacity: 1.0,
@@ -331,13 +358,18 @@ pub fn render_canvas_cached_into(
         {
             draw_live_stroke(&mut pixmap, live, &xf);
         }
+        if let Some((sh_page, sh)) = &input.live_shape
+            && *sh_page == p.page_index
+        {
+            draw_shape_object(&mut pixmap, sh, &xf);
+        }
         draw_laser_trail(&mut pixmap, p.page_index, input.laser_trail, &xf);
 
         if input.lasso.drawing && !input.lasso.polygon.is_empty() {
             draw_lasso_polygon(&mut pixmap, &input.lasso.polygon, &xf);
         }
         if let Some(sb) = input.lasso.selected_bounds
-            && p.page_index == input.viewport.current_page
+            && p.page_index == input.lasso.page_index.unwrap_or(input.viewport.current_page)
         {
             draw_selection_box(&mut pixmap, sb, &xf);
         }
@@ -415,7 +447,7 @@ pub fn render_thumbnail(
     };
     pixmap.fill(Color::from_rgba8(245, 245, 248, 255));
     draw_page_background_and_pdf(&mut pixmap, page, &xf, doc_key, reading_preset, tile_cache, &[]);
-    draw_page_objects(&mut pixmap, page, &xf);
+    draw_page_objects(&mut pixmap, page, &xf, &LassoState::default());
     draw_strokes_layered(&mut pixmap, &page.strokes, &xf, &[], None);
     pixmap.take()
 }
@@ -441,7 +473,7 @@ fn render_infinite_board_page(
         pixmap.fill(Color::WHITE);
     }
 
-    draw_page_objects(pixmap, page, xf);
+    draw_page_objects(pixmap, page, xf, lasso);
 
     // Spatial culling via R-Tree so infinite boards with thousands of strokes stay 60-144 FPS.
     let tl = xf.screen_to_page(ScreenPoint { x: 0.0, y: 0.0 });
@@ -870,11 +902,17 @@ fn draw_paper_pattern(
     }
 }
 
-fn draw_page_objects(pixmap: &mut Pixmap, page: &Page, xf: &PageTransform) {
+fn draw_page_objects(pixmap: &mut Pixmap, page: &Page, xf: &PageTransform, lasso: &LassoState) {
     for shape in &page.shapes {
+        if lasso.selected_shapes.contains(&shape.id) {
+            draw_object_highlight(pixmap, shape.rect_pt, xf);
+        }
         draw_shape_object(pixmap, shape, xf);
     }
     for text in &page.texts {
+        if lasso.selected_texts.contains(&text.id) {
+            draw_object_highlight(pixmap, text.rect_pt, xf);
+        }
         let s0 = xf.page_to_screen(PagePoint::new(text.rect_pt[0], text.rect_pt[1]));
         let s1 = xf.page_to_screen(PagePoint::new(text.rect_pt[2], text.rect_pt[3]));
         let w = (s1.x - s0.x).abs().max(40.0);
@@ -1143,11 +1181,13 @@ fn draw_pencil_textured_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &PageTr
                 h = h.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 let ang = ((h & 0xFF) as f32 / 255.0) * std::f32::consts::TAU;
                 let dist = (((h >> 8) & 0xFF) as f32 / 255.0).sqrt() * r;
-                let grain_r = (0.45 + (((h >> 16) & 0x3F) as f32 / 63.0) * 0.55) * (r * 0.42).clamp(0.45, 1.35);
+                let grain_r =
+                    (0.45 + (((h >> 16) & 0x3F) as f32 / 63.0) * 0.55) * (r * 0.42).clamp(0.45, 1.35);
                 let gx = sx + ang.cos() * dist;
                 let gy = sy + ang.sin() * dist;
                 let bucket = (h >> 24) % 3;
-                if let Some(rect) = Rect::from_xywh(gx - grain_r, gy - grain_r, grain_r * 2.0, grain_r * 2.0) {
+                if let Some(rect) = Rect::from_xywh(gx - grain_r, gy - grain_r, grain_r * 2.0, grain_r * 2.0)
+                {
                     match bucket {
                         0 => pb_light.push_oval(rect),
                         1 => pb_mid.push_oval(rect),
@@ -1163,7 +1203,12 @@ fn draw_pencil_textured_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &PageTr
         if let Some(path) = pb.finish() {
             let mut p = Paint::default();
             let a = (base_a * mult).round().clamp(20.0, 235.0) as u8;
-            p.set_color(Color::from_rgba8(stroke.color.r, stroke.color.g, stroke.color.b, a));
+            p.set_color(Color::from_rgba8(
+                stroke.color.r,
+                stroke.color.g,
+                stroke.color.b,
+                a,
+            ));
             p.anti_alias = true;
             pixmap.fill_path(&path, &p, FillRule::Winding, Transform::identity(), None);
         }
@@ -1408,6 +1453,22 @@ fn draw_lasso_polygon(pixmap: &mut Pixmap, poly: &[PagePoint], xf: &PageTransfor
     }
 }
 
+fn draw_object_highlight(pixmap: &mut Pixmap, rect_pt: [f32; 4], xf: &PageTransform) {
+    let p0 = xf.page_to_screen(PagePoint::new(rect_pt[0], rect_pt[1]));
+    let p1 = xf.page_to_screen(PagePoint::new(rect_pt[2], rect_pt[3]));
+    let pad = 3.0;
+    let x = p0.x.min(p1.x) - pad;
+    let y = p0.y.min(p1.y) - pad;
+    let w = (p1.x - p0.x).abs() + pad * 2.0;
+    let h = (p1.y - p0.y).abs() + pad * 2.0;
+    if let Some(r) = Rect::from_xywh(x, y, w.max(8.0), h.max(8.0)) {
+        let mut paint = Paint::default();
+        paint.set_color(Color::from_rgba8(211, 50, 64, 32));
+        paint.anti_alias = true;
+        pixmap.fill_rect(r, &paint, Transform::identity(), None);
+    }
+}
+
 fn draw_selection_box(pixmap: &mut Pixmap, sb: [f32; 4], xf: &PageTransform) {
     let p0 = xf.page_to_screen(PagePoint::new(sb[0], sb[1]));
     let p1 = xf.page_to_screen(PagePoint::new(sb[2], sb[3]));
@@ -1427,6 +1488,24 @@ fn draw_selection_box(pixmap: &mut Pixmap, sb: [f32; 4], xf: &PageTransform) {
                 ..Default::default()
             };
             pixmap.stroke_path(&path, &sp, &st, Transform::identity(), None);
+        }
+    }
+    for (cx, cy, r) in [(x, y, 3.0), (x + w, y, 3.0), (x, y + h, 3.0), (x + w, y + h, 5.5)] {
+        if let Some(rect) = Rect::from_xywh(cx - r, cy - r, r * 2.0, r * 2.0) {
+            let mut hp = Paint::default();
+            hp.set_color(Color::from_rgba8(255, 255, 255, 240));
+            pixmap.fill_rect(rect, &hp, Transform::identity(), None);
+            let mut pb = PathBuilder::new();
+            pb.push_rect(rect);
+            if let Some(path) = pb.finish() {
+                let mut sp = Paint::default();
+                sp.set_color(Color::from_rgba8(211, 50, 64, 255));
+                let st = SkiaStroke {
+                    width: 1.4,
+                    ..Default::default()
+                };
+                pixmap.stroke_path(&path, &sp, &st, Transform::identity(), None);
+            }
         }
     }
 }
@@ -1554,6 +1633,7 @@ mod tests {
             canvas_bg: ColorRgba::rgb(20, 20, 22),
             dpi_scale: 1.0,
             pdf_epoch: 0,
+            live_shape: None,
         };
         let (w1, h1) = render_canvas_cached_into(&mut input, &mut page_cache, &mut out_rgba, true);
         assert_eq!((w1, h1), (900, 620));
@@ -1575,6 +1655,7 @@ mod tests {
             canvas_bg: ColorRgba::rgb(20, 20, 22),
             dpi_scale: 1.0,
             pdf_epoch: 0,
+            live_shape: None,
         };
         let (w2, h2) = render_canvas_cached_into(&mut input2, &mut page_cache, &mut out_rgba, true);
         assert_eq!((w2, h2), (900, 620));
@@ -1620,6 +1701,7 @@ mod tests {
             canvas_bg: ColorRgba::rgb(20, 20, 22),
             dpi_scale: 1.0,
             pdf_epoch: 0,
+            live_shape: None,
         };
         let (w3, h3) = render_canvas_cached_into(&mut input3, &mut page_cache, &mut out_rgba, true);
         assert_eq!((w3, h3), (900, 620));

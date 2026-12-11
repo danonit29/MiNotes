@@ -10,21 +10,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use minote_core::{
-    ColorRgba, DocId, FolderId, ObjectId, PageTransform, PaperColor, PaperSize, PaperTemplate,
+    ColorRgba, DocId, FolderId, ObjectId, PagePoint, PageTransform, PaperColor, PaperSize, PaperTemplate,
     PenBackendMode, PenSample, PointerKind, ScreenPoint, ThemeMode, ToolKind,
 };
 use minote_engine::{
     DocumentKind, FolderItem, LaserTrailPoint, LassoState, LibraryFilter, NoteDocument, Page, PageBackground,
-    PageLayoutMode, RulerState, StrokeBuilder, TapeObject, TextObject, ViewportEngine, ZoomFit,
-    create_sample_calculus_notebook, erase_partial_stroke, recognize_smart_shape, width_for_point,
+    PageLayoutMode, RulerState, ShapeKind, ShapeObject, StrokeBuilder, TapeObject, TextObject,
+    ViewportEngine, ZoomFit, build_stroke_segments, create_sample_calculus_notebook, erase_partial_stroke,
+    recognize_smart_shape, width_for_point,
 };
 use minote_graphics::{
     CanvasRenderInput, OverlayCursor, StaticPageCache, render_canvas_cached_into, render_thumbnail,
 };
 use minote_pdf::{
-    AutoPdfBackend, ExportAnnotationRect, ExportPageOverlay, ExportStroke, LopdfEditor, OutlineItem,
-    PdfBackend, PdfHandle, PdfRenderPool, PdfSource, ReadingColors, ReadingPreset, RenderRequest, SearchHit,
-    generate_sample_physics_pdf,
+    AutoPdfBackend, ExportCapsule, ExportPageOverlay, ExportShape, ExportShapeKind, ExportStroke,
+    LopdfEditor, OutlineItem, PdfBackend, PdfHandle, PdfRenderPool, PdfSource, ReadingColors, ReadingPreset,
+    RenderRequest, SearchHit, generate_sample_physics_pdf,
 };
 #[cfg(target_os = "windows")]
 use minote_platform::windows::Win32PenProvider;
@@ -32,6 +33,14 @@ use minote_platform::{PenEvent, PenInputProvider, detect_platform_capabilities};
 use minote_storage::{
     AppSettings, CachedTileKey, DocumentCommand, HistoryManager, LruTileCache, MiNoteWorkspace,
     ReadingPosition, TileEntry,
+};
+
+mod shape_ops;
+
+use minote_core::pen::PenButtonAction;
+use shape_ops::{
+    ActiveLassoTransform, apply_lasso_transform, begin_lasso_transform, build_drag_shape,
+    content_without_selection, eraser_hits_shape, shape_kind_from_str, shape_kind_to_str,
 };
 
 const PALETTE: [ColorRgba; 6] = [
@@ -64,6 +73,7 @@ struct RenderJob {
     canvas_bg: ColorRgba,
     dpi_scale: f32,
     pdf_epoch: u64,
+    live_shape: Option<(usize, ShapeObject)>,
 }
 
 struct RenderedFrameResult {
@@ -142,6 +152,7 @@ impl FrameRenderWorker {
                         canvas_bg: job.canvas_bg,
                         dpi_scale: job.dpi_scale,
                         pdf_epoch: job.pdf_epoch,
+                        live_shape: job.live_shape.clone(),
                     };
                     let (width, height) =
                         render_canvas_cached_into(&mut input, &mut page_cache, &mut out_rgba, true);
@@ -240,6 +251,10 @@ pub struct MiNoteEngineHandle {
     last_pen_tilt_y: f32,
     last_pen_hover: bool,
     active_pen_xform: Option<(usize, PageTransform)>,
+    barrel_was_down: bool,
+    active_shape_kind: ShapeKind,
+    shape_drag: Option<(usize, PagePoint, PagePoint)>,
+    lasso_transform: Option<ActiveLassoTransform>,
 }
 
 #[derive(Serialize)]
@@ -328,6 +343,8 @@ struct StateSnapshotDto {
     palm_rejection: bool,
     stroke_prediction: bool,
     smoothing_strength: f32,
+    barrel_action: String,
+    active_shape_kind: String,
     windows_ink_available: bool,
     wintab_detected: bool,
     live_pen_pressure: f32,
@@ -445,7 +462,13 @@ enum EngineCommand {
         stroke_prediction: bool,
         #[serde(default = "default_smoothing_strength")]
         smoothing_strength: f32,
+        #[serde(default)]
+        barrel_action: Option<String>,
     },
+    SelectShapeTool {
+        kind: String,
+    },
+    DeleteSelection,
     InsertShape {
         kind: String,
     },
@@ -523,6 +546,10 @@ impl MiNoteEngineHandle {
             last_pen_tilt_y: 0.0,
             last_pen_hover: false,
             active_pen_xform: None,
+            barrel_was_down: false,
+            active_shape_kind: ShapeKind::Rectangle,
+            shape_drag: None,
+            lasso_transform: None,
         })
     }
 
@@ -560,6 +587,7 @@ impl MiNoteEngineHandle {
                 self.search_query = query;
             }
             EngineCommand::OpenDocument { id } | EngineCommand::SwitchTab { id } => {
+                self.reset_transient_selection();
                 self.open_doc_by_str(&id);
             }
             EngineCommand::CloseTab { id } => {
@@ -642,6 +670,9 @@ impl MiNoteEngineHandle {
                 if tool == "ruler" {
                     self.ruler.visible = !self.ruler.visible;
                 } else {
+                    if tool != "lasso" {
+                        self.reset_transient_selection();
+                    }
                     self.active_tool = match tool.as_str() {
                         "hand" => ToolKind::Hand,
                         "fountain" => ToolKind::FountainPen,
@@ -680,6 +711,7 @@ impl MiNoteEngineHandle {
                 }
             }
             EngineCommand::Undo => {
+                self.reset_transient_selection();
                 if let Some(id) = self.active_doc_id
                     && let Some(s) = self.sessions.get_mut(&id)
                     && s.history.undo(&mut s.doc)
@@ -688,6 +720,7 @@ impl MiNoteEngineHandle {
                 }
             }
             EngineCommand::Redo => {
+                self.reset_transient_selection();
                 if let Some(id) = self.active_doc_id
                     && let Some(s) = self.sessions.get_mut(&id)
                     && s.history.redo(&mut s.doc)
@@ -919,7 +952,16 @@ impl MiNoteEngineHandle {
                 palm_rejection,
                 stroke_prediction,
                 smoothing_strength,
+                barrel_action,
             } => {
+                if let Some(act) = barrel_action {
+                    self.settings.pen.barrel_action = match act.as_str() {
+                        "lasso" | "temporary_lasso" => PenButtonAction::TemporaryLasso,
+                        "color_cycle" => PenButtonAction::ColorCycle,
+                        "none" => PenButtonAction::None,
+                        _ => PenButtonAction::TemporaryEraser,
+                    };
+                }
                 self.settings.pen.backend = match backend.as_str() {
                     "windows_ink" => PenBackendMode::WindowsInk,
                     "wintab" => PenBackendMode::WinTab,
@@ -936,6 +978,15 @@ impl MiNoteEngineHandle {
             }
             EngineCommand::SaveAll | EngineCommand::SaveAllQuiet => {
                 self.save_all_open();
+            }
+            EngineCommand::SelectShapeTool { kind } => {
+                self.reset_transient_selection();
+                self.active_shape_kind = shape_kind_from_str(&kind);
+                self.active_tool = ToolKind::Shape;
+                self.dirty_canvas = true;
+            }
+            EngineCommand::DeleteSelection => {
+                self.delete_lasso_selection();
             }
             EngineCommand::InsertShape { kind } => {
                 if let Some(id) = self.active_doc_id
@@ -1219,30 +1270,67 @@ impl MiNoteEngineHandle {
             .enumerate()
             .map(|(i, p)| {
                 let mut strokes = Vec::new();
-                let mut highlights = Vec::new();
                 for s in &p.strokes {
-                    if s.tool == ToolKind::Highlighter {
-                        highlights.push(ExportAnnotationRect {
-                            rect_pt: s.bbox,
+                    let points: Vec<_> = s.points.iter().map(|pt| pt.pos()).collect();
+                    match s.tool {
+                        ToolKind::Highlighter => strokes.push(ExportStroke {
+                            points,
                             color: s.color,
-                            text: None,
-                        });
-                    } else {
-                        strokes.push(ExportStroke {
-                            points: s.points.iter().map(|pt| pt.pos()).collect(),
+                            width_pt: s.base_width_pt * 4.2,
+                            is_highlighter: true,
+                            capsules: Vec::new(),
+                        }),
+                        ToolKind::BallpointPen => strokes.push(ExportStroke {
+                            points,
                             color: s.color,
                             width_pt: s.base_width_pt,
                             is_highlighter: false,
-                        });
+                            capsules: Vec::new(),
+                        }),
+                        _ => strokes.push(ExportStroke {
+                            points,
+                            color: s.color,
+                            width_pt: s.base_width_pt,
+                            is_highlighter: false,
+                            capsules: build_stroke_segments(s)
+                                .into_iter()
+                                .map(|seg| ExportCapsule {
+                                    p0: seg.p0,
+                                    r0: seg.r0,
+                                    p1: seg.p1,
+                                    r1: seg.r1,
+                                })
+                                .collect(),
+                        }),
                     }
                 }
+                let shapes = p
+                    .shapes
+                    .iter()
+                    .map(|sh| ExportShape {
+                        kind: match sh.kind {
+                            ShapeKind::Line => ExportShapeKind::Line,
+                            ShapeKind::Arrow => ExportShapeKind::Arrow,
+                            ShapeKind::Rectangle => ExportShapeKind::Rectangle,
+                            ShapeKind::Ellipse => ExportShapeKind::Ellipse,
+                            ShapeKind::Triangle => ExportShapeKind::Triangle,
+                            ShapeKind::CoordSystem2D => ExportShapeKind::CoordSystem2D,
+                            ShapeKind::Grid => ExportShapeKind::Grid,
+                        },
+                        rect_pt: sh.rect_pt,
+                        color: sh.color,
+                        stroke_width_pt: sh.stroke_width_pt,
+                        fill_color: sh.fill_color,
+                    })
+                    .collect();
                 ExportPageOverlay {
                     page_index: i,
                     is_blank_inserted: matches!(p.background, PageBackground::Paper { .. }),
                     width_pt: p.width_pt,
                     height_pt: p.height_pt,
                     strokes,
-                    highlights,
+                    highlights: Vec::new(),
+                    shapes,
                 }
             })
             .collect();
@@ -1422,6 +1510,101 @@ impl MiNoteEngineHandle {
         changed
     }
 
+    fn reset_transient_selection(&mut self) {
+        self.lasso.clear();
+        self.lasso_transform = None;
+        self.shape_drag = None;
+    }
+
+    fn current_live_shape(&self) -> Option<(usize, ShapeObject)> {
+        let (page, p0, p1) = self.shape_drag?;
+        if p0.distance_to(p1) < 6.0 {
+            return None;
+        }
+        Some((
+            page,
+            build_drag_shape(
+                self.active_shape_kind,
+                p0,
+                p1,
+                PALETTE[self.active_color_index],
+                self.stroke_width_pt,
+            ),
+        ))
+    }
+
+    /// Removes every lasso-selected stroke / shape / text as one undoable step.
+    fn delete_lasso_selection(&mut self) {
+        let Some(page_idx) = self.lasso.page_index else {
+            return;
+        };
+        if !self.lasso.has_selection() {
+            return;
+        }
+        let Some(doc_id) = self.active_doc_id else {
+            return;
+        };
+        let jp = self.workspace.journal_path(doc_id);
+        let Some(s) = self.sessions.get_mut(&doc_id) else {
+            return;
+        };
+        let Some(page) = s.doc.pages.get(page_idx) else {
+            return;
+        };
+        let (after_strokes, after_shapes, after_texts) = content_without_selection(&self.lasso, page);
+        let cmd = DocumentCommand::ReplacePageContent {
+            page_index: page_idx,
+            before_strokes: page.strokes.clone(),
+            after_strokes,
+            before_shapes: page.shapes.clone(),
+            after_shapes,
+            before_texts: page.texts.clone(),
+            after_texts,
+        };
+        s.history.execute(cmd, &mut s.doc, Some(&jp));
+        s.doc.modified_at = chrono::Utc::now();
+        self.lasso.clear();
+        self.dirty_canvas = true;
+    }
+
+    /// Commits a finished lasso move / resize drag into history as a single undo step.
+    fn commit_lasso_transform(&mut self) {
+        let Some(tf) = self.lasso_transform.take() else {
+            return;
+        };
+        if !tf.changed {
+            return;
+        }
+        let Some(doc_id) = self.active_doc_id else {
+            return;
+        };
+        let jp = self.workspace.journal_path(doc_id);
+        let Some(s) = self.sessions.get_mut(&doc_id) else {
+            return;
+        };
+        let Some(page) = s.doc.pages.get_mut(tf.page_index) else {
+            return;
+        };
+        let after_strokes = std::mem::replace(&mut page.strokes, tf.before_strokes.clone());
+        let after_shapes = std::mem::replace(&mut page.shapes, tf.before_shapes.clone());
+        let after_texts = std::mem::replace(&mut page.texts, tf.before_texts.clone());
+        s.history.execute(
+            DocumentCommand::ReplacePageContent {
+                page_index: tf.page_index,
+                before_strokes: tf.before_strokes,
+                after_strokes,
+                before_shapes: tf.before_shapes,
+                after_shapes,
+                before_texts: tf.before_texts,
+                after_texts,
+            },
+            &mut s.doc,
+            Some(&jp),
+        );
+        s.doc.modified_at = chrono::Utc::now();
+        self.dirty_canvas = true;
+    }
+
     fn handle_pen(&mut self, kind_code: i32, sample: PenSample) -> bool {
         self.last_pen_pressure = sample.pressure;
         self.last_pen_tilt_x = sample.tilt_x;
@@ -1447,8 +1630,32 @@ impl MiNoteEngineHandle {
             return false;
         }
 
-        let effective_tool = if sample.eraser_inverted || sample.barrel_pressed {
+        let barrel_action = self.settings.pen.barrel_action;
+        if !sample.barrel_pressed || kind_code == 2 {
+            self.barrel_was_down = false;
+        }
+        if sample.barrel_pressed && !sample.eraser_inverted && barrel_action == PenButtonAction::ColorCycle {
+            if kind_code != 2 && !self.barrel_was_down {
+                self.barrel_was_down = true;
+                if self.stroke_builder.active.is_some() {
+                    self.finish_stroke();
+                }
+                self.active_color_index = (self.active_color_index + 1) % PALETTE.len();
+                self.status_message = "Switched ink color".to_string();
+            }
+            return false;
+        }
+
+        let effective_tool = if kind_code == 2 && (self.lasso.drawing || self.lasso_transform.is_some()) {
+            ToolKind::Lasso
+        } else if sample.eraser_inverted {
             ToolKind::PartialEraser
+        } else if sample.barrel_pressed {
+            match barrel_action {
+                PenButtonAction::TemporaryEraser => ToolKind::PartialEraser,
+                PenButtonAction::TemporaryLasso => ToolKind::Lasso,
+                PenButtonAction::ColorCycle | PenButtonAction::None => self.active_tool,
+            }
         } else {
             self.active_tool
         };
@@ -1498,6 +1705,8 @@ impl MiNoteEngineHandle {
 
         let Some((page_idx, mut page_pt)) = mapped else {
             if kind_code == 2 {
+                self.shape_drag = None;
+                self.commit_lasso_transform();
                 self.finish_stroke();
                 self.dirty_canvas = true;
                 return true;
@@ -1581,7 +1790,13 @@ impl MiNoteEngineHandle {
                         page_pt.x + radius,
                         page_pt.y + radius,
                     );
-                    if !candidates.is_empty() {
+                    let hit_shape_ids: Vec<ObjectId> = page
+                        .shapes
+                        .iter()
+                        .filter(|sh| eraser_hits_shape(page_pt, sh, radius))
+                        .map(|sh| sh.id)
+                        .collect();
+                    if !candidates.is_empty() || !hit_shape_ids.is_empty() {
                         let before = page.strokes.clone();
                         let mut after = Vec::with_capacity(before.len());
                         let mut changed = false;
@@ -1602,7 +1817,37 @@ impl MiNoteEngineHandle {
                                 after.push(s.clone());
                             }
                         }
-                        if changed {
+                        if !hit_shape_ids.is_empty() {
+                            let before_shapes = page.shapes.clone();
+                            let after_shapes = before_shapes
+                                .iter()
+                                .filter(|s| !hit_shape_ids.contains(&s.id))
+                                .cloned()
+                                .collect();
+                            let texts = page.texts.clone();
+                            session.history.execute(
+                                DocumentCommand::ReplacePageContent {
+                                    page_index: page_idx,
+                                    before_strokes: before,
+                                    after_strokes: after,
+                                    before_shapes,
+                                    after_shapes,
+                                    before_texts: texts.clone(),
+                                    after_texts: texts,
+                                },
+                                &mut session.doc,
+                                Some(&jp),
+                            );
+                            if self
+                                .lasso
+                                .selected_shapes
+                                .iter()
+                                .any(|id| hit_shape_ids.contains(id))
+                            {
+                                self.lasso.clear();
+                            }
+                            needs_redraw = true;
+                        } else if changed {
                             session.history.execute(
                                 DocumentCommand::ReplacePageStrokes {
                                     page_index: page_idx,
@@ -1617,25 +1862,89 @@ impl MiNoteEngineHandle {
                     }
                 }
             }
+            ToolKind::Shape => match kind_code {
+                0 => {
+                    self.shape_drag = Some((page_idx, page_pt, page_pt));
+                    needs_redraw = true;
+                }
+                1 => {
+                    if let Some((drag_page, _, cur)) = self.shape_drag.as_mut()
+                        && *drag_page == page_idx
+                    {
+                        *cur = page_pt;
+                        needs_redraw = true;
+                    }
+                }
+                2 => {
+                    if let Some((drag_page, p0, p1)) = self.shape_drag.take() {
+                        let end = if drag_page == page_idx { page_pt } else { p1 };
+                        let shape = build_drag_shape(
+                            self.active_shape_kind,
+                            p0,
+                            end,
+                            PALETTE[self.active_color_index],
+                            self.stroke_width_pt,
+                        );
+                        session.history.execute(
+                            DocumentCommand::AddShape {
+                                page_index: drag_page,
+                                shape,
+                            },
+                            &mut session.doc,
+                            Some(&jp),
+                        );
+                        session.doc.modified_at = chrono::Utc::now();
+                        needs_redraw = true;
+                    }
+                }
+                _ => {}
+            },
             ToolKind::Lasso => match kind_code {
                 0 => {
-                    self.lasso.drawing = true;
-                    self.lasso.polygon.clear();
-                    self.lasso.polygon.push(page_pt);
-                    needs_redraw = true;
-                }
-                1 if self.lasso.drawing => {
-                    self.lasso.polygon.push(page_pt);
-                    needs_redraw = true;
-                }
-                2 if self.lasso.drawing => {
-                    self.lasso.drawing = false;
-                    if let Some(page) = session.doc.pages.get(page_idx) {
-                        let (sel, bounds) = self.lasso.hit_test(&page.strokes, &page.spatial_index);
-                        self.lasso.selected_strokes = sel;
-                        self.lasso.selected_bounds = bounds;
+                    let started = session
+                        .doc
+                        .pages
+                        .get(page_idx)
+                        .and_then(|page| begin_lasso_transform(&self.lasso, page, page_idx, page_pt));
+                    if let Some(tf) = started {
+                        self.lasso_transform = Some(tf);
+                    } else {
+                        self.lasso.clear();
+                        self.lasso.drawing = true;
+                        self.lasso.polygon.push(page_pt);
                     }
                     needs_redraw = true;
+                }
+                1 => {
+                    if let Some(tf) = self.lasso_transform.as_mut() {
+                        let tf_page = tf.page_index;
+                        if let Some(page) = session.doc.pages.get_mut(tf_page) {
+                            apply_lasso_transform(tf, &mut self.lasso, page, page_pt);
+                            session.doc.revisions.bump(tf_page);
+                        }
+                        needs_redraw = true;
+                    } else if self.lasso.drawing {
+                        self.lasso.polygon.push(page_pt);
+                        needs_redraw = true;
+                    }
+                }
+                2 => {
+                    if self.lasso_transform.is_some() {
+                        self.commit_lasso_transform();
+                        needs_redraw = true;
+                    } else if self.lasso.drawing {
+                        self.lasso.drawing = false;
+                        if let Some(page) = session.doc.pages.get(page_idx) {
+                            self.lasso.select_on_page(
+                                page_idx,
+                                &page.strokes,
+                                &page.spatial_index,
+                                &page.shapes,
+                                &page.texts,
+                            );
+                        }
+                        needs_redraw = true;
+                    }
                 }
                 _ => {}
             },
@@ -1938,6 +2247,14 @@ impl MiNoteEngineHandle {
             palm_rejection: self.settings.pen.palm_rejection,
             stroke_prediction: self.settings.pen.stroke_prediction,
             smoothing_strength: self.settings.pen.smoothing_strength,
+            barrel_action: match self.settings.pen.barrel_action {
+                PenButtonAction::TemporaryEraser => "eraser",
+                PenButtonAction::TemporaryLasso => "lasso",
+                PenButtonAction::ColorCycle => "color_cycle",
+                PenButtonAction::None => "none",
+            }
+            .to_string(),
+            active_shape_kind: shape_kind_to_str(self.active_shape_kind).to_string(),
             windows_ink_available: caps.windows_ink_available,
             wintab_detected: caps.wintab_driver_detected,
             live_pen_pressure: self.last_pen_pressure,
@@ -2404,6 +2721,7 @@ pub unsafe extern "C" fn minote_render_frame(
         canvas_bg,
         dpi_scale: engine.dpi_scale,
         pdf_epoch: engine.pdf_epoch,
+        live_shape: engine.current_live_shape(),
     };
     let (frame_w, frame_h) =
         render_canvas_cached_into(&mut input, &mut engine.page_cache, &mut engine.frame_buffer, true);
@@ -2746,6 +3064,7 @@ pub unsafe extern "C" fn minote_request_render_async(handle: *mut MiNoteEngineHa
         canvas_bg,
         dpi_scale: engine.dpi_scale,
         pdf_epoch: engine.pdf_epoch,
+        live_shape: engine.current_live_shape(),
     };
     engine.render_worker.submit(job)
 }

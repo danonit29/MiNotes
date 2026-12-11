@@ -101,7 +101,8 @@ J:\MiNotes\
 │   └── minote-ffi/                             # [L5] Cầu nối C-ABI sang Flutter (`minote_ffi.dll`)
 │       ├── Cargo.toml                          # crate-type = ["cdylib", "rlib"]
 │       └── src/
-│           └── lib.rs                          # Export extern "C" (engine lifecycle, dispatch_json, pen_input, scroll, resize_canvas, poll_pdf, render_frame, render_thumbnail) + seed sample data
+│           ├── lib.rs                          # Export extern "C" (engine lifecycle, dispatch_json, pen_input, scroll, resize_canvas, poll_pdf, render_frame, render_thumbnail) + seed sample data
+│           └── shape_ops.rs                    # Helper thuần: kéo-vẽ hình (build_drag_shape), Lasso move/resize/delete (ActiveLassoTransform), eraser_hits_shape
 │
 └── minote.desktop.flutter/                     # [L6] Ứng dụng Flutter Desktop (xuất ra MiNote.exe + nhúng minote_ffi.dll)
         ├── pubspec.yaml                        # material_ui: ^1.1.0, ffi: ^2.1.3, cupertino_icons: ^1.0.8

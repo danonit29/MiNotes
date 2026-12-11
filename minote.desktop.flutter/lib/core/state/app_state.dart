@@ -251,6 +251,8 @@ class MiNoteController extends ChangeNotifier {
   bool palmRejection = true;
   bool strokePrediction = true;
   double smoothingStrength = 0.55;
+  String barrelAction = 'eraser';
+  String activeShapeKind = 'rectangle';
   bool windowsInkAvailable = true;
 
   String get stabilizationLabel {
@@ -412,6 +414,8 @@ class MiNoteController extends ChangeNotifier {
     palmRejection = s['palm_rejection'] as bool? ?? true;
     strokePrediction = s['stroke_prediction'] as bool? ?? true;
     smoothingStrength = (s['smoothing_strength'] as num?)?.toDouble() ?? 0.55;
+    barrelAction = s['barrel_action'] as String? ?? 'eraser';
+    activeShapeKind = s['active_shape_kind'] as String? ?? 'rectangle';
     windowsInkAvailable = s['windows_ink_available'] as bool? ?? true;
     wintabDetected = s['wintab_detected'] as bool? ?? false;
     livePenPressure = (s['live_pen_pressure'] as num?)?.toDouble() ?? 0.0;
@@ -579,7 +583,7 @@ class MiNoteController extends ChangeNotifier {
 
     // Update GPU hover/cursor overlay without triggering CPU canvas render
     hoverCursorPos = event.localPosition;
-    hoverIsEraser = eraser || barrel;
+    hoverIsEraser = eraser || (barrel && barrelAction == 'eraser');
     hoverIsLaser = activeTool == 'laser';
     hoverCursorRadius = hoverIsEraser
         ? 12.0
@@ -620,7 +624,8 @@ class MiNoteController extends ChangeNotifier {
       livePenTiltX = tiltX;
       livePenTiltY = tiltY;
       livePenHover = false;
-      if (_isInkTool(activeTool) && !eraser && !barrel) {
+      final barrelOverridesInk = barrel && barrelAction != 'none';
+      if (_isInkTool(activeTool) && !eraser && !barrelOverridesInk) {
         liveStroke = LivePreviewStroke(
           start: event.localPosition,
           color: kInkPalette[activeColorIndex],
@@ -670,6 +675,10 @@ class MiNoteController extends ChangeNotifier {
       pointerKind: ptrKind,
       timestampUs: event.timeStamp.inMicroseconds,
     );
+
+    if (kindCode == 0 && barrel && barrelAction == 'color_cycle') {
+      _applyHud(_ffi.getHud());
+    }
 
     if ((kindCode == 0 || kindCode == 1) && liveStroke != null) {
       liveStroke!.updateFromModeled(_ffi.getLiveStrokePoints());

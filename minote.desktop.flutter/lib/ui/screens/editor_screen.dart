@@ -1683,94 +1683,134 @@ class _MoreToolsFlyout extends StatelessWidget {
     final t = tokens;
     return _FlyoutCard(
       tokens: t,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _FlyoutRow(
-            label: c.rulerVisible ? 'Hide Ruler' : 'Show Ruler',
-            active: c.rulerVisible,
-            tokens: t,
-            onTap: () {
-              c.dispatch({'cmd': 'select_tool', 'tool': 'ruler'});
-              onClose();
-            },
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 460),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _FlyoutRow(
+                label: c.rulerVisible ? 'Hide Ruler' : 'Show Ruler',
+                active: c.rulerVisible,
+                tokens: t,
+                onTap: () {
+                  c.dispatch({'cmd': 'select_tool', 'tool': 'ruler'});
+                  onClose();
+                },
+              ),
+              _FlyoutRow(
+                label: 'Tape Tool (Study Recall)',
+                active: c.activeTool == 'tape',
+                tokens: t,
+                onTap: () {
+                  c.dispatch({'cmd': 'select_tool', 'tool': 'tape'});
+                  onClose();
+                },
+              ),
+              _FlyoutRow(
+                label: 'Laser Pointer',
+                active: c.activeTool == 'laser',
+                tokens: t,
+                onTap: () {
+                  c.dispatch({'cmd': 'select_tool', 'tool': 'laser'});
+                  onClose();
+                },
+              ),
+              _FlyoutRow(
+                label: 'Whole Stroke Eraser',
+                active: c.activeTool == 'whole_eraser',
+                tokens: t,
+                onTap: () {
+                  c.dispatch({'cmd': 'select_tool', 'tool': 'whole_eraser'});
+                  onClose();
+                },
+              ),
+              if (c.activeTool == 'lasso')
+                _FlyoutRow(
+                  label: 'Delete Selected (Del)',
+                  active: false,
+                  tokens: t,
+                  onTap: () {
+                    c.dispatch({'cmd': 'delete_selection'});
+                    onClose();
+                  },
+                ),
+              Divider(color: t.border, height: 8),
+              _FlyoutRow(
+                label: 'Draw 2D Axes (Drag)',
+                active: c.activeTool == 'shape' && c.activeShapeKind == 'coord_2d',
+                tokens: t,
+                onTap: () {
+                  c.dispatch({'cmd': 'select_shape_tool', 'kind': 'coord_2d'});
+                  onClose();
+                },
+              ),
+              _FlyoutRow(
+                label: 'Draw Math Grid (Drag)',
+                active: c.activeTool == 'shape' && c.activeShapeKind == 'grid',
+                tokens: t,
+                onTap: () {
+                  c.dispatch({'cmd': 'select_shape_tool', 'kind': 'grid'});
+                  onClose();
+                },
+              ),
+              for (final sh in const [
+                ('rectangle', 'Draw Rectangle (Drag)'),
+                ('ellipse', 'Draw Ellipse (Drag)'),
+                ('line', 'Draw Line (Drag)'),
+                ('arrow', 'Draw Arrow (Drag)'),
+                ('triangle', 'Draw Triangle (Drag)'),
+              ])
+                _FlyoutRow(
+                  label: sh.$2,
+                  active: c.activeTool == 'shape' && c.activeShapeKind == sh.$1,
+                  tokens: t,
+                  onTap: () {
+                    c.dispatch({'cmd': 'select_shape_tool', 'kind': sh.$1});
+                    onClose();
+                  },
+                ),
+              _FlyoutRow(
+                label: 'Auto Smart Shape',
+                active: c.activeTool == 'smart_shape',
+                tokens: t,
+                onTap: () {
+                  c.dispatch({'cmd': 'select_tool', 'tool': 'smart_shape'});
+                  onClose();
+                },
+              ),
+              Divider(color: t.border, height: 8),
+              _FlyoutRow(
+                label: 'Layout: ${c.layoutMode}',
+                active: false,
+                tokens: t,
+                onTap: () {
+                  c.dispatch({'cmd': 'cycle_layout'});
+                  onClose();
+                },
+              ),
+              _FlyoutRow(
+                label: c.showGaps ? 'Gaps: Shown (Click to Join)' : 'Gaps: Joined',
+                active: !c.showGaps,
+                tokens: t,
+                onTap: () {
+                  c.dispatch({'cmd': 'toggle_gaps'});
+                  onClose();
+                },
+              ),
+              if (c.activeIsPdf)
+                _FlyoutRow(
+                  label: 'PDF Reading Mode: ${c.readingMode}',
+                  active: c.readingMode != 'original',
+                  tokens: t,
+                  onTap: () {
+                    c.dispatch({'cmd': 'cycle_reading_mode'});
+                    onClose();
+                  },
+                ),
+            ],
           ),
-          _FlyoutRow(
-            label: 'Tape Tool (Study Recall)',
-            active: c.activeTool == 'tape',
-            tokens: t,
-            onTap: () {
-              c.dispatch({'cmd': 'select_tool', 'tool': 'tape'});
-              onClose();
-            },
-          ),
-          _FlyoutRow(
-            label: 'Laser Pointer',
-            active: c.activeTool == 'laser',
-            tokens: t,
-            onTap: () {
-              c.dispatch({'cmd': 'select_tool', 'tool': 'laser'});
-              onClose();
-            },
-          ),
-          _FlyoutRow(
-            label: 'Whole Stroke Eraser',
-            active: c.activeTool == 'whole_eraser',
-            tokens: t,
-            onTap: () {
-              c.dispatch({'cmd': 'select_tool', 'tool': 'whole_eraser'});
-              onClose();
-            },
-          ),
-          Divider(color: t.border, height: 8),
-          _FlyoutRow(
-            label: 'Insert 2D Axes',
-            active: false,
-            tokens: t,
-            onTap: () {
-              c.dispatch({'cmd': 'insert_shape', 'kind': 'coord_2d'});
-              onClose();
-            },
-          ),
-          _FlyoutRow(
-            label: 'Insert Math Grid',
-            active: false,
-            tokens: t,
-            onTap: () {
-              c.dispatch({'cmd': 'insert_shape', 'kind': 'grid'});
-              onClose();
-            },
-          ),
-          Divider(color: t.border, height: 8),
-          _FlyoutRow(
-            label: 'Layout: ${c.layoutMode}',
-            active: false,
-            tokens: t,
-            onTap: () {
-              c.dispatch({'cmd': 'cycle_layout'});
-              onClose();
-            },
-          ),
-          _FlyoutRow(
-            label: c.showGaps ? 'Gaps: Shown (Click to Join)' : 'Gaps: Joined',
-            active: !c.showGaps,
-            tokens: t,
-            onTap: () {
-              c.dispatch({'cmd': 'toggle_gaps'});
-              onClose();
-            },
-          ),
-          if (c.activeIsPdf)
-            _FlyoutRow(
-              label: 'PDF Reading Mode: ${c.readingMode}',
-              active: c.readingMode != 'original',
-              tokens: t,
-              onTap: () {
-                c.dispatch({'cmd': 'cycle_reading_mode'});
-                onClose();
-              },
-            ),
-        ],
+        ),
       ),
     );
   }

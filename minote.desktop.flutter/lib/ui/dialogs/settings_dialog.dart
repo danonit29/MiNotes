@@ -126,6 +126,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                               'palm_rejection': c.palmRejection,
                               'stroke_prediction': c.strokePrediction,
                               'smoothing_strength': c.smoothingStrength,
+                              'barrel_action': c.barrelAction,
                             }),
                           ),
                       ],
@@ -161,6 +162,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             'palm_rejection': c.palmRejection,
                             'stroke_prediction': c.strokePrediction,
                             'smoothing_strength': c.smoothingStrength,
+                            'barrel_action': c.barrelAction,
                           }),
                         ),
                       ),
@@ -220,6 +222,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                                   'palm_rejection': c.palmRejection,
                                   'stroke_prediction': c.strokePrediction,
                                   'smoothing_strength': c.smoothingStrength,
+                                  'barrel_action': c.barrelAction,
                                 }),
                               ),
                           ],
@@ -250,6 +253,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             'palm_rejection': v,
                             'stroke_prediction': c.strokePrediction,
                             'smoothing_strength': c.smoothingStrength,
+                            'barrel_action': c.barrelAction,
                           }),
                         ),
                       ),
@@ -274,6 +278,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             'palm_rejection': c.palmRejection,
                             'stroke_prediction': v,
                             'smoothing_strength': c.smoothingStrength,
+                            'barrel_action': c.barrelAction,
                           }),
                         ),
                       ),
@@ -323,6 +328,59 @@ class _SettingsDialogState extends State<SettingsDialog> {
                                   'palm_rejection': c.palmRejection,
                                   'stroke_prediction': c.strokePrediction,
                                   'smoothing_strength': lvl.$2,
+                                  'barrel_action': c.barrelAction,
+                                }),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 150,
+                        child: Text(
+                          'Barrel Button',
+                          style: TextStyle(color: t.textPrimary, fontSize: 13),
+                        ),
+                      ),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final act in const [
+                              ('Eraser', 'eraser'),
+                              ('Lasso', 'lasso'),
+                              ('Cycle Color', 'color_cycle'),
+                              ('None', 'none'),
+                            ])
+                              ChoiceChip(
+                                label: Text(act.$1),
+                                selected: c.barrelAction == act.$2,
+                                selectedColor: t.selection,
+                                backgroundColor: t.appBg,
+                                labelStyle: TextStyle(
+                                  color: c.barrelAction == act.$2
+                                      ? t.accent
+                                      : t.textPrimary,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12,
+                                ),
+                                side: BorderSide(
+                                  color: c.barrelAction == act.$2
+                                      ? t.accent
+                                      : t.border,
+                                ),
+                                onSelected: (_) => c.dispatch({
+                                  'cmd': 'set_pen_config',
+                                  'backend': c.penBackend,
+                                  'gamma': c.pressureGamma,
+                                  'palm_rejection': c.palmRejection,
+                                  'stroke_prediction': c.strokePrediction,
+                                  'smoothing_strength': c.smoothingStrength,
+                                  'barrel_action': act.$2,
                                 }),
                               ),
                           ],

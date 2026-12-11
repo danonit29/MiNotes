@@ -144,6 +144,14 @@ class _MiNoteAppState extends State<MiNoteApp> {
                   _controller.dispatch({'cmd': 'close_tab', 'id': docId});
                 }
               },
+              const SingleActivator(LogicalKeyboardKey.delete): () {
+                if (_controller.inEditor &&
+                    !_controller.activeIsTextDoc &&
+                    FocusManager.instance.primaryFocus?.context?.widget
+                        is! EditableText) {
+                  _controller.dispatch({'cmd': 'delete_selection'});
+                }
+              },
             },
             child: Focus(
               autofocus: true,
