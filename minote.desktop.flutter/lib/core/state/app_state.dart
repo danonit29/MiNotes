@@ -286,9 +286,8 @@ class MiNoteController extends ChangeNotifier {
     final dataDir = _resolveDataDir();
     _ffi = MiNoteFfi.open(dataDir);
     _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 8), (_) {
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
       if (activeDocId != null && !activeIsTextDoc) {
-        _drainHwPen();
         if (_ffi.pollPdf()) {
           requestCanvasRender();
           if (inEditor) {
@@ -617,12 +616,13 @@ class MiNoteController extends ChangeNotifier {
       if (_activePointerId != event.pointer || event.buttons == 0) {
         return;
       }
+      final prevP = livePenPressure;
       livePenPressure = normPressure;
       livePenTiltX = tiltX;
       livePenTiltY = tiltY;
       if (liveStroke != null) {
-        if (!liveStroke!.addPoint(event.localPosition)) {
-          // Sub-pixel stylus jitter: skip FFI push & overlay repaint
+        final moved = liveStroke!.addPoint(event.localPosition);
+        if (!moved && !isPen && (normPressure - prevP).abs() < 0.01) {
           return;
         }
         _scheduleOverlayEmit();
@@ -711,48 +711,6 @@ class MiNoteController extends ChangeNotifier {
     _ffi.setCanvasBounds(x, y, w, h);
   }
 
-  void _drainHwPen() {
-    final mask = _ffi.pollHwPen();
-    final liveActive = (mask & 1) != 0;
-    final liveUpdated = (mask & 2) != 0;
-    final strokeCommitted = (mask & 4) != 0;
-    final canvasDirty = (mask & 8) != 0;
-
-    if (strokeCommitted) {
-      if (liveStroke != null) {
-        pendingCommittedStrokes.add(liveStroke!);
-        liveStroke = null;
-        _scheduleOverlayEmit();
-      }
-      _applyHud(_ffi.getHud());
-      final pageToRefresh = currentPage;
-      _thumbSingleTimer?.cancel();
-      _thumbSingleTimer = Timer(const Duration(milliseconds: 650), () {
-        if (!_disposed && inEditor && !activeIsTextDoc) {
-          _refreshPageThumb(pageToRefresh);
-        }
-      });
-    }
-
-    if (liveUpdated || (liveActive && liveStroke == null)) {
-      final pts = _ffi.getLiveStrokePoints();
-      if (pts != null && pts.length >= 3) {
-        liveStroke ??= LivePreviewStroke(
-          start: Offset(pts[0], pts[1]),
-          color: kInkPalette[activeColorIndex],
-          width: pts[2],
-          isHighlighter: activeTool == 'highlighter',
-        );
-        liveStroke!.updateFromModeled(pts);
-        _scheduleOverlayEmit();
-      }
-    }
-
-    if (canvasDirty) {
-      requestCanvasRender();
-    }
-  }
-
   void requestCanvasRender() {
     if (_disposed) return;
     final gen = _ffi.requestRenderAsync();
@@ -762,6 +720,11 @@ class MiNoteController extends ChangeNotifier {
       }
     }
     _pollAsyncRenderedFrame();
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      if (!_disposed) {
+        _pollAsyncRenderedFrame();
+      }
+    });
   }
 
   void _pollAsyncRenderedFrame() {

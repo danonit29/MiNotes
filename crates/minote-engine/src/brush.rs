@@ -7,6 +7,14 @@ pub struct StrokeContour {
     pub polygon: Vec<PagePoint>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct StrokeSegment {
+    pub p0: PagePoint,
+    pub r0: f32,
+    pub p1: PagePoint,
+    pub r1: f32,
+}
+
 #[must_use]
 pub fn width_for_point(
     tool: ToolKind,
@@ -21,20 +29,73 @@ pub fn width_for_point(
                 let d = ((pt.x - p.x).powi(2) + (pt.y - p.y).powi(2)).sqrt();
                 let dt_s = (f32::from(pt.dt_ms.saturating_sub(p.dt_ms)) / 1000.0).max(0.004);
                 let speed = d / dt_s;
-                (1.10 - speed * 0.00032).clamp(0.76, 1.10)
+                (1.06 - speed * 0.00018).clamp(0.84, 1.06)
             });
-            base * (0.52 + 0.88 * pt.pressure) * speed_factor
+            base * (0.44 + 0.94 * pt.pressure) * speed_factor
         }
         ToolKind::BallpointPen => base * (0.88 + 0.24 * pt.pressure),
         ToolKind::Pencil => {
             let tilt_mag = (pt.tilt_x * pt.tilt_x + pt.tilt_y * pt.tilt_y).sqrt().clamp(0.0, 1.0);
             base * (0.55 + 0.75 * pt.pressure) * (1.0 + 0.65 * tilt_mag)
         }
-        ToolKind::BrushPen => base * (0.34 + 1.48 * pt.pressure),
+        ToolKind::BrushPen => base * (0.28 + 1.52 * pt.pressure),
         ToolKind::Highlighter => base * 4.2,
         ToolKind::LaserPointer => base * 1.4,
         _ => base,
     }
+}
+
+/// Generates RNote-style variable-width capsule segments driven directly by natural pen pressure.
+#[must_use]
+pub fn build_stroke_segments(stroke: &Stroke) -> Vec<StrokeSegment> {
+    let pts = &stroke.points;
+    if pts.is_empty() {
+        return Vec::new();
+    }
+    if pts.len() == 1 {
+        let r = (width_for_point(stroke.tool, stroke.base_width_pt, &pts[0], None) * 0.5).max(0.25);
+        return vec![StrokeSegment {
+            p0: pts[0].pos(),
+            r0: r,
+            p1: pts[0].pos(),
+            r1: r,
+        }];
+    }
+
+    let mut out = Vec::with_capacity(pts.len());
+    let mut prev_pt = &pts[0];
+    let mut prev_r = (width_for_point(stroke.tool, stroke.base_width_pt, prev_pt, None) * 0.5).max(0.2);
+
+    for i in 1..pts.len() {
+        let cur_pt = &pts[i];
+        let dx = cur_pt.x - prev_pt.x;
+        let dy = cur_pt.y - prev_pt.y;
+        let is_last = i + 1 == pts.len();
+        if dx * dx + dy * dy < 0.0004 && !is_last {
+            continue;
+        }
+        let cur_r = (width_for_point(stroke.tool, stroke.base_width_pt, cur_pt, Some(prev_pt)) * 0.5)
+            .max(0.2);
+        out.push(StrokeSegment {
+            p0: prev_pt.pos(),
+            r0: prev_r,
+            p1: cur_pt.pos(),
+            r1: cur_r,
+        });
+        prev_pt = cur_pt;
+        prev_r = cur_r;
+    }
+
+    if out.is_empty() {
+        let r = (width_for_point(stroke.tool, stroke.base_width_pt, &pts[0], None) * 0.5).max(0.25);
+        out.push(StrokeSegment {
+            p0: pts[0].pos(),
+            r0: r,
+            p1: pts[0].pos(),
+            r1: r,
+        });
+    }
+    out
 }
 
 #[derive(Clone, Copy, Debug)]

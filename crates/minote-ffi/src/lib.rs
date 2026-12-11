@@ -2136,6 +2136,24 @@ pub unsafe extern "C" fn minote_pen_input(
     }
     // SAFETY: Caller passes a valid live handle.
     let engine = unsafe { &mut *handle };
+    let mut dirty_any = false;
+    let effective_ts = if pointer_kind == 1 {
+        if let Some(hw) = &engine.hw_pen {
+            let buffered: Vec<PenEvent> = hw.receiver().try_iter().collect();
+            if kind_code == 1 || kind_code == 2 {
+                for ev in buffered {
+                    if let PenEvent::Move(sub) = ev
+                        && engine.handle_pen(1, sub)
+                    {
+                        dirty_any = true;
+                    }
+                }
+            }
+        }
+        minote_core::monotonic_us()
+    } else {
+        timestamp_us
+    };
     let sample = PenSample {
         pos: ScreenPoint { x, y },
         pressure: pressure.clamp(0.0, 1.0),
@@ -2149,9 +2167,9 @@ pub unsafe extern "C" fn minote_pen_input(
             2 => PointerKind::Touch,
             _ => PointerKind::Mouse,
         },
-        timestamp_us,
+        timestamp_us: effective_ts,
     };
-    i32::from(engine.handle_pen(kind_code, sample))
+    i32::from(engine.handle_pen(kind_code, sample) || dirty_any)
 }
 
 /// # Safety
@@ -2443,31 +2461,13 @@ pub unsafe extern "C" fn minote_get_live_stroke_points(
     {
         let total = live.raw_points.len() + usize::from(live.predicted_tip.is_some());
         engine.live_preview_buffer.reserve(total * 3);
-        let mut running_len = Vec::with_capacity(live.raw_points.len());
-        let mut total_length = 0.0_f32;
-        if !live.raw_points.is_empty() {
-            running_len.push(0.0_f32);
-            for i in 1..live.raw_points.len() {
-                let dx = live.raw_points[i].x - live.raw_points[i - 1].x;
-                let dy = live.raw_points[i].y - live.raw_points[i - 1].y;
-                total_length += (dx * dx + dy * dy).sqrt();
-                running_len.push(total_length);
-            }
-        }
-        let taper = minote_engine::TaperProfile::for_stroke(
-            live.tool,
-            live.base_width_pt,
-            total_length,
-        );
         for (i, pt) in live.raw_points.iter().enumerate() {
             let sp = xf.page_to_screen(pt.pos());
             let prev = if i > 0 { Some(&live.raw_points[i - 1]) } else { None };
-            let factor = taper.factor_at(running_len[i], false);
-            let w_px =
-                (width_for_point(live.tool, live.base_width_pt, pt, prev) * factor).max(0.1) * xf.scale;
+            let w_px = width_for_point(live.tool, live.base_width_pt, pt, prev) * xf.scale;
             engine.live_preview_buffer.push(sp.x);
             engine.live_preview_buffer.push(sp.y);
-            engine.live_preview_buffer.push(w_px.max(0.35));
+            engine.live_preview_buffer.push(w_px.max(0.5));
         }
         if let Some(pred) = &live.predicted_tip {
             let sp = xf.page_to_screen(pred.pos());
@@ -2475,7 +2475,7 @@ pub unsafe extern "C" fn minote_get_live_stroke_points(
             let w_px = width_for_point(live.tool, live.base_width_pt, pred, prev) * xf.scale;
             engine.live_preview_buffer.push(sp.x);
             engine.live_preview_buffer.push(sp.y);
-            engine.live_preview_buffer.push(w_px.max(0.35));
+            engine.live_preview_buffer.push(w_px.max(0.5));
         }
     }
 

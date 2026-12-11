@@ -201,25 +201,25 @@ pub struct LaserTrailPoint {
     pub created_ms: u64,
 }
 
-const MODELER_MIN_OUTPUT_RATE_HZ: f64 = 180.0;
-const MODELER_MAX_OUTPUTS_PER_CALL: usize = 64;
+const MODELER_MIN_OUTPUT_RATE_HZ: f64 = 120.0;
+const MODELER_MAX_OUTPUTS_PER_CALL: usize = 200;
 
-/// Builds `ModelerParams` calibrated for MiNote `PagePoint` (72 DPI PDF points)
-/// and user-configured `smoothing_strength` (`0.0..=1.0`).
+/// Builds `ModelerParams` calibrated closely to RNote (`ModelerParams::suggested()`),
+/// eliminating excessive wobble-floor lag while keeping smooth curves.
 #[must_use]
 fn modeler_params_for_smoothing(smoothing_strength: f32) -> ModelerParams {
     let s = f64::from(smoothing_strength.clamp(0.0, 1.0));
     ModelerParams {
-        wobble_smoother_timeout: 0.015 + s * 0.03,
-        wobble_smoother_speed_floor: 12.0 + s * 44.0,
-        wobble_smoother_speed_ceiling: 60.0 + s * 170.0,
-        position_modeler_spring_mass_constant: (11.0 / 24000.0) * (1.35 - s * 0.55),
-        position_modeler_drag_constant: 76.0,
+        wobble_smoother_timeout: 0.02 + s * 0.025,
+        wobble_smoother_speed_floor: 1.31,
+        wobble_smoother_speed_ceiling: 1.44 + s * 1.2,
+        position_modeler_spring_mass_constant: (11.0 / 32400.0) * (1.4 - s * 0.45),
+        position_modeler_drag_constant: 72.0,
         sampling_min_output_rate: MODELER_MIN_OUTPUT_RATE_HZ,
-        sampling_end_of_stroke_stopping_distance: 0.05,
-        sampling_end_of_stroke_max_iterations: 18,
+        sampling_end_of_stroke_stopping_distance: 0.01,
+        sampling_end_of_stroke_max_iterations: 20,
         sampling_max_outputs_per_call: MODELER_MAX_OUTPUTS_PER_CALL,
-        stylus_state_modeler_max_input_samples: 10,
+        stylus_state_modeler_max_input_samples: 20,
     }
 }
 
@@ -245,7 +245,7 @@ impl StrokeBuilder {
         let modeler = StrokeModeler::new(params).unwrap_or_default();
         Self {
             modeler,
-            one_euro: OneEuroFilter::new(3.4, 0.08),
+            one_euro: OneEuroFilter::new(4.5, 0.12),
             use_modeler: smoothing_strength > 0.38,
             filter_low_latency: smoothing_strength > 0.08,
             start_ts_us: 0,
@@ -306,7 +306,7 @@ impl StrokeBuilder {
     ) {
         self.use_modeler = config.smoothing_strength > 0.38;
         self.filter_low_latency = config.smoothing_strength > 0.08;
-        self.one_euro = OneEuroFilter::new(3.4, 0.08);
+        self.one_euro = OneEuroFilter::new(4.5, 0.12);
         if self.use_modeler {
             let params = modeler_params_for_smoothing(config.smoothing_strength);
             if self.modeler.reset_w_params(params).is_err() {

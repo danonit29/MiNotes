@@ -1,6 +1,17 @@
+use std::sync::OnceLock;
+use std::time::Instant;
+
 use serde::{Deserialize, Serialize};
 
 use crate::ScreenPoint;
+
+/// Shared monotonic microsecond clock for unifying Win32 pointer history and Flutter pointer timestamps.
+#[must_use]
+pub fn monotonic_us() -> u64 {
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    let origin = ORIGIN.get_or_init(Instant::now);
+    origin.elapsed().as_micros() as u64
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum PointerKind {

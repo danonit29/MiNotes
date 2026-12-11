@@ -11,7 +11,7 @@ use minote_core::{
 use minote_engine::{
     LassoState, LaserTrailPoint, LiveStrokeState, NoteDocument, Page, PageBackground, PageLayoutMode,
     PlacedPage, RulerState, ShapeKind, ShapeObject, Stroke, TapeObject, ViewportEngine,
-    build_stroke_contour,
+    build_stroke_segments,
     viewport::{BASE_BACKDROP_SIDE, TILE_SIZE_PX, TILE_THRESHOLD_PX},
 };
 use minote_pdf::{SearchHit, Tile};
@@ -1087,19 +1087,66 @@ fn draw_vector_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &PageTransform, 
         return;
     }
 
-    // Variable-width ribbon fill for FountainPen, BrushPen, Pencil
-    let contour = build_stroke_contour(stroke);
-    if contour.polygon.len() < 3 {
+    // RNote-style variable-width capsule path for FountainPen, BrushPen, Pencil
+    let segments = build_stroke_segments(stroke);
+    if segments.is_empty() {
         return;
     }
     let mut pb = PathBuilder::new();
-    let p0 = xf.page_to_screen(contour.polygon[0]);
-    pb.move_to(p0.x, p0.y);
-    for p in contour.polygon.iter().skip(1) {
-        let sp = xf.page_to_screen(*p);
-        pb.line_to(sp.x, sp.y);
+    const CAP_K: f32 = 4.0 / 3.0;
+    for seg in segments {
+        let s0 = xf.page_to_screen(seg.p0);
+        let s1 = xf.page_to_screen(seg.p1);
+        let r0 = (seg.r0 * xf.scale).max(0.25);
+        let r1 = (seg.r1 * xf.scale).max(0.25);
+        let dx = s1.x - s0.x;
+        let dy = s1.y - s0.y;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-3 {
+            let k = r0 * CAP_K;
+            pb.move_to(s0.x, s0.y - r0);
+            pb.cubic_to(s0.x + k, s0.y - r0, s0.x + k, s0.y + r0, s0.x, s0.y + r0);
+            pb.cubic_to(s0.x - k, s0.y + r0, s0.x - k, s0.y - r0, s0.x, s0.y - r0);
+            pb.close();
+            continue;
+        }
+        let ux = dx / len;
+        let uy = dy / len;
+        let nx = -uy;
+        let ny = ux;
+        let k0 = r0 * CAP_K;
+        let k1 = r1 * CAP_K;
+
+        let p0_pos_x = s0.x + nx * r0;
+        let p0_pos_y = s0.y + ny * r0;
+        let p0_neg_x = s0.x - nx * r0;
+        let p0_neg_y = s0.y - ny * r0;
+
+        let p1_pos_x = s1.x + nx * r1;
+        let p1_pos_y = s1.y + ny * r1;
+        let p1_neg_x = s1.x - nx * r1;
+        let p1_neg_y = s1.y - ny * r1;
+
+        pb.move_to(p0_neg_x, p0_neg_y);
+        pb.cubic_to(
+            p0_neg_x - ux * k0,
+            p0_neg_y - uy * k0,
+            p0_pos_x - ux * k0,
+            p0_pos_y - uy * k0,
+            p0_pos_x,
+            p0_pos_y,
+        );
+        pb.line_to(p1_pos_x, p1_pos_y);
+        pb.cubic_to(
+            p1_pos_x + ux * k1,
+            p1_pos_y + uy * k1,
+            p1_neg_x + ux * k1,
+            p1_neg_y + uy * k1,
+            p1_neg_x,
+            p1_neg_y,
+        );
+        pb.close();
     }
-    pb.close();
     if let Some(path) = pb.finish() {
         pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
     }

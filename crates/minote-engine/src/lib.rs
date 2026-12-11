@@ -7,7 +7,10 @@ pub mod smart_shape;
 pub mod viewport;
 
 pub use ink_stroke_modeler_rs;
-pub use brush::{StrokeContour, TaperProfile, build_stroke_contour, width_for_point};
+pub use brush::{
+    StrokeContour, StrokeSegment, TaperProfile, build_stroke_contour, build_stroke_segments,
+    width_for_point,
+};
 pub use document::{
     ImageObject, NoteDocument, Page, PageBackground, ShapeKind, ShapeObject, TapeObject,
     TextObject, DocumentKind, create_sample_calculus_notebook,
