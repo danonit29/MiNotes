@@ -225,6 +225,9 @@ fn modeler_params_for_smoothing(smoothing_strength: f32) -> ModelerParams {
 
 pub struct StrokeBuilder {
     modeler: StrokeModeler,
+    one_euro: OneEuroFilter,
+    use_modeler: bool,
+    filter_low_latency: bool,
     start_ts_us: u64,
     last_ts_us: u64,
     modeler_time_s: f64,
@@ -242,6 +245,9 @@ impl StrokeBuilder {
         let modeler = StrokeModeler::new(params).unwrap_or_default();
         Self {
             modeler,
+            one_euro: OneEuroFilter::new(3.4, 0.08),
+            use_modeler: smoothing_strength > 0.38,
+            filter_low_latency: smoothing_strength > 0.08,
             start_ts_us: 0,
             last_ts_us: 0,
             modeler_time_s: 0.0,
@@ -298,8 +304,15 @@ impl StrokeBuilder {
         base_width_pt: f32,
         config: &PenConfig,
     ) {
-        let params = modeler_params_for_smoothing(config.smoothing_strength);
-        if self.modeler.reset_w_params(params).is_err() {
+        self.use_modeler = config.smoothing_strength > 0.38;
+        self.filter_low_latency = config.smoothing_strength > 0.08;
+        self.one_euro = OneEuroFilter::new(3.4, 0.08);
+        if self.use_modeler {
+            let params = modeler_params_for_smoothing(config.smoothing_strength);
+            if self.modeler.reset_w_params(params).is_err() {
+                self.modeler.reset();
+            }
+        } else {
             self.modeler.reset();
         }
         self.start_ts_us = sample.timestamp_us;
@@ -318,25 +331,41 @@ impl StrokeBuilder {
         self.last_modeler_pressure = pressure;
         self.last_tilt = (sample.tilt_x, sample.tilt_y);
 
-        let down_input = ModelerInput {
-            event_type: ModelerInputEventType::Down,
-            pos,
-            time: 0.0,
-            pressure,
-        };
-        let initial_points = match self.modeler.update(down_input) {
-            Ok(results) if !results.is_empty() => results
-                .iter()
-                .map(|r| self.result_to_stroke_point(r, 0))
-                .collect(),
-            _ => vec![StrokePoint {
-                x: page_pt.x,
-                y: page_pt.y,
+        let initial_points = if self.use_modeler {
+            let down_input = ModelerInput {
+                event_type: ModelerInputEventType::Down,
+                pos,
+                time: 0.0,
+                pressure,
+            };
+            match self.modeler.update(down_input) {
+                Ok(results) if !results.is_empty() => results
+                    .iter()
+                    .map(|r| self.result_to_stroke_point(r, 0))
+                    .collect(),
+                _ => vec![StrokePoint {
+                    x: page_pt.x,
+                    y: page_pt.y,
+                    pressure: pressure as f32,
+                    tilt_x: sample.tilt_x,
+                    tilt_y: sample.tilt_y,
+                    dt_ms: 0,
+                }],
+            }
+        } else {
+            let (fx, fy) = if self.filter_low_latency {
+                self.one_euro.filter(page_pt.x, page_pt.y, sample.timestamp_us)
+            } else {
+                (page_pt.x, page_pt.y)
+            };
+            vec![StrokePoint {
+                x: fx,
+                y: fy,
                 pressure: pressure as f32,
                 tilt_x: sample.tilt_x,
                 tilt_y: sample.tilt_y,
                 dt_ms: 0,
-            }],
+            }]
         };
 
         self.active = Some(LiveStrokeState {
@@ -386,6 +415,32 @@ impl StrokeBuilder {
         self.last_tilt = (sample.tilt_x, sample.tilt_y);
 
         let dt_ms = ((sample.timestamp_us.saturating_sub(self.start_ts_us)) / 1000).min(65535) as u16;
+        if !self.use_modeler {
+            let (fx, fy) = if self.filter_low_latency {
+                self.one_euro.filter(page_pt.x, page_pt.y, sample.timestamp_us)
+            } else {
+                (page_pt.x, page_pt.y)
+            };
+            let pt = StrokePoint {
+                x: fx,
+                y: fy,
+                pressure: pressure as f32,
+                tilt_x: sample.tilt_x,
+                tilt_y: sample.tilt_y,
+                dt_ms,
+            };
+            let mut live = self.active.take().unwrap();
+            let should_push = live.raw_points.last().is_none_or(|last| {
+                (pt.x - last.x).powi(2) + (pt.y - last.y).powi(2) >= 0.04
+            });
+            if should_push {
+                live.raw_points.push(pt);
+            }
+            live.predicted_tip = None;
+            self.active = Some(live);
+            return;
+        }
+
         let move_input = ModelerInput {
             event_type: ModelerInputEventType::Move,
             pos,
@@ -434,18 +489,20 @@ impl StrokeBuilder {
         let mut live = self.active.take()?;
         live.predicted_tip = None;
 
-        self.modeler_time_s += 0.001;
-        let up_input = ModelerInput {
-            event_type: ModelerInputEventType::Up,
-            pos: self.last_modeler_pos,
-            time: self.modeler_time_s,
-            pressure: self.last_modeler_pressure,
-        };
-        let fallback_dt_ms = live.raw_points.last().map_or(0, |p| p.dt_ms);
-        if let Ok(results) = self.modeler.update(up_input) {
-            self.append_modeler_results(&mut live, &results, fallback_dt_ms);
+        if self.use_modeler {
+            self.modeler_time_s += 0.001;
+            let up_input = ModelerInput {
+                event_type: ModelerInputEventType::Up,
+                pos: self.last_modeler_pos,
+                time: self.modeler_time_s,
+                pressure: self.last_modeler_pressure,
+            };
+            let fallback_dt_ms = live.raw_points.last().map_or(0, |p| p.dt_ms);
+            if let Ok(results) = self.modeler.update(up_input) {
+                self.append_modeler_results(&mut live, &results, fallback_dt_ms);
+            }
+            self.modeler.reset();
         }
-        self.modeler.reset();
 
         if live.raw_points.len() == 1 {
             let p = live.raw_points[0];
@@ -455,12 +512,17 @@ impl StrokeBuilder {
                 ..p
             });
         }
+        let points = if self.use_modeler {
+            live.raw_points
+        } else {
+            catmull_rom_resample(&live.raw_points, 1.2)
+        };
         let stroke = Stroke::new(
             StrokeId::new(),
             live.tool,
             live.color,
             live.base_width_pt,
-            live.raw_points,
+            points,
         );
         Some((live.page_index, stroke))
     }
@@ -582,5 +644,38 @@ mod tests {
         builder.push(PagePoint::new(102.0, 0.0), &s_slow, &cfg);
         let slow_p = builder.active.as_ref().unwrap().raw_points.last().unwrap().pressure;
         assert!(slow_p > fast_p);
+    }
+
+    #[test]
+    fn low_latency_one_euro_mode_bypasses_spring_modeler() {
+        let cfg = PenConfig {
+            smoothing_strength: 0.25,
+            ..Default::default()
+        };
+        let mut builder = StrokeBuilder::new(cfg.smoothing_strength);
+        let s0 = PenSample {
+            pos: ScreenPoint { x: 0.0, y: 0.0 },
+            pressure: 0.6,
+            timestamp_us: 10_000,
+            ..Default::default()
+        };
+        builder.begin(
+            0,
+            PagePoint::new(10.0, 10.0),
+            &s0,
+            ToolKind::FountainPen,
+            ColorRgba::BLACK,
+            3.0,
+            &cfg,
+        );
+        let s1 = PenSample {
+            pressure: 0.7,
+            timestamp_us: 15_000,
+            ..s0
+        };
+        builder.push(PagePoint::new(22.0, 14.0), &s1, &cfg);
+        assert!(builder.active.as_ref().unwrap().predicted_tip.is_none());
+        let (_, stroke) = builder.finish().unwrap();
+        assert!(stroke.points.len() >= 2);
     }
 }

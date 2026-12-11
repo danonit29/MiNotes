@@ -86,12 +86,35 @@ typedef _GetLiveStrokePointsDart = Pointer<Float> Function(
   Pointer<Void>,
   Pointer<Size>,
 );
+typedef _AttachHwndNative = Void Function(Pointer<Void>, IntPtr);
+typedef _AttachHwndDart = void Function(Pointer<Void>, int);
+typedef _SetCanvasBoundsNative = Void Function(Pointer<Void>, Float, Float, Float, Float);
+typedef _SetCanvasBoundsDart = void Function(Pointer<Void>, double, double, double, double);
+typedef _PollHwPenNative = Int32 Function(Pointer<Void>);
+typedef _PollHwPenDart = int Function(Pointer<Void>);
+typedef _RequestRenderAsyncNative = Uint64 Function(Pointer<Void>);
+typedef _RequestRenderAsyncDart = int Function(Pointer<Void>);
+typedef _PollRenderedFrameNative = Pointer<Uint8> Function(
+  Pointer<Void>,
+  Pointer<Uint32>,
+  Pointer<Uint32>,
+  Pointer<Size>,
+  Pointer<Uint64>,
+);
+typedef _PollRenderedFrameDart = Pointer<Uint8> Function(
+  Pointer<Void>,
+  Pointer<Uint32>,
+  Pointer<Uint32>,
+  Pointer<Size>,
+  Pointer<Uint64>,
+);
 
 class RenderedBuffer {
   final int width;
   final int height;
+  final int generation;
   final Uint8List rgba;
-  const RenderedBuffer(this.width, this.height, this.rgba);
+  const RenderedBuffer(this.width, this.height, this.rgba, {this.generation = 0});
 }
 
 class MiNoteFfi {
@@ -108,9 +131,18 @@ class MiNoteFfi {
   late final _RenderFrameDart _renderFrame;
   late final _RenderThumbDart _renderThumb;
   late final _GetLiveStrokePointsDart _getLiveStrokePoints;
+  late final _AttachHwndDart _attachHwnd;
+  late final _SetCanvasBoundsDart _setCanvasBounds;
+  late final _PollHwPenDart _pollHwPen;
+  late final _RequestRenderAsyncDart _requestRenderAsync;
+  late final _PollRenderedFrameDart _pollRenderedFrame;
 
   Pointer<Void> _handle = nullptr;
   final Pointer<Size> _liveLenPtr = calloc<Size>();
+  final Pointer<Uint32> _frameWPtr = calloc<Uint32>();
+  final Pointer<Uint32> _frameHPtr = calloc<Uint32>();
+  final Pointer<Size> _frameLenPtr = calloc<Size>();
+  final Pointer<Uint64> _frameGenPtr = calloc<Uint64>();
 
   MiNoteFfi._(this._lib) {
     _engineNew = _lib.lookupFunction<_EngineNewNative, _EngineNewDart>('minote_engine_new');
@@ -130,6 +162,14 @@ class MiNoteFfi {
         _lib.lookupFunction<_RenderThumbNative, _RenderThumbDart>('minote_render_thumbnail');
     _getLiveStrokePoints = _lib.lookupFunction<_GetLiveStrokePointsNative,
         _GetLiveStrokePointsDart>('minote_get_live_stroke_points');
+    _attachHwnd = _lib.lookupFunction<_AttachHwndNative, _AttachHwndDart>('minote_attach_hwnd');
+    _setCanvasBounds = _lib.lookupFunction<_SetCanvasBoundsNative, _SetCanvasBoundsDart>(
+        'minote_set_canvas_bounds');
+    _pollHwPen = _lib.lookupFunction<_PollHwPenNative, _PollHwPenDart>('minote_poll_hw_pen');
+    _requestRenderAsync = _lib.lookupFunction<_RequestRenderAsyncNative, _RequestRenderAsyncDart>(
+        'minote_request_render_async');
+    _pollRenderedFrame = _lib.lookupFunction<_PollRenderedFrameNative, _PollRenderedFrameDart>(
+        'minote_poll_rendered_frame');
   }
 
   static MiNoteFfi open(String dataDir) {
@@ -252,25 +292,49 @@ class MiNoteFfi {
     return _pollPdf(_handle) != 0;
   }
 
+  void attachHwnd(int hwnd) {
+    if (_handle == nullptr || hwnd == 0) return;
+    _attachHwnd(_handle, hwnd);
+  }
+
+  void setCanvasBounds(double x, double y, double w, double h) {
+    if (_handle == nullptr) return;
+    _setCanvasBounds(_handle, x, y, w, h);
+  }
+
+  int pollHwPen() {
+    if (_handle == nullptr) return 0;
+    return _pollHwPen(_handle);
+  }
+
+  int requestRenderAsync() {
+    if (_handle == nullptr) return 0;
+    return _requestRenderAsync(_handle);
+  }
+
+  RenderedBuffer? pollRenderedFrame() {
+    if (_handle == nullptr) return null;
+    final ptr = _pollRenderedFrame(_handle, _frameWPtr, _frameHPtr, _frameLenPtr, _frameGenPtr);
+    return _copyFrameBuffer(ptr, _frameWPtr.value, _frameHPtr.value, _frameLenPtr.value,
+        generation: _frameGenPtr.value);
+  }
+
   RenderedBuffer? renderFrame() {
     if (_handle == nullptr) return null;
-    final outW = calloc<Uint32>();
-    final outH = calloc<Uint32>();
-    final outLen = calloc<Size>();
-    try {
-      final ptr = _renderFrame(_handle, outW, outH, outLen);
-      if (ptr == nullptr) return null;
-      final w = outW.value;
-      final h = outH.value;
-      final len = outLen.value;
-      if (w == 0 || h == 0 || len < w * h * 4) return null;
-      final copy = Uint8List.fromList(ptr.asTypedList(len));
-      return RenderedBuffer(w, h, copy);
-    } finally {
-      calloc.free(outW);
-      calloc.free(outH);
-      calloc.free(outLen);
-    }
+    final ptr = _renderFrame(_handle, _frameWPtr, _frameHPtr, _frameLenPtr);
+    return _copyFrameBuffer(ptr, _frameWPtr.value, _frameHPtr.value, _frameLenPtr.value);
+  }
+
+  RenderedBuffer? _copyFrameBuffer(
+    Pointer<Uint8> ptr,
+    int w,
+    int h,
+    int len, {
+    int generation = 0,
+  }) {
+    if (ptr == nullptr || w == 0 || h == 0 || len < w * h * 4) return null;
+    final copy = Uint8List.fromList(ptr.asTypedList(len));
+    return RenderedBuffer(w, h, copy, generation: generation);
   }
 
   Uint8List? renderThumbnail(int pageIndex, int w, int h) {
@@ -301,5 +365,9 @@ class MiNoteFfi {
       _handle = nullptr;
     }
     calloc.free(_liveLenPtr);
+    calloc.free(_frameWPtr);
+    calloc.free(_frameHPtr);
+    calloc.free(_frameLenPtr);
+    calloc.free(_frameGenPtr);
   }
 }

@@ -46,6 +46,8 @@ class Win32WindowControls {
     }
   }
 
+  static int activeHwnd() => _hwnd();
+
   static int _hwnd() {
     _ensureInit();
     if (_user32 == null || _getActiveWindow == null) return 0;

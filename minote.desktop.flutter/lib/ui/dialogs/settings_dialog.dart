@@ -114,6 +114,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                               'gamma': c.pressureGamma,
                               'palm_rejection': c.palmRejection,
                               'stroke_prediction': c.strokePrediction,
+                              'smoothing_strength': c.smoothingStrength,
                             }),
                           ),
                       ],
@@ -148,6 +149,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             'gamma': v,
                             'palm_rejection': c.palmRejection,
                             'stroke_prediction': c.strokePrediction,
+                            'smoothing_strength': c.smoothingStrength,
                           }),
                         ),
                       ),
@@ -184,6 +186,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             'gamma': c.pressureGamma,
                             'palm_rejection': v,
                             'stroke_prediction': c.strokePrediction,
+                            'smoothing_strength': c.smoothingStrength,
                           }),
                         ),
                       ),
@@ -204,7 +207,59 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             'gamma': c.pressureGamma,
                             'palm_rejection': c.palmRejection,
                             'stroke_prediction': v,
+                            'smoothing_strength': c.smoothingStrength,
                           }),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 150,
+                        child: Text(
+                          'Stabilization',
+                          style: TextStyle(color: t.textPrimary, fontSize: 13),
+                        ),
+                      ),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final lvl in const [
+                              ('Off', 0.0),
+                              ('Low', 0.25),
+                              ('Medium', 0.55),
+                              ('High', 0.90),
+                            ])
+                              ChoiceChip(
+                                label: Text(lvl.$1),
+                                selected: c.stabilizationLabel == lvl.$1,
+                                selectedColor: t.selection,
+                                backgroundColor: t.appBg,
+                                labelStyle: TextStyle(
+                                  color: c.stabilizationLabel == lvl.$1
+                                      ? t.accent
+                                      : t.textPrimary,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12,
+                                ),
+                                side: BorderSide(
+                                  color: c.stabilizationLabel == lvl.$1
+                                      ? t.accent
+                                      : t.border,
+                                ),
+                                onSelected: (_) => c.dispatch({
+                                  'cmd': 'set_pen_config',
+                                  'backend': c.penBackend,
+                                  'gamma': c.pressureGamma,
+                                  'palm_rejection': c.palmRejection,
+                                  'stroke_prediction': c.strokePrediction,
+                                  'smoothing_strength': lvl.$2,
+                                }),
+                              ),
+                          ],
                         ),
                       ),
                     ],

@@ -1,10 +1,10 @@
 #![allow(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString, c_char};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,9 @@ use minote_pdf::{
     OutlineItem, PdfBackend, PdfHandle, PdfRenderPool, PdfSource, ReadingColors, ReadingPreset,
     RenderRequest, SearchHit, generate_sample_physics_pdf,
 };
-use minote_platform::detect_platform_capabilities;
+use minote_platform::{PenEvent, PenInputProvider, detect_platform_capabilities};
+#[cfg(target_os = "windows")]
+use minote_platform::windows::Win32PenProvider;
 use minote_storage::{
     AppSettings, CachedTileKey, DocumentCommand, HistoryManager, LruTileCache, MiNoteWorkspace,
     ReadingPosition, TileEntry,
@@ -51,6 +53,160 @@ struct OpenDocSession {
     search_hits: Vec<SearchHit>,
 }
 
+struct RenderJob {
+    generation: u64,
+    doc: NoteDocument,
+    doc_key: String,
+    viewport: ViewportEngine,
+    laser_trail: Vec<LaserTrailPoint>,
+    lasso: LassoState,
+    ruler: RulerState,
+    search_hits: Vec<SearchHit>,
+    canvas_bg: ColorRgba,
+    dpi_scale: f32,
+    pdf_epoch: u64,
+}
+
+struct RenderedFrameResult {
+    generation: u64,
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+struct PendingRenderQueue {
+    job: Option<RenderJob>,
+    shutdown: bool,
+}
+
+struct FrameRenderWorker {
+    pending: Arc<(Mutex<PendingRenderQueue>, Condvar)>,
+    ready: Arc<Mutex<Option<RenderedFrameResult>>>,
+    next_generation: u64,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl FrameRenderWorker {
+    fn new(tile_cache: Arc<Mutex<LruTileCache>>) -> Self {
+        let pending = Arc::new((
+            Mutex::new(PendingRenderQueue {
+                job: None,
+                shutdown: false,
+            }),
+            Condvar::new(),
+        ));
+        let ready = Arc::new(Mutex::new(None::<RenderedFrameResult>));
+        let pending_bg = pending.clone();
+        let ready_bg = ready.clone();
+
+        let handle = std::thread::Builder::new()
+            .name("minote-render-worker".to_string())
+            .spawn(move || {
+                let mut page_cache = StaticPageCache::new(16);
+                let mut out_rgba = Vec::new();
+                loop {
+                    let job = {
+                        let (lock, cvar) = &*pending_bg;
+                        let mut guard = match lock.lock() {
+                            Ok(g) => g,
+                            Err(_) => break,
+                        };
+                        while guard.job.is_none() && !guard.shutdown {
+                            guard = match cvar.wait(guard) {
+                                Ok(g) => g,
+                                Err(_) => return,
+                            };
+                        }
+                        if guard.shutdown && guard.job.is_none() {
+                            break;
+                        }
+                        guard.job.take()
+                    };
+
+                    let Some(job) = job else {
+                        continue;
+                    };
+                    let Ok(mut cache_guard) = tile_cache.lock() else {
+                        continue;
+                    };
+                    let mut input = CanvasRenderInput {
+                        doc: &job.doc,
+                        doc_key: &job.doc_key,
+                        viewport: &job.viewport,
+                        tile_cache: &mut cache_guard,
+                        live_stroke: None,
+                        laser_trail: &job.laser_trail,
+                        lasso: &job.lasso,
+                        ruler: &job.ruler,
+                        search_hits: &job.search_hits,
+                        cursor: None,
+                        canvas_bg: job.canvas_bg,
+                        dpi_scale: job.dpi_scale,
+                        pdf_epoch: job.pdf_epoch,
+                    };
+                    let (width, height) = render_canvas_cached_into(
+                        &mut input,
+                        &mut page_cache,
+                        &mut out_rgba,
+                        true,
+                    );
+                    drop(cache_guard);
+
+                    if let Ok(mut rg) = ready_bg.lock() {
+                        let rgba = std::mem::take(&mut out_rgba);
+                        if let Some(prev) = rg.take() {
+                            out_rgba = prev.rgba;
+                            out_rgba.clear();
+                        }
+                        *rg = Some(RenderedFrameResult {
+                            generation: job.generation,
+                            width,
+                            height,
+                            rgba,
+                        });
+                    }
+                }
+            })
+            .ok();
+
+        Self {
+            pending,
+            ready,
+            next_generation: 1,
+            handle,
+        }
+    }
+
+    fn submit(&mut self, mut job: RenderJob) -> u64 {
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.saturating_add(1);
+        job.generation = generation;
+        let (lock, cvar) = &*self.pending;
+        if let Ok(mut guard) = lock.lock() {
+            guard.job = Some(job);
+            cvar.notify_one();
+        }
+        generation
+    }
+
+    fn take_ready(&self) -> Option<RenderedFrameResult> {
+        self.ready.lock().ok().and_then(|mut g| g.take())
+    }
+}
+
+impl Drop for FrameRenderWorker {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.pending;
+        if let Ok(mut guard) = lock.lock() {
+            guard.shutdown = true;
+            cvar.notify_all();
+        }
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
 pub struct MiNoteEngineHandle {
     workspace: MiNoteWorkspace,
     settings: AppSettings,
@@ -67,8 +223,10 @@ pub struct MiNoteEngineHandle {
     ruler: RulerState,
     laser_trail: Vec<LaserTrailPoint>,
     cursor: Option<OverlayCursor>,
-    tile_cache: LruTileCache,
+    tile_cache: Arc<Mutex<LruTileCache>>,
     page_cache: StaticPageCache,
+    render_worker: FrameRenderWorker,
+    hw_pen: Option<Box<dyn PenInputProvider + Send>>,
     pdf_epoch: u64,
     pdf_backend: AutoPdfBackend,
     pdf_pool: PdfRenderPool,
@@ -174,6 +332,7 @@ struct StateSnapshotDto {
     pressure_gamma: f32,
     palm_rejection: bool,
     stroke_prediction: bool,
+    smoothing_strength: f32,
     windows_ink_available: bool,
     wintab_detected: bool,
     live_pen_pressure: f32,
@@ -181,6 +340,10 @@ struct StateSnapshotDto {
     live_pen_tilt_y: f32,
     live_pen_hover: bool,
     status_message: String,
+}
+
+fn default_smoothing_strength() -> f32 {
+    0.55
 }
 
 #[derive(Deserialize)]
@@ -231,6 +394,8 @@ enum EngineCommand {
         gamma: f32,
         palm_rejection: bool,
         stroke_prediction: bool,
+        #[serde(default = "default_smoothing_strength")]
+        smoothing_strength: f32,
     },
     SaveAll,
     SaveAllQuiet,
@@ -265,6 +430,9 @@ impl MiNoteEngineHandle {
             wakeup_clone.store(true, Ordering::Release);
         });
 
+        let tile_cache = Arc::new(Mutex::new(LruTileCache::new(256 * 1024 * 1024)));
+        let render_worker = FrameRenderWorker::new(tile_cache.clone());
+
         Ok(Self {
             workspace,
             settings,
@@ -281,8 +449,10 @@ impl MiNoteEngineHandle {
             ruler: RulerState::default(),
             laser_trail: Vec::new(),
             cursor: None,
-            tile_cache: LruTileCache::new(256 * 1024 * 1024),
+            tile_cache,
             page_cache: StaticPageCache::new(16),
+            render_worker,
+            hw_pen: None,
             pdf_epoch: 0,
             pdf_backend: AutoPdfBackend::new(),
             pdf_pool,
@@ -567,7 +737,9 @@ impl MiNoteEngineHandle {
                             ReadingPreset::Original
                         }
                     };
-                    self.tile_cache.invalidate_doc(&id.as_str_hyphenated());
+                    if let Ok(mut tc) = self.tile_cache.lock() {
+                        tc.invalidate_doc(&id.as_str_hyphenated());
+                    }
                     self.request_visible_pdf_tiles();
                     self.dirty_canvas = true;
                 }
@@ -700,15 +872,20 @@ impl MiNoteEngineHandle {
                 gamma,
                 palm_rejection,
                 stroke_prediction,
+                smoothing_strength,
             } => {
                 self.settings.pen.backend = match backend.as_str() {
                     "windows_ink" => PenBackendMode::WindowsInk,
                     "wintab" => PenBackendMode::WinTab,
                     _ => PenBackendMode::Auto,
                 };
+                if let Some(hw) = &self.hw_pen {
+                    hw.set_backend_mode(self.settings.pen.backend);
+                }
                 self.settings.pen.curve.gamma = gamma.clamp(0.3, 2.5);
                 self.settings.pen.palm_rejection = palm_rejection;
                 self.settings.pen.stroke_prediction = stroke_prediction;
+                self.settings.pen.smoothing_strength = smoothing_strength.clamp(0.0, 1.0);
                 let _ = self.workspace.save_settings(&self.settings);
             }
             EngineCommand::SaveAll | EngineCommand::SaveAllQuiet => {
@@ -1101,7 +1278,11 @@ impl MiNoteEngineHandle {
                 reading_preset: preset,
                 revision_tag: 0,
             };
-            if self.tile_cache.get(&key).is_none() {
+            let missing = self
+                .tile_cache
+                .lock()
+                .map_or(true, |mut tc| tc.get(&key).is_none());
+            if missing {
                 self.pdf_pool.submit(
                     doc_key.clone(),
                     PdfSource::Path(pdf_path.clone()),
@@ -1136,14 +1317,16 @@ impl MiNoteEngineHandle {
                     reading_preset: preset,
                     revision_tag: 0,
                 };
-                self.tile_cache.insert(
-                    key,
-                    TileEntry {
-                        width: res.width,
-                        height: res.height,
-                        rgba_premul: res.rgba_premul,
-                    },
-                );
+                if let Ok(mut tc) = self.tile_cache.lock() {
+                    tc.insert(
+                        key,
+                        TileEntry {
+                            width: res.width,
+                            height: res.height,
+                            rgba_premul: res.rgba_premul,
+                        },
+                    );
+                }
                 changed = true;
             }
         }
@@ -1686,6 +1869,7 @@ impl MiNoteEngineHandle {
             pressure_gamma: self.settings.pen.curve.gamma,
             palm_rejection: self.settings.pen.palm_rejection,
             stroke_prediction: self.settings.pen.stroke_prediction,
+            smoothing_strength: self.settings.pen.smoothing_strength,
             windows_ink_available: caps.windows_ink_available,
             wintab_detected: caps.wintab_driver_detected,
             live_pen_pressure: self.last_pen_pressure,
@@ -2121,11 +2305,14 @@ pub unsafe extern "C" fn minote_render_frame(
         ColorRgba::rgb(20, 20, 22)
     };
     let doc_key = doc_id.as_str_hyphenated();
+    let Ok(mut tc) = engine.tile_cache.lock() else {
+        return std::ptr::null();
+    };
     let mut input = CanvasRenderInput {
         doc: &session.doc,
         doc_key: &doc_key,
         viewport: &session.viewport,
-        tile_cache: &mut engine.tile_cache,
+        tile_cache: &mut tc,
         live_stroke: None,
         laser_trail: &engine.laser_trail,
         lasso: &engine.lasso,
@@ -2184,19 +2371,20 @@ pub unsafe extern "C" fn minote_render_thumbnail(
     };
     let doc_key = doc_id.as_str_hyphenated();
     let preset = session.doc.reading_colors.preset as u8;
+    let Ok(mut tc) = engine.tile_cache.lock() else {
+        return std::ptr::null();
+    };
     if let PageBackground::PdfPage { pdf_page_index, .. } = page.background {
         let has_any_backdrop = [60u32, 100, 150].iter().any(|&q| {
-            engine
-                .tile_cache
-                .get(&CachedTileKey {
-                    doc_key: doc_key.clone(),
-                    page_index: pdf_page_index,
-                    scale_quantized: q,
-                    tile: None,
-                    reading_preset: preset,
-                    revision_tag: 0,
-                })
-                .is_some()
+            tc.get(&CachedTileKey {
+                doc_key: doc_key.clone(),
+                page_index: pdf_page_index,
+                scale_quantized: q,
+                tile: None,
+                reading_preset: preset,
+                revision_tag: 0,
+            })
+            .is_some()
         });
         if !has_any_backdrop
             && let Some(pdf_path) = &session.doc.pdf_asset_path
@@ -2215,7 +2403,8 @@ pub unsafe extern "C" fn minote_render_thumbnail(
             );
         }
     }
-    let mut rgba = render_thumbnail(page, &doc_key, &mut engine.tile_cache, preset, w, h);
+    let mut rgba = render_thumbnail(page, &doc_key, &mut tc, preset, w, h);
+    drop(tc);
     unpremultiply_rgba_in_place(&mut rgba);
     engine.thumb_buffer = rgba;
     // SAFETY: Caller passes valid out_len pointer.
@@ -2301,4 +2490,239 @@ pub unsafe extern "C" fn minote_get_live_stroke_points(
     } else {
         engine.live_preview_buffer.as_ptr()
     }
+}
+
+/// Attaches the Win32 window handle so `GetPointerPenInfoHistory` captures 200-250Hz pen packets.
+///
+/// # Safety
+/// `handle` must be a valid live engine pointer and `hwnd` must be a live top-level window handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_attach_hwnd(handle: *mut MiNoteEngineHandle, hwnd: isize) {
+    if handle.is_null() || hwnd == 0 {
+        return;
+    }
+    // SAFETY: Caller passes valid handle pointer.
+    let engine = unsafe { &mut *handle };
+    #[cfg(target_os = "windows")]
+    if engine.hw_pen.is_none() {
+        let provider = Win32PenProvider::attach_hwnd(hwnd, || {});
+        provider.set_backend_mode(engine.settings.pen.backend);
+        engine.hw_pen = Some(Box::new(provider));
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = engine;
+}
+
+/// Updates the canvas viewport bounds (in logical client coordinates) for hardware pen routing.
+///
+/// # Safety
+/// `handle` must be a valid live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_set_canvas_bounds(
+    handle: *mut MiNoteEngineHandle,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+) {
+    if handle.is_null() {
+        return;
+    }
+    // SAFETY: Caller passes valid handle pointer.
+    let engine = unsafe { &mut *handle };
+    if let Some(hw) = &engine.hw_pen {
+        hw.set_canvas_bounds(x, y, w, h);
+    }
+}
+
+/// Drains buffered hardware pen packets (200-250Hz) into `StrokeBuilder`.
+/// Bitmask return: `1` = live stroke active, `2` = live updated, `4` = stroke committed, `8` = canvas dirty.
+///
+/// # Safety
+/// `handle` must be a valid live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_poll_hw_pen(handle: *mut MiNoteEngineHandle) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller passes valid handle pointer.
+    let engine = unsafe { &mut *handle };
+    let events: Vec<PenEvent> = match &engine.hw_pen {
+        Some(hw) => hw.receiver().try_iter().collect(),
+        None => return 0,
+    };
+    if events.is_empty() {
+        return i32::from(engine.stroke_builder.active.is_some());
+    }
+
+    let mut live_updated = false;
+    let mut stroke_committed = false;
+    let mut canvas_dirty = false;
+
+    for ev in events {
+        match ev {
+            PenEvent::Down(sample) => {
+                if engine.handle_pen(0, sample) {
+                    canvas_dirty = true;
+                }
+                if engine.stroke_builder.active.is_some() {
+                    live_updated = true;
+                }
+            }
+            PenEvent::Move(sample) => {
+                if engine.handle_pen(1, sample) {
+                    canvas_dirty = true;
+                }
+                if engine.stroke_builder.active.is_some() {
+                    live_updated = true;
+                }
+            }
+            PenEvent::Up(sample) => {
+                let had_live = engine.stroke_builder.active.is_some();
+                if engine.handle_pen(2, sample) {
+                    canvas_dirty = true;
+                }
+                if had_live {
+                    stroke_committed = true;
+                    canvas_dirty = true;
+                }
+            }
+            PenEvent::Hover(_) | PenEvent::Leave => {}
+        }
+    }
+
+    let mut mask = 0_i32;
+    if engine.stroke_builder.active.is_some() {
+        mask |= 1;
+    }
+    if live_updated {
+        mask |= 2;
+    }
+    if stroke_committed {
+        mask |= 4;
+    }
+    if canvas_dirty {
+        mask |= 8;
+    }
+    mask
+}
+
+/// Submits a lightweight visible-page snapshot to the background render worker (non-blocking).
+/// Returns the monotonic render generation id (> 0), or 0 if skipped.
+///
+/// # Safety
+/// `handle` must be a valid live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_request_render_async(handle: *mut MiNoteEngineHandle) -> u64 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller passes valid handle pointer.
+    let engine = unsafe { &mut *handle };
+    engine.dirty_canvas = false;
+    let Some(doc_id) = engine.active_doc_id else {
+        return 0;
+    };
+    let Some(session) = engine.sessions.get(&doc_id) else {
+        return 0;
+    };
+
+    let visible_indices: HashSet<usize> = session
+        .viewport
+        .visible_pages(&session.doc.pages)
+        .into_iter()
+        .map(|p| p.page_index)
+        .collect();
+    let mut light_doc = NoteDocument {
+        id: session.doc.id,
+        title: String::new(),
+        kind: session.doc.kind,
+        folder_id: session.doc.folder_id,
+        cover_color: session.doc.cover_color,
+        pages: Vec::with_capacity(session.doc.pages.len()),
+        pdf_asset_path: None,
+        reading_colors: session.doc.reading_colors,
+        text_body: String::new(),
+        created_at: session.doc.created_at,
+        modified_at: session.doc.modified_at,
+        revisions: session.doc.revisions.clone(),
+    };
+    for (idx, p) in session.doc.pages.iter().enumerate() {
+        if visible_indices.contains(&idx) {
+            light_doc.pages.push(p.clone());
+        } else {
+            light_doc.pages.push(Page {
+                id: p.id,
+                width_pt: p.width_pt,
+                height_pt: p.height_pt,
+                background: p.background.clone(),
+                strokes: Vec::new(),
+                shapes: Vec::new(),
+                texts: Vec::new(),
+                images: Vec::new(),
+                tapes: Vec::new(),
+                bookmarked: p.bookmarked,
+                spatial_index: minote_engine::StrokeSpatialIndex::default(),
+            });
+        }
+    }
+
+    let canvas_bg = if matches!(engine.settings.theme, ThemeMode::Light) {
+        ColorRgba::rgb(242, 243, 246)
+    } else {
+        ColorRgba::rgb(20, 20, 22)
+    };
+    let job = RenderJob {
+        generation: 0,
+        doc: light_doc,
+        doc_key: doc_id.as_str_hyphenated(),
+        viewport: session.viewport.clone(),
+        laser_trail: engine.laser_trail.clone(),
+        lasso: engine.lasso.clone(),
+        ruler: engine.ruler.clone(),
+        search_hits: session.search_hits.clone(),
+        canvas_bg,
+        dpi_scale: engine.dpi_scale,
+        pdf_epoch: engine.pdf_epoch,
+    };
+    engine.render_worker.submit(job)
+}
+
+/// Polls the latest completed background frame without blocking UI.
+///
+/// # Safety
+/// `handle` must be a valid live engine pointer and `out_w`, `out_h`, `out_len`, `out_gen` must be valid or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_poll_rendered_frame(
+    handle: *mut MiNoteEngineHandle,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_len: *mut usize,
+    out_gen: *mut u64,
+) -> *const u8 {
+    if handle.is_null() {
+        return std::ptr::null();
+    }
+    // SAFETY: Caller passes valid handle and output pointers.
+    let engine = unsafe { &mut *handle };
+    let Some(res) = engine.render_worker.take_ready() else {
+        return std::ptr::null();
+    };
+    engine.frame_buffer = res.rgba;
+    // SAFETY: Output pointers checked/assumed valid from FFI caller.
+    unsafe {
+        if !out_w.is_null() {
+            *out_w = res.width;
+        }
+        if !out_h.is_null() {
+            *out_h = res.height;
+        }
+        if !out_len.is_null() {
+            *out_len = engine.frame_buffer.len();
+        }
+        if !out_gen.is_null() {
+            *out_gen = res.generation;
+        }
+    }
+    engine.frame_buffer.as_ptr()
 }

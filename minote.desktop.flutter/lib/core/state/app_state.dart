@@ -9,6 +9,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../bridge/minote_ffi.dart';
+import '../bridge/win32_window.dart';
 import '../theme/design_tokens.dart';
 
 class UiChannel extends ChangeNotifier {
@@ -136,6 +137,7 @@ class LivePreviewStroke {
   Offset? _lastPoint;
   int pointCount = 0;
   Float32List? modeledPoints;
+  int? committedAtGen;
 
   LivePreviewStroke({
     required Offset start,
@@ -187,9 +189,13 @@ class MiNoteController extends ChangeNotifier {
   Timer? _thumbDelayTimer;
   Timer? _thumbSingleTimer;
   bool _rendering = false;
-  bool _pendingRedraw = false;
   bool _overlayScheduled = false;
   bool _disposed = false;
+  bool _hwndAttached = false;
+  double _boundX = 0.0;
+  double _boundY = 0.0;
+  double _boundW = 0.0;
+  double _boundH = 0.0;
   double _lastCanvasW = 0.0;
   double _lastCanvasH = 0.0;
 
@@ -236,7 +242,15 @@ class MiNoteController extends ChangeNotifier {
   double pressureGamma = 1.0;
   bool palmRejection = true;
   bool strokePrediction = true;
+  double smoothingStrength = 0.55;
   bool windowsInkAvailable = true;
+
+  String get stabilizationLabel {
+    if (smoothingStrength <= 0.08) return 'Off';
+    if (smoothingStrength <= 0.38) return 'Low';
+    if (smoothingStrength <= 0.72) return 'Medium';
+    return 'High';
+  }
   bool wintabDetected = false;
   double livePenPressure = 0.0;
   double livePenTiltX = 0.0;
@@ -272,12 +286,16 @@ class MiNoteController extends ChangeNotifier {
     final dataDir = _resolveDataDir();
     _ffi = MiNoteFfi.open(dataDir);
     _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      if (activeDocId != null && !activeIsTextDoc && _ffi.pollPdf()) {
-        requestCanvasRender();
-        if (inEditor) {
-          _scheduleThumbnails(immediate: false);
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 8), (_) {
+      if (activeDocId != null && !activeIsTextDoc) {
+        _drainHwPen();
+        if (_ffi.pollPdf()) {
+          requestCanvasRender();
+          if (inEditor) {
+            _scheduleThumbnails(immediate: false);
+          }
         }
+        _pollAsyncRenderedFrame();
       }
     });
     _autosaveTimer = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -386,6 +404,7 @@ class MiNoteController extends ChangeNotifier {
     pressureGamma = (s['pressure_gamma'] as num?)?.toDouble() ?? 1.0;
     palmRejection = s['palm_rejection'] as bool? ?? true;
     strokePrediction = s['stroke_prediction'] as bool? ?? true;
+    smoothingStrength = (s['smoothing_strength'] as num?)?.toDouble() ?? 0.55;
     windowsInkAvailable = s['windows_ink_available'] as bool? ?? true;
     wintabDetected = s['wintab_detected'] as bool? ?? false;
     livePenPressure = (s['live_pen_pressure'] as num?)?.toDouble() ?? 0.0;
@@ -400,6 +419,8 @@ class MiNoteController extends ChangeNotifier {
     if (activeDocId != prevDoc) {
       _lastCanvasW = 0.0;
       _lastCanvasH = 0.0;
+      liveStroke = null;
+      pendingCommittedStrokes.clear();
       _resizeDebounceTimer?.cancel();
       _thumbDelayTimer?.cancel();
       _thumbJobGen++;
@@ -408,6 +429,7 @@ class MiNoteController extends ChangeNotifier {
         // Defer thumbnail batch until after AnimatedSwitcher 220ms transition completes
         _scheduleThumbnails(immediate: false);
       } else {
+        updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
         canvasImage?.dispose();
         canvasImage = null;
         canvasNotifier.emit();
@@ -666,19 +688,87 @@ class MiNoteController extends ChangeNotifier {
       t == 'brush' ||
       t == 'highlighter';
 
+  void ensureHwPenAttached() {
+    if (_hwndAttached || !Platform.isWindows) return;
+    final hwnd = Win32WindowControls.activeHwnd();
+    if (hwnd != 0) {
+      _ffi.attachHwnd(hwnd);
+      _hwndAttached = true;
+    }
+  }
+
+  void updateCanvasBounds(double x, double y, double w, double h) {
+    if ((_boundX - x).abs() < 0.5 &&
+        (_boundY - y).abs() < 0.5 &&
+        (_boundW - w).abs() < 0.5 &&
+        (_boundH - h).abs() < 0.5) {
+      return;
+    }
+    _boundX = x;
+    _boundY = y;
+    _boundW = w;
+    _boundH = h;
+    _ffi.setCanvasBounds(x, y, w, h);
+  }
+
+  void _drainHwPen() {
+    final mask = _ffi.pollHwPen();
+    final liveActive = (mask & 1) != 0;
+    final liveUpdated = (mask & 2) != 0;
+    final strokeCommitted = (mask & 4) != 0;
+    final canvasDirty = (mask & 8) != 0;
+
+    if (strokeCommitted) {
+      if (liveStroke != null) {
+        pendingCommittedStrokes.add(liveStroke!);
+        liveStroke = null;
+        _scheduleOverlayEmit();
+      }
+      _applyHud(_ffi.getHud());
+      final pageToRefresh = currentPage;
+      _thumbSingleTimer?.cancel();
+      _thumbSingleTimer = Timer(const Duration(milliseconds: 650), () {
+        if (!_disposed && inEditor && !activeIsTextDoc) {
+          _refreshPageThumb(pageToRefresh);
+        }
+      });
+    }
+
+    if (liveUpdated || (liveActive && liveStroke == null)) {
+      final pts = _ffi.getLiveStrokePoints();
+      if (pts != null && pts.length >= 3) {
+        liveStroke ??= LivePreviewStroke(
+          start: Offset(pts[0], pts[1]),
+          color: kInkPalette[activeColorIndex],
+          width: pts[2],
+          isHighlighter: activeTool == 'highlighter',
+        );
+        liveStroke!.updateFromModeled(pts);
+        _scheduleOverlayEmit();
+      }
+    }
+
+    if (canvasDirty) {
+      requestCanvasRender();
+    }
+  }
+
   void requestCanvasRender() {
     if (_disposed) return;
-    if (_rendering) {
-      _pendingRedraw = true;
-      return;
+    final gen = _ffi.requestRenderAsync();
+    if (gen > 0 && pendingCommittedStrokes.isNotEmpty) {
+      for (final s in pendingCommittedStrokes) {
+        s.committedAtGen ??= gen;
+      }
     }
+    _pollAsyncRenderedFrame();
+  }
+
+  void _pollAsyncRenderedFrame() {
+    if (_disposed || _rendering) return;
+    final buf = _ffi.pollRenderedFrame();
+    if (buf == null) return;
     _rendering = true;
-    final commitCutoff = pendingCommittedStrokes.length;
-    final buf = _ffi.renderFrame();
-    if (buf == null) {
-      _rendering = false;
-      return;
-    }
     ui.decodeImageFromPixels(
       buf.rgba,
       buf.width,
@@ -693,17 +783,18 @@ class MiNoteController extends ChangeNotifier {
         canvasImage = img;
         old?.dispose();
         _rendering = false;
-        if (commitCutoff > 0 && pendingCommittedStrokes.isNotEmpty) {
-          final removeCount = commitCutoff.clamp(0, pendingCommittedStrokes.length);
-          pendingCommittedStrokes.removeRange(0, removeCount);
-          overlayVersion++;
-          overlayNotifier.emit();
+        if (pendingCommittedStrokes.isNotEmpty) {
+          final before = pendingCommittedStrokes.length;
+          pendingCommittedStrokes.removeWhere(
+            (s) => s.committedAtGen != null && s.committedAtGen! <= buf.generation,
+          );
+          if (pendingCommittedStrokes.length != before) {
+            overlayVersion++;
+            overlayNotifier.emit();
+          }
         }
         canvasNotifier.emit();
-        if (_pendingRedraw) {
-          _pendingRedraw = false;
-          requestCanvasRender();
-        }
+        _pollAsyncRenderedFrame();
       },
     );
   }

@@ -1,6 +1,7 @@
 #![allow(unsafe_code)]
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use windows_sys::Win32::Foundation::{FreeLibrary, HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -12,8 +13,7 @@ use windows_sys::Win32::UI::Input::Pointer::{
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    PT_PEN, WM_NCDESTROY, WM_POINTERDOWN, WM_POINTERENTER, WM_POINTERLEAVE, WM_POINTERUP,
-    WM_POINTERUPDATE,
+    PT_PEN, WM_NCDESTROY, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE,
 };
 
 use minote_core::{PenBackendMode, PenSample, PointerKind, ScreenPoint};
@@ -39,6 +39,8 @@ struct HookState {
     mode: Mutex<PenBackendMode>,
     canvas_rect: Mutex<CanvasRect>,
     down_active: Mutex<bool>,
+    origin_instant: Instant,
+    last_batch_us: Mutex<u64>,
 }
 
 pub fn probe_capabilities() -> PlatformCapabilities {
@@ -69,6 +71,8 @@ impl Win32PenProvider {
                 h: 0.0,
             }),
             down_active: Mutex::new(false),
+            origin_instant: Instant::now(),
+            last_batch_us: Mutex::new(0),
         });
 
         if hwnd_raw != 0 {
@@ -159,7 +163,7 @@ unsafe extern "system" fn pen_subclass_proc(
 
     if matches!(
         msg,
-        WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERENTER | WM_POINTERLEAVE
+        WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP
     ) {
         // SAFETY: ref_data points to live HookState owned until WM_NCDESTROY.
         let state = unsafe { &*(ref_data as *const HookState) };
@@ -167,13 +171,19 @@ unsafe extern "system" fn pen_subclass_proc(
         let mut ptype = 0_i32;
         // SAFETY: Valid pointer to stack i32 passed to GetPointerType.
         if unsafe { GetPointerType(pointer_id, &mut ptype) } != 0 && ptype == PT_PEN {
-            if msg == WM_POINTERLEAVE {
-                if let Ok(mut d) = state.down_active.lock() {
-                    *d = false;
-                }
-                let _ = state.tx.send(PenEvent::Leave);
-                (state.wake)();
-                return 0;
+            let rect = state
+                .canvas_rect
+                .lock()
+                .map(|r| *r)
+                .unwrap_or(CanvasRect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 0.0,
+                    h: 0.0,
+                });
+            if rect.w <= 1.0 || rect.h <= 1.0 {
+                // SAFETY: Forward messages outside active canvas to Flutter UI.
+                return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
             }
 
             let mut count = 16_u32;
@@ -186,21 +196,27 @@ unsafe extern "system" fn pen_subclass_proc(
                 // SAFETY: `hwnd` is valid in active window message handler.
                 let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
                 let dpi_scale = dpi / 96.0;
-                let rect = state
-                    .canvas_rect
-                    .lock()
-                    .map(|r| *r)
-                    .unwrap_or(CanvasRect {
-                        x: 0.0,
-                        y: 0.0,
-                        w: 0.0,
-                        h: 0.0,
-                    });
+                let now_us = state.origin_instant.elapsed().as_micros() as u64;
+                let prev_us = state.last_batch_us.lock().map(|g| *g).unwrap_or(0);
+                let prev_end_us = prev_us.min(now_us);
+                let cnt = count as usize;
+                let newest_pc = history[0].pointerInfo.PerformanceCount;
+                let oldest_pc = history[cnt - 1].pointerInfo.PerformanceCount;
+                let span_pc = newest_pc.saturating_sub(oldest_pc);
+                let use_batch_span =
+                    cnt > 1 && prev_end_us > 0 && now_us > prev_end_us && (now_us - prev_end_us) <= 50_000 && span_pc > 0;
 
                 let mut captured_any = false;
                 // Windows returns history newest-first; iterate oldest-first
-                for i in (0..count as usize).rev() {
+                for i in (0..cnt).rev() {
                     let info = &history[i];
+                    let in_contact = (info.pointerInfo.pointerFlags & POINTER_FLAG_INCONTACT_BIT) != 0;
+                    let was_down = state.down_active.lock().map(|d| *d).unwrap_or(false);
+                    if msg == WM_POINTERUPDATE && !in_contact && !was_down {
+                        // Let hover pass through to Flutter so tooltips/hover UI keep working
+                        continue;
+                    }
+
                     let mut pt = POINT {
                         x: info.pointerInfo.ptPixelLocation.x,
                         y: info.pointerInfo.ptPixelLocation.y,
@@ -210,7 +226,6 @@ unsafe extern "system" fn pen_subclass_proc(
                     let lx = pt.x as f32 / dpi_scale;
                     let ly = pt.y as f32 / dpi_scale;
 
-                    let was_down = state.down_active.lock().map(|d| *d).unwrap_or(false);
                     let in_canvas = lx >= rect.x
                         && ly >= rect.y
                         && lx <= rect.x + rect.w
@@ -220,7 +235,15 @@ unsafe extern "system" fn pen_subclass_proc(
                     }
                     captured_any = true;
 
-                    let in_contact = (info.pointerInfo.pointerFlags & POINTER_FLAG_INCONTACT_BIT) != 0;
+                    let ts_us = if cnt == 1 {
+                        now_us
+                    } else if use_batch_span {
+                        let rel = info.pointerInfo.PerformanceCount.saturating_sub(oldest_pc);
+                        prev_end_us + (now_us - prev_end_us).saturating_mul(rel) / span_pc
+                    } else {
+                        now_us.saturating_sub((i as u64) * 4167)
+                    };
+
                     let sample = PenSample {
                         pos: ScreenPoint {
                             x: lx - rect.x,
@@ -234,7 +257,7 @@ unsafe extern "system" fn pen_subclass_proc(
                         eraser_inverted: (info.penFlags & (PEN_FLAG_INVERTED_BIT | PEN_FLAG_ERASER_BIT))
                             != 0,
                         kind: PointerKind::Pen,
-                        timestamp_us: info.pointerInfo.PerformanceCount,
+                        timestamp_us: ts_us,
                     };
 
                     let ev = match msg {
@@ -251,12 +274,20 @@ unsafe extern "system" fn pen_subclass_proc(
                             PenEvent::Up(sample)
                         }
                         WM_POINTERUPDATE if in_contact => PenEvent::Move(sample),
-                        _ => PenEvent::Hover(sample),
+                        _ => {
+                            if let Ok(mut d) = state.down_active.lock() {
+                                *d = false;
+                            }
+                            PenEvent::Up(sample)
+                        }
                     };
                     let _ = state.tx.send(ev);
                 }
 
                 if captured_any {
+                    if let Ok(mut g) = state.last_batch_us.lock() {
+                        *g = now_us;
+                    }
                     (state.wake)();
                     return 0;
                 }

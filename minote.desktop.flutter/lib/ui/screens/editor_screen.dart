@@ -25,21 +25,49 @@ class _EditorScreenState extends State<EditorScreen> {
   final TextEditingController _pdfSearchCtrl = TextEditingController();
   final TextEditingController _textDocCtrl = TextEditingController();
   final TextEditingController _inlineTextCtrl = TextEditingController();
+  final GlobalKey _canvasViewportKey = GlobalKey();
   Offset? _inlineTextPos;
   String? _syncedTextDocId;
   bool _showPenFlyout = false;
   bool _showMoreTools = false;
   bool _showWidthFlyout = false;
   bool _showColorFlyout = false;
+  bool _settingsModalOpen = false;
   double _lastMeasuredCanvasW = 0.0;
   double _lastMeasuredCanvasH = 0.0;
 
   @override
   void dispose() {
+    widget.controller.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
     _pdfSearchCtrl.dispose();
     _textDocCtrl.dispose();
     _inlineTextCtrl.dispose();
     super.dispose();
+  }
+
+  void _syncHwCanvasBounds() {
+    if (!mounted) return;
+    final c = widget.controller;
+    if (!c.inEditor ||
+        c.activeIsTextDoc ||
+        c.activeTool == 'text' ||
+        _showPenFlyout ||
+        _showMoreTools ||
+        _showWidthFlyout ||
+        _showColorFlyout ||
+        _inlineTextPos != null ||
+        _settingsModalOpen) {
+      c.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
+      return;
+    }
+    final box = _canvasViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) {
+      c.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
+      return;
+    }
+    final topLeft = box.localToGlobal(Offset.zero);
+    c.ensureHwPenAttached();
+    c.updateCanvasBounds(topLeft.dx, topLeft.dy, box.size.width, box.size.height);
   }
 
   @override
@@ -54,6 +82,7 @@ class _EditorScreenState extends State<EditorScreen> {
           _syncedTextDocId = c.activeDocId;
           _textDocCtrl.text = c.textDocBody;
         }
+        WidgetsBinding.instance.addPostFrameCallback((_) => _syncHwCanvasBounds());
 
         return Container(
           color: t.appBg,
@@ -604,6 +633,7 @@ class _EditorScreenState extends State<EditorScreen> {
         }
 
         return Stack(
+          key: _canvasViewportKey,
           children: [
             MouseRegion(
               onExit: (_) => c.clearHoverCursor(),
@@ -749,6 +779,8 @@ class _EditorScreenState extends State<EditorScreen> {
       t == 'fountain' || t == 'ballpoint' || t == 'pencil';
 
   void _openSettings(BuildContext context) {
+    _settingsModalOpen = true;
+    widget.controller.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
     showGeneralDialog(
       context: context,
       barrierDismissible: true,
@@ -766,7 +798,10 @@ class _EditorScreenState extends State<EditorScreen> {
         );
       },
       pageBuilder: (_, _, _) => SettingsDialog(controller: widget.controller),
-    );
+    ).then((_) {
+      _settingsModalOpen = false;
+      _syncHwCanvasBounds();
+    });
   }
 }
 

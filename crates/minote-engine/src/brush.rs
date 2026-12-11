@@ -21,16 +21,16 @@ pub fn width_for_point(
                 let d = ((pt.x - p.x).powi(2) + (pt.y - p.y).powi(2)).sqrt();
                 let dt_s = (f32::from(pt.dt_ms.saturating_sub(p.dt_ms)) / 1000.0).max(0.004);
                 let speed = d / dt_s;
-                (1.18 - speed * 0.00045).clamp(0.68, 1.18)
+                (1.10 - speed * 0.00032).clamp(0.76, 1.10)
             });
-            base * (0.38 + 1.12 * pt.pressure) * speed_factor
+            base * (0.52 + 0.88 * pt.pressure) * speed_factor
         }
         ToolKind::BallpointPen => base * (0.88 + 0.24 * pt.pressure),
         ToolKind::Pencil => {
             let tilt_mag = (pt.tilt_x * pt.tilt_x + pt.tilt_y * pt.tilt_y).sqrt().clamp(0.0, 1.0);
             base * (0.55 + 0.75 * pt.pressure) * (1.0 + 0.65 * tilt_mag)
         }
-        ToolKind::BrushPen => base * (0.22 + 1.85 * pt.pressure),
+        ToolKind::BrushPen => base * (0.34 + 1.48 * pt.pressure),
         ToolKind::Highlighter => base * 4.2,
         ToolKind::LaserPointer => base * 1.4,
         _ => base,
@@ -42,24 +42,31 @@ pub struct TaperProfile {
     pub start_len: f32,
     pub end_len: f32,
     pub total_len: f32,
+    pub min_factor: f32,
 }
 
 impl TaperProfile {
     #[must_use]
     pub fn for_stroke(tool: ToolKind, base_width_pt: f32, total_len: f32) -> Self {
         let base = base_width_pt.max(0.5);
-        let (start_len, end_len) = match tool {
-            ToolKind::FountainPen => (0.0_f32, (base * 2.5).min(total_len * 0.35)),
-            ToolKind::BrushPen => (
-                (base * 1.4).min(total_len * 0.25),
-                (base * 3.5).min(total_len * 0.40),
+        let (start_len, end_len, min_factor) = match tool {
+            ToolKind::FountainPen => (
+                (base * 0.9).min(total_len * 0.15),
+                (base * 1.8).min(total_len * 0.25),
+                0.42_f32,
             ),
-            _ => (0.0_f32, 0.0_f32),
+            ToolKind::BrushPen => (
+                (base * 1.2).min(total_len * 0.22),
+                (base * 2.5).min(total_len * 0.32),
+                0.22_f32,
+            ),
+            _ => (0.0_f32, 0.0_f32, 1.0_f32),
         };
         Self {
             start_len,
             end_len,
             total_len,
+            min_factor,
         }
     }
 
@@ -67,13 +74,15 @@ impl TaperProfile {
     pub fn factor_at(self, running_len: f32, apply_end: bool) -> f32 {
         let ts = if self.start_len > 1e-4 && running_len < self.start_len {
             let t = (running_len / self.start_len).clamp(0.0, 1.0);
-            t * (2.0 - t)
+            let smooth = t * (2.0 - t);
+            self.min_factor + (1.0 - self.min_factor) * smooth
         } else {
             1.0
         };
         let te = if apply_end && self.end_len > 1e-4 && (self.total_len - running_len) < self.end_len {
             let t = ((self.total_len - running_len) / self.end_len).clamp(0.0, 1.0) - 1.0;
-            t * t * t + 1.0
+            let smooth = t * t * t + 1.0;
+            self.min_factor + (1.0 - self.min_factor) * smooth
         } else {
             1.0
         };
@@ -223,22 +232,18 @@ pub fn build_stroke_contour(stroke: &Stroke) -> StrokeContour {
     let mut end_cap = Vec::new();
     const FIXED_PI: f32 = std::f32::consts::PI + 0.0001;
 
-    if taper.start_len <= 1e-4 && !right_pts.is_empty() {
+    if !right_pts.is_empty() {
         for step in 1..=13 {
             let t = step as f32 / 13.0;
             start_cap.push(v_rot_around(right_pts[0], first_pt, FIXED_PI * t));
         }
     }
 
-    if taper.end_len > 1e-4 {
-        end_cap.push(last_pt);
-    } else {
-        let dir = v_perp(v_mul(vectors[vectors.len() - 1], -1.0));
-        let start = v_add(last_pt, v_mul(dir, last_radius));
-        for step in 1..=14 {
-            let t = step as f32 / 14.0;
-            end_cap.push(v_rot_around(start, last_pt, FIXED_PI * t));
-        }
+    let dir = v_perp(v_mul(vectors[vectors.len() - 1], -1.0));
+    let start = v_add(last_pt, v_mul(dir, last_radius));
+    for step in 1..=14 {
+        let t = step as f32 / 14.0;
+        end_cap.push(v_rot_around(start, last_pt, FIXED_PI * t));
     }
 
     let mut polygon = Vec::with_capacity(
