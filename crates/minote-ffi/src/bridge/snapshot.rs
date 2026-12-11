@@ -6,10 +6,10 @@ use minote_pdf::{OutlineItem, ReadingPreset};
 use minote_platform::detect_platform_capabilities;
 
 use crate::MiNoteEngineHandle;
-use crate::dto::{
+use crate::bridge::dto::{
     DocCardDto, FolderDto, OutlineDto, PageMetaDto, SearchHitDto, StateSnapshotDto, TabDto,
 };
-use crate::shape_ops::shape_kind_to_str;
+use crate::input::shape_ops::shape_kind_to_str;
 
 impl MiNoteEngineHandle {
     pub(crate) fn snapshot_json(&self) -> String {

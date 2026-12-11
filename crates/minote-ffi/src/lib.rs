@@ -27,19 +27,16 @@ use minote_storage::{
     AppSettings, CachedTileKey, HistoryManager, LruTileCache, MiNoteWorkspace, ReadingPosition,
 };
 
+mod bridge;
 mod commands;
-mod dto;
-mod pen_input;
+mod input;
 mod seed;
-mod shape_ops;
-mod snapshot;
-mod worker;
 
-use dto::{EngineCommand, HudSnapshotDto};
+use bridge::dto::{EngineCommand, HudSnapshotDto};
+use bridge::snapshot::{tool_to_str, unpremultiply_rgba_in_place};
+use bridge::worker::{FrameRenderWorker, RenderJob};
+use input::shape_ops::ActiveLassoTransform;
 use seed::seed_sample_data_if_empty;
-use shape_ops::ActiveLassoTransform;
-use snapshot::{tool_to_str, unpremultiply_rgba_in_place};
-use worker::{FrameRenderWorker, RenderJob};
 
 pub(crate) const PALETTE: [ColorRgba; 6] = [
     ColorRgba::rgb(22, 22, 24),

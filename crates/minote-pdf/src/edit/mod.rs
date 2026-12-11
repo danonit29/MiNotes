@@ -1,10 +1,12 @@
+pub mod sample_pdf;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::backend::{OutlineItem, PdfError};
-use crate::pdf_export::{ExportPageOverlay, export_annotated_pdf_impl};
+use crate::export::pdf_export::{ExportPageOverlay, export_annotated_pdf_impl};
 
 pub struct LopdfEditor;
 
@@ -211,10 +213,12 @@ mod tests {
     use minote_core::{ColorRgba, PagePoint};
 
     use crate::backend::{PdfBackend, RenderRequest, Tile};
+    use crate::export::pdf_export::{
+        ExportCapsule, ExportShape, ExportShapeKind, ExportStroke, HIGHLIGHT_GS_NAME,
+    };
     use crate::hayro_backend::HayroPdfBackend;
-    use crate::pdf_export::{ExportCapsule, ExportShape, ExportShapeKind, ExportStroke, HIGHLIGHT_GS_NAME};
     use crate::reading::ReadingColors;
-    use crate::sample_pdf::generate_sample_physics_pdf;
+    use super::sample_pdf::generate_sample_physics_pdf;
 
     #[test]
     fn export_vector_capsules_shapes_and_highlighter_produce_valid_pdf() {

@@ -16,7 +16,7 @@ use crate::backend::{
     OutlineItem, PdfBackend, PdfCapabilities, PdfError, PdfHandle, PdfPageInfo, PdfSource,
     RenderRequest, RenderResult,
 };
-use crate::edit_lopdf::LopdfEditor;
+use crate::edit::LopdfEditor;
 use crate::text_extract::{PageText, SearchHit, extract_page_text};
 
 enum BackingData {

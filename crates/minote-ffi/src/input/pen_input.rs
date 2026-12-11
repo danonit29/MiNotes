@@ -6,7 +6,7 @@ use minote_core::{ObjectId, PenSample, PointerKind, ToolKind, pen::PenButtonActi
 use minote_engine::{LaserTrailPoint, ShapeObject, TapeObject, erase_partial_stroke, recognize_smart_shape};
 use minote_storage::DocumentCommand;
 
-use crate::shape_ops::{
+use crate::input::shape_ops::{
     apply_lasso_transform, begin_lasso_transform, build_drag_shape, content_without_selection,
     eraser_hits_shape,
 };

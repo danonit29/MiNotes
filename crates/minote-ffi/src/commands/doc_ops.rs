@@ -1,0 +1,232 @@
+//! Document opening, tab closing, item creation, and PDF import handlers.
+
+use minote_core::{ColorRgba, DocId, FolderId, PaperColor, PaperSize, PaperTemplate};
+use minote_engine::{
+    DocumentKind, LibraryFilter, NoteDocument, Page, PageLayoutMode, ViewportEngine, ZoomFit,
+};
+use minote_pdf::{PdfBackend, PdfSource, ReadingColors};
+use minote_storage::{HistoryManager, ReadingPosition};
+
+use crate::{MiNoteEngineHandle, OpenDocSession, PALETTE};
+
+impl MiNoteEngineHandle {
+    pub(crate) fn open_doc_by_str(&mut self, id_str: &str) {
+        let Ok(uuid) = uuid::Uuid::parse_str(id_str) else {
+            return;
+        };
+        let doc_id = DocId::from_uuid(uuid);
+        if !self.sessions.contains_key(&doc_id) {
+            let Ok(doc) = self.workspace.load_document(doc_id) else {
+                self.status_message = "Failed to load document".into();
+                return;
+            };
+            let mut viewport = ViewportEngine::default();
+            if doc.kind == DocumentKind::Whiteboard {
+                viewport.layout = PageLayoutMode::Infinite;
+                viewport.fit = ZoomFit::ActualSize;
+                viewport.set_viewport_size(&doc.pages, self.last_canvas_w, self.last_canvas_h);
+                if let Ok(Some(saved_pos)) = self.workspace.db.load_reading_position(doc_id) {
+                    viewport.zoom = saved_pos.zoom.clamp(0.05, 10.0);
+                    viewport.scroll_x = -viewport.viewport_w * 0.5;
+                    viewport.scroll_y = saved_pos.scroll_y;
+                } else {
+                    viewport.reset_origin();
+                }
+            } else {
+                if doc.pages.first().is_some_and(|p| p.width_pt > p.height_pt) {
+                    viewport.fit = ZoomFit::FitPage;
+                }
+                viewport.set_viewport_size(&doc.pages, self.last_canvas_w, self.last_canvas_h);
+                if let Ok(Some(saved_pos)) = self.workspace.db.load_reading_position(doc_id) {
+                    viewport.go_to_page(&doc.pages, saved_pos.page_index, false);
+                    viewport.zoom = saved_pos.zoom.clamp(0.2, 6.0);
+                    viewport.scroll_y = saved_pos.scroll_y.max(0.0);
+                }
+            }
+
+            let mut pdf_handle = None;
+            let mut outline = Vec::new();
+            if let Some(pdf_path) = &doc.pdf_asset_path
+                && let Ok(h) = self.pdf_backend.open(PdfSource::Path(pdf_path.clone()))
+            {
+                outline = self.pdf_backend.outline(h).unwrap_or_default();
+                pdf_handle = Some(h);
+            }
+
+            self.sessions.insert(
+                doc_id,
+                OpenDocSession {
+                    doc,
+                    history: HistoryManager::default(),
+                    viewport,
+                    pdf_handle,
+                    outline,
+                    search_hits: Vec::new(),
+                },
+            );
+            self.tab_order.push(doc_id);
+        }
+        self.active_doc_id = Some(doc_id);
+        self.dirty_canvas = true;
+        self.request_visible_pdf_tiles();
+    }
+
+    pub(super) fn close_tab_by_str(&mut self, id_str: &str) {
+        let Ok(uuid) = uuid::Uuid::parse_str(id_str) else {
+            return;
+        };
+        let doc_id = DocId::from_uuid(uuid);
+        if let Some(session) = self.sessions.remove(&doc_id) {
+            let _ = self.workspace.save_document(&session.doc);
+            let _ = self.workspace.db.save_reading_position(
+                doc_id,
+                ReadingPosition {
+                    page_index: session.viewport.current_page,
+                    zoom: session.viewport.zoom,
+                    scroll_y: session.viewport.scroll_y,
+                },
+            );
+            if let Some(h) = session.pdf_handle {
+                self.pdf_backend.close(h);
+            }
+        }
+        self.tab_order.retain(|x| *x != doc_id);
+        if self.active_doc_id == Some(doc_id) {
+            self.active_doc_id = self.tab_order.last().copied();
+        }
+        self.dirty_canvas = true;
+    }
+
+    pub(super) fn create_new_item(&mut self, kind: &str) {
+        let folder_id = match self.filter {
+            LibraryFilter::Folder(fid) => Some(fid),
+            _ => None,
+        };
+        match kind {
+            "import" => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("PDF & MiNote", &["pdf", "minote"])
+                    .pick_file()
+                {
+                    let ext = path
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if ext == "minote" {
+                        if let Ok(doc) = self.workspace.import_minote_archive(&path, folder_id) {
+                            let id = doc.id.as_str_hyphenated();
+                            self.open_doc_by_str(&id);
+                        }
+                    } else if ext == "pdf" {
+                        self.import_pdf_path(&path, folder_id);
+                    }
+                }
+            }
+            "notebook" => {
+                let doc = NoteDocument::new_notebook(
+                    "Untitled Notebook".into(),
+                    PaperSize::A4Landscape,
+                    PaperTemplate::Ruled,
+                    PaperColor::PureWhite,
+                    PALETTE[1],
+                    folder_id,
+                );
+                let id = doc.id.as_str_hyphenated();
+                if self.workspace.save_document(&doc).is_ok() {
+                    self.open_doc_by_str(&id);
+                }
+            }
+            "quick_note" => {
+                let doc = NoteDocument::new_notebook(
+                    format!("Quick Note {}", chrono::Local::now().format("%H:%M")),
+                    PaperSize::A4Landscape,
+                    PaperTemplate::Ruled,
+                    PaperColor::WarmCream,
+                    PALETTE[4],
+                    folder_id,
+                );
+                let id = doc.id.as_str_hyphenated();
+                if self.workspace.save_document(&doc).is_ok() {
+                    self.open_doc_by_str(&id);
+                }
+            }
+            "whiteboard" => {
+                let doc = NoteDocument::new_whiteboard("Infinite Whiteboard".into(), folder_id);
+                let id = doc.id.as_str_hyphenated();
+                if self.workspace.save_document(&doc).is_ok() {
+                    self.open_doc_by_str(&id);
+                }
+            }
+            "text" => {
+                let doc = NoteDocument::new_text_document("New Text Note".into(), folder_id);
+                let id = doc.id.as_str_hyphenated();
+                if self.workspace.save_document(&doc).is_ok() {
+                    self.open_doc_by_str(&id);
+                }
+            }
+            "image" => {
+                let doc = NoteDocument::new_notebook(
+                    "Image Annotation".into(),
+                    PaperSize::A4Landscape,
+                    PaperTemplate::Blank,
+                    PaperColor::PureWhite,
+                    PALETTE[2],
+                    folder_id,
+                );
+                let id = doc.id.as_str_hyphenated();
+                if self.workspace.save_document(&doc).is_ok() {
+                    self.open_doc_by_str(&id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn import_pdf_path(&mut self, src: &std::path::Path, folder_id: Option<FolderId>) {
+        let doc_id = DocId::new();
+        let dst = self.workspace.doc_dir(doc_id).join("assets").join("original.pdf");
+        if let Some(p) = dst.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        if std::fs::copy(src, &dst).is_err() {
+            return;
+        }
+        let Ok(handle) = self.pdf_backend.open(PdfSource::Path(dst.clone())) else {
+            return;
+        };
+        let count = self.pdf_backend.page_count(handle).unwrap_or(1);
+        let mut pages = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let info = self.pdf_backend.page_info(handle, i).ok();
+            let w = info.as_ref().map_or(595.0, |x| x.width_pt);
+            let h = info.as_ref().map_or(842.0, |x| x.height_pt);
+            pages.push(Page::new_pdf(i, w, h));
+        }
+        self.pdf_backend.close(handle);
+
+        let title = src
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Imported.pdf")
+            .to_string();
+        let now = chrono::Utc::now();
+        let doc = NoteDocument {
+            id: doc_id,
+            title,
+            kind: DocumentKind::PdfDocument,
+            folder_id,
+            cover_color: ColorRgba::rgb(38, 92, 156),
+            pages,
+            pdf_asset_path: Some(dst),
+            reading_colors: ReadingColors::default(),
+            text_body: String::new(),
+            created_at: now,
+            modified_at: now,
+            revisions: Default::default(),
+        };
+        if self.workspace.save_document(&doc).is_ok() {
+            self.open_doc_by_str(&doc_id.as_str_hyphenated());
+        }
+    }
+}

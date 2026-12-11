@@ -59,9 +59,12 @@ J:\MiNotes\
 │   │       ├── hayro_backend.rs                # HayroPdfBackend (memmap2 + Hayro 0.9 + Tile 512x512 + catch_unwind) & AutoPdfBackend
 │   │       ├── pool.rs                         # PdfRenderPool (background workers qua crossbeam-channel, bump_generation)
 │   │       ├── text_extract.rs                 # TextCollector impl hayro_interpret::Device -> PageText, TextGlyph, SearchHit & find()
-│   │       ├── edit_lopdf.rs                   # LopdfEditor (Outline, Rotate, Delete, Merge, Split)
-│   │       ├── pdf_export.rs                   # Export Vector PDF: capsule thanh đậm, ExtGState Highlighter, hình học
-│   │       └── sample_pdf.rs                   # generate_sample_physics_pdf() tạo PDF mẫu kèm Outline thật
+│   │       ├── edit/
+│   │       │   ├── mod.rs                      # LopdfEditor (Outline, Rotate, Delete, Merge, Split)
+│   │       │   └── sample_pdf.rs               # generate_sample_physics_pdf() tạo PDF mẫu kèm Outline thật
+│   │       └── export/
+│   │           ├── mod.rs                      # Export trait / re-export định dạng xuất
+│   │           └── pdf_export.rs               # Export Vector PDF: capsule thanh đậm, ExtGState Highlighter, hình học
 │   │
 │   ├── minote-engine/                          # [L2] Lõi nghiệp vụ thống nhất (Document, Ink, Brush, Selection, Viewport)
 │   │   ├── Cargo.toml
@@ -107,13 +110,20 @@ J:\MiNotes\
 │       ├── Cargo.toml                          # crate-type = ["cdylib", "rlib"]
 │       └── src/
 │           ├── lib.rs                          # MiNoteEngineHandle & Export extern "C" C-ABI (engine, scroll, resize, pen, render, thumb)
-│           ├── dto.rs                          # StateSnapshotDto, HudSnapshotDto, EngineCommand
-│           ├── worker.rs                       # FrameRenderWorker luồng render khung hình nền
-│           ├── commands.rs                     # Thực thi EngineCommand, quản lý Doc/Tab/PDF & Export PDF/minote
-│           ├── pen_input.rs                    # handle_pen() điều phối XP-Pen/chuột, Shape drag, Lasso transform & Eraser
-│           ├── snapshot.rs                     # snapshot_json() & unpremultiply_rgba_in_place()
 │           ├── seed.rs                         # seed_sample_data_if_empty() dữ liệu mẫu khởi tạo lần đầu
-│           └── shape_ops.rs                    # Helper thuần: kéo-vẽ hình (build_drag_shape), Lasso move/resize/delete, eraser_hits_shape
+│           ├── bridge/
+│           │   ├── mod.rs
+│           │   ├── dto.rs                      # StateSnapshotDto, HudSnapshotDto, EngineCommand
+│           │   ├── snapshot.rs                 # snapshot_json() & unpremultiply_rgba_in_place()
+│           │   └── worker.rs                   # FrameRenderWorker luồng render khung hình nền
+│           ├── input/
+│           │   ├── mod.rs
+│           │   ├── pen_input.rs                # handle_pen() điều phối XP-Pen/chuột, Shape drag, Lasso transform & Eraser
+│           │   └── shape_ops.rs                # Helper thuần: kéo-vẽ hình (build_drag_shape), Lasso move/resize/delete, eraser_hits_shape
+│           └── commands/
+│               ├── mod.rs                      # execute() điều phối EngineCommand
+│               ├── doc_ops.rs                  # Mở/đóng tab, tạo mới tài liệu, nhập PDF
+│               └── export_ops.rs               # Xuất Vector PDF, .minote, merge/split PDF
 │
 └── minote.desktop.flutter/                     # [L6] Ứng dụng Flutter Desktop (xuất ra MiNote.exe + nhúng minote_ffi.dll)
         ├── pubspec.yaml                        # material_ui: ^1.1.0, ffi: ^2.1.3, cupertino_icons: ^1.0.8
@@ -131,7 +141,10 @@ J:\MiNotes\
         │   │   ├── bridge/
         │   │   │   ├── minote_ffi.dart         # Wrapper dart:ffi gọi 10 hàm C-ABI từ minote_ffi.dll
         │   │   │   └── win32_window.dart       # Win32WindowControls (startDrag, minimize, toggleMaximize, close)
-        │   │   └── state/app_state.dart        # MiNoteController (ChangeNotifier, live stroke preview, PDF 16ms polling, autosave 15s)
+        │   │   └── state/
+        │   │       ├── app_state.dart          # MiNoteController (tab, library, render polling, autosave)
+        │   │       ├── pen_state.dart          # LivePreviewStroke & điều phối sự kiện bút/chuột/zoom (part)
+        │   │       └── pdf_models.dart         # DTO models (FolderModel, DocCardModel, TabModel, PageMetaModel, OutlineModel, SearchHitModel)
         │   └── ui/
         │       ├── widgets/
         │       │   ├── window_chrome.dart      # MiNoteBrandMark, WindowControlsBar, ThemePillToggle, AnimatedIconBtn
@@ -189,26 +202,26 @@ MiNoteData/
 - Flutter (`minote.desktop.flutter`): tuân thủ `flutter_lints: ^6.0.0`, dùng `package:material_ui/material_ui.dart` theo chuẩn Flutter 3.50+, đảm bảo `flutter analyze` đạt **0 issues found**.
 - C++ Windows Runner (`minote.desktop.flutter/windows/runner/`): biên dịch với `/W4 /WX` (**0 Warning**).
 
-### 3.3. Quy Tắc Tách Module & Mở Rộng Mã Nguồn (Chỉ Tách Khi Thực Sự Cần)
+### 3.3. Quy Tắc Tách Module, Tổ Chức Folder & Mở Rộng Mã Nguồn
 
-1. **Ngưỡng tách file (Chống Over-engineering)**:
-   - **KHÔNG tách nhỏ** các file đang gọn (`≤ 600` dòng, một trách nhiệm rõ ràng như `ink.rs`, `brush.rs`, `viewport.rs`) thành nhiều file 30–50 dòng gây phân mảnh luồng đọc.
-   - **CHỈ tách module con** khi thỏa mãn ít nhất 1 trong 2 điều kiện:
-     - File vượt **`800–1.000` dòng** và bắt đầu khó điều hướng/bảo trì.
-     - File chứa **từ 2–3 trách nhiệm độc lập** hoặc thêm tính năng mới làm phình to cấu trúc hiện tại (ví dụ thêm nhiều loại hình học, nhiều backend render/export, hoặc nhiều màn hình/panel UI mới).
+1. **Nguyên tắc Đơn Trách Nhiệm (Cohesion-First — KHÔNG ép ngưỡng số dòng cứng)**:
+   - **KHÔNG lấy số dòng (LOC) làm luật cứng để cắt file một cách máy móc.** Một file dài (~1.000 dòng hoặc hơn) nhưng đảm nhiệm **đúng 1 trách nhiệm duy nhất, mạch logic liền khối** (ví dụ: một thuật toán hình học, một bộ máy trạng thái thuần, hay một bộ test đầy đủ) thì **giữ nguyên**, tuyệt đối không chẻ đôi gây đứt mạch đọc.
+   - **KHÔNG tách nhỏ** các file đang gọn (`ink.rs`, `brush.rs`, `viewport.rs`, `selection.rs`) thành nhiều file 30–50 dòng gây phân mảnh (over-engineering).
+   - **CHỈ tách file** khi thỏa mãn ít nhất 1 trong 2 điều kiện thực chất:
+     - File đang gộp **từ 2–3 trách nhiệm độc lập** có lý do thay đổi khác nhau (ví dụ trộn UI layout với painter GPU, hoặc trộn quản lý Tab/Doc với Export PDF và Zoom/Tool dispatch).
+     - Bổ sung một nhánh tính năng mới độc lập (ví dụ thêm `svg_export.rs` bên cạnh `pdf_export.rs`) mà việc nhồi vào file cũ làm lẫn lộn ranh giới.
 
-2. **Nguyên tắc tách sạch (Giữ nguyên API & Đồ thị phụ thuộc)**:
+2. **Quy tắc Gom Folder Con (Chống Phẳng Hóa Thư Mục)**:
+   - Một thư mục (`src/`, `screens/`, `widgets/`) chỉ nên giữ khoảng **3–6 file phẳng**.
+   - Khi số file cùng cấp vượt **`6–7` file**, bắt buộc gom theo **nhóm chức năng (feature folder)** (ví dụ `bridge/`, `input/`, `commands/` trong `minote-ffi`, `edit/`, `export/` trong `minote-pdf`, hoặc `editor/`, `library/` trong Flutter `screens/`).
+
+3. **Nguyên tắc Tách Sạch (Giữ nguyên API & Đồ thị phụ thuộc)**:
    - Tuyệt đối không tạo vòng lặp phụ thuộc giữa 7 crates (`L0` ➔ `L6`).
-   - Với **Rust**: tách thành module con trong cùng crate (`src/<ten_nhom>/mod.rs` hoặc `src/<module>.rs`) và `pub use` lại qua `lib.rs` để không phá vỡ crate gọi tới.
-   - Với **Flutter**: tách widget/painter lớn thành các file con theo màn hình (`ui/screens/editor/...`), tách logic vẽ (`CustomPainter`) khỏi layout toolbar/drawer.
+   - Với **Rust**: gom thành module con (`src/<nhom>/mod.rs`) và `pub use` lại qua `lib.rs` để không phá vỡ crate gọi tới.
+   - Với **Flutter**: tách widget/painter theo màn hình (`ui/screens/<screen>/...`) bằng `part` hoặc widget công khai độc lập; tách DTO models và luồng bút khỏi controller chính khi cần.
 
-3. **Lộ trình tách chuẩn cho các file trọng tâm khi mở rộng**:
-   - `crates/minote-ffi/src/`: `worker.rs` (render nền), `commands.rs` (JSON dispatch), `seed.rs` (dữ liệu mẫu), `lib.rs` (C-ABI `extern "C"`).
-   - `crates/minote-graphics/src/`: `cache.rs` (`StaticPageCache`), `paper.rs` (nền giấy), `ink_draw.rs` (vẽ nét/capsule), `compositor.rs` (ghép 6 lớp & PDF tile).
-   - `minote.desktop.flutter/lib/ui/screens/editor/`: `editor_toolbar.dart`, `editor_drawer.dart`, `canvas_viewport.dart`, `live_overlay_painter.dart`.
-
-4. **Kiểm chuẩn sau khi tách**:
-   - Mọi đợt refactor tách file phải giữ nguyên hành vi hiện có và vượt qua đầy đủ Mục 6 (`0 Error, 0 Warning`, `SMOKE_EXIT=0`).
+4. **Kiểm chuẩn sau khi tái cấu trúc**:
+   - Mọi đợt refactor tách file/folder phải giữ nguyên hành vi hiện có (không gộp chung với sửa tính năng mới) và vượt qua đầy đủ Mục 6 (`0 Error, 0 Warning`, `SMOKE_EXIT=0`).
 
 ---
 
