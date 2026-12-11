@@ -105,7 +105,7 @@ impl MiNoteEngineHandle {
         match kind {
             "import" => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("PDF & MiNote", &["pdf", "minote"])
+                    .add_filter("PDF & MiNotes", &["pdf", "minote"])
                     .pick_file()
                 {
                     let ext = path

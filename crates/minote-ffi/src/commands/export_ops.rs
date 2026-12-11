@@ -129,7 +129,7 @@ impl MiNoteEngineHandle {
         };
         let Some(out_path) = rfd::FileDialog::new()
             .set_file_name(format!("{}.minote", doc.title))
-            .add_filter("MiNote Package", &["minote"])
+            .add_filter("MiNotes Package", &["minote"])
             .save_file()
         else {
             return;

@@ -100,7 +100,7 @@ class _MiNoteAppState extends State<MiNoteApp> {
       builder: (context, _) {
         final t = _controller.tokens;
         return MaterialApp(
-          title: 'MiNote',
+          title: 'MiNotes',
           debugShowCheckedModeBanner: false,
           theme: _buildTheme(t),
           home: CallbackShortcuts(

@@ -1,4 +1,4 @@
-﻿import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/bridge/win32_window.dart';
 import '../../core/state/app_state.dart';
@@ -73,7 +73,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                'MiNote',
+                                'MiNotes',
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: t.textPrimary,

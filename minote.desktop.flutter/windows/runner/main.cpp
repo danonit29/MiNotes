@@ -27,7 +27,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(40, 30);
   Win32Window::Size size(1360, 860);
-  if (!window.Create(L"MiNote", origin, size)) {
+  if (!window.Create(L"MiNotes", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

@@ -120,7 +120,7 @@ class _EditorScreenState extends State<EditorScreen> {
                               MiNoteBrandMark(size: 26, tokens: t),
                               const SizedBox(width: 8),
                               Text(
-                                'MiNote',
+                                'MiNotes',
                                 style: TextStyle(
                                   color: t.textPrimary,
                                   fontSize: 14,
