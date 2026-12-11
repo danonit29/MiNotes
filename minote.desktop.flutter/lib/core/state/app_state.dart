@@ -137,6 +137,7 @@ class LivePreviewStroke {
   Offset? _lastPoint;
   int pointCount = 0;
   Float32List? modeledPoints;
+  ui.Vertices? cachedVertices;
   int? committedAtGen;
 
   LivePreviewStroke({
@@ -153,9 +154,16 @@ class LivePreviewStroke {
 
   void updateFromModeled(Float32List? pts) {
     modeledPoints = pts;
+    cachedVertices?.dispose();
+    cachedVertices = null;
     if (pts != null && pts.length >= 3) {
       pointCount = pts.length ~/ 3;
     }
+  }
+
+  void dispose() {
+    cachedVertices?.dispose();
+    cachedVertices = null;
   }
 
   /// Appends a stylus point incrementally with sub-pixel jitter filtering and midpoint Bezier fallback.
@@ -287,7 +295,7 @@ class MiNoteController extends ChangeNotifier {
     _ffi = MiNoteFfi.open(dataDir);
     _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
     _pollTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      if (activeDocId != null && !activeIsTextDoc) {
+      if (activeDocId != null && !activeIsTextDoc && liveStroke == null) {
         if (_ffi.pollPdf()) {
           requestCanvasRender();
           if (inEditor) {
@@ -298,7 +306,7 @@ class MiNoteController extends ChangeNotifier {
       }
     });
     _autosaveTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (activeDocId != null) {
+      if (activeDocId != null && liveStroke == null && pendingCommittedStrokes.isEmpty) {
         _ffi.dispatch({'cmd': 'save_all_quiet'});
       }
     });
@@ -418,7 +426,11 @@ class MiNoteController extends ChangeNotifier {
     if (activeDocId != prevDoc) {
       _lastCanvasW = 0.0;
       _lastCanvasH = 0.0;
+      liveStroke?.dispose();
       liveStroke = null;
+      for (final s in pendingCommittedStrokes) {
+        s.dispose();
+      }
       pendingCommittedStrokes.clear();
       _resizeDebounceTimer?.cancel();
       _thumbDelayTimer?.cancel();
@@ -430,6 +442,11 @@ class MiNoteController extends ChangeNotifier {
       } else {
         updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
         canvasImage?.dispose();
+    liveStroke?.dispose();
+    for (final s in pendingCommittedStrokes) {
+      s.dispose();
+    }
+    pendingCommittedStrokes.clear();
         canvasImage = null;
         canvasNotifier.emit();
       }
@@ -664,8 +681,8 @@ class MiNoteController extends ChangeNotifier {
       requestCanvasRender();
       final pageToRefresh = currentPage;
       _thumbSingleTimer?.cancel();
-      _thumbSingleTimer = Timer(const Duration(milliseconds: 650), () {
-        if (!_disposed && inEditor && !activeIsTextDoc) {
+      _thumbSingleTimer = Timer(const Duration(milliseconds: 1500), () {
+        if (!_disposed && inEditor && !activeIsTextDoc && liveStroke == null) {
           _refreshPageThumb(pageToRefresh);
         }
       });
@@ -728,7 +745,7 @@ class MiNoteController extends ChangeNotifier {
   }
 
   void _pollAsyncRenderedFrame() {
-    if (_disposed || _rendering) return;
+    if (_disposed || _rendering || liveStroke != null) return;
     final buf = _ffi.pollRenderedFrame();
     if (buf == null) return;
     _rendering = true;
@@ -748,9 +765,13 @@ class MiNoteController extends ChangeNotifier {
         _rendering = false;
         if (pendingCommittedStrokes.isNotEmpty) {
           final before = pendingCommittedStrokes.length;
-          pendingCommittedStrokes.removeWhere(
-            (s) => s.committedAtGen != null && s.committedAtGen! <= buf.generation,
-          );
+          pendingCommittedStrokes.removeWhere((s) {
+            final done = s.committedAtGen != null && s.committedAtGen! <= buf.generation;
+            if (done) {
+              s.dispose();
+            }
+            return done;
+          });
           if (pendingCommittedStrokes.length != before) {
             overlayVersion++;
             overlayNotifier.emit();
@@ -838,6 +859,11 @@ class MiNoteController extends ChangeNotifier {
     _thumbDelayTimer?.cancel();
     _thumbSingleTimer?.cancel();
     canvasImage?.dispose();
+    liveStroke?.dispose();
+    for (final s in pendingCommittedStrokes) {
+      s.dispose();
+    }
+    pendingCommittedStrokes.clear();
     for (final img in pageThumbs.values) {
       img.dispose();
     }

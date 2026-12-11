@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -904,75 +905,116 @@ class _LiveOverlayPainter extends CustomPainter {
             ..style = PaintingStyle.fill,
         );
       } else {
-        // Render RNote-style variable-width capsules in a single PathFillType.nonZero call
-        final path = Path()..fillType = PathFillType.nonZero;
-        const capK = 4.0 / 3.0;
-        final n = pts.length ~/ 3;
-        var prevX = pts[0];
-        var prevY = pts[1];
-        var prevR = math.max(0.25, pts[2] * 0.5);
+        // Render smooth variable-width quads via GPU ui.Vertices (zero CPU Path tessellation)
+        var vertices = stroke.cachedVertices;
+        if (vertices == null) {
+          final n = pts.length ~/ 3;
+          // Pre-allocate max 6 vertices (12 floats) per segment + 6-triangle end cap per joint
+          final maxFloats = (n - 1) * 12 + n * 18;
+          final raw = Float32List(maxFloats);
+          var ptr = 0;
 
-        for (var i = 1; i < n; i++) {
-          final idx = i * 3;
-          final x = pts[idx];
-          final y = pts[idx + 1];
-          final r = math.max(0.25, pts[idx + 2] * 0.5);
-          final dx = x - prevX;
-          final dy = y - prevY;
-          final len = math.sqrt(dx * dx + dy * dy);
-          if (len < 1e-3) {
-            if (i == n - 1) {
-              path.addOval(Rect.fromCircle(center: Offset(x, y), radius: r));
+          var prevX = pts[0];
+          var prevY = pts[1];
+          var prevR = math.max(0.25, pts[2] * 0.5);
+          var prevPosX = prevX;
+          var prevPosY = prevY;
+          var prevNegX = prevX;
+          var prevNegY = prevY;
+          var hasPrevEdge = false;
+
+          for (var i = 1; i < n; i++) {
+            final idx = i * 3;
+            final x = pts[idx];
+            final y = pts[idx + 1];
+            final r = math.max(0.25, pts[idx + 2] * 0.5);
+            final dx = x - prevX;
+            final dy = y - prevY;
+            final len = math.sqrt(dx * dx + dy * dy);
+            if (len < 0.15 && i < n - 1) {
+              continue;
             }
-            continue;
+            if (len < 1e-3) {
+              continue;
+            }
+            final nx = -dy / len;
+            final ny = dx / len;
+
+            final p0PosX = prevX + nx * prevR;
+            final p0PosY = prevY + ny * prevR;
+            final p0NegX = prevX - nx * prevR;
+            final p0NegY = prevY - ny * prevR;
+
+            final p1PosX = x + nx * r;
+            final p1PosY = y + ny * r;
+            final p1NegX = x - nx * r;
+            final p1NegY = y - ny * r;
+
+            // Fill miter/bevel gap at joint between consecutive segments
+            if (hasPrevEdge) {
+              raw[ptr++] = prevX;
+              raw[ptr++] = prevY;
+              raw[ptr++] = prevPosX;
+              raw[ptr++] = prevPosY;
+              raw[ptr++] = p0PosX;
+              raw[ptr++] = p0PosY;
+
+              raw[ptr++] = prevX;
+              raw[ptr++] = prevY;
+              raw[ptr++] = p0NegX;
+              raw[ptr++] = p0NegY;
+              raw[ptr++] = prevNegX;
+              raw[ptr++] = prevNegY;
+            }
+
+            // Quad = 2 triangles
+            raw[ptr++] = p0PosX;
+            raw[ptr++] = p0PosY;
+            raw[ptr++] = p1PosX;
+            raw[ptr++] = p1PosY;
+            raw[ptr++] = p1NegX;
+            raw[ptr++] = p1NegY;
+
+            raw[ptr++] = p0PosX;
+            raw[ptr++] = p0PosY;
+            raw[ptr++] = p1NegX;
+            raw[ptr++] = p1NegY;
+            raw[ptr++] = p0NegX;
+            raw[ptr++] = p0NegY;
+
+            prevX = x;
+            prevY = y;
+            prevR = r;
+            prevPosX = p1PosX;
+            prevPosY = p1PosY;
+            prevNegX = p1NegX;
+            prevNegY = p1NegY;
+            hasPrevEdge = true;
           }
-          final ux = dx / len;
-          final uy = dy / len;
-          final nx = -uy;
-          final ny = ux;
-          final k0 = prevR * capK;
-          final k1 = r * capK;
 
-          final p0PosX = prevX + nx * prevR;
-          final p0PosY = prevY + ny * prevR;
-          final p0NegX = prevX - nx * prevR;
-          final p0NegY = prevY - ny * prevR;
-
-          final p1PosX = x + nx * r;
-          final p1PosY = y + ny * r;
-          final p1NegX = x - nx * r;
-          final p1NegY = y - ny * r;
-
-          path.moveTo(p0NegX, p0NegY);
-          path.cubicTo(
-            p0NegX - ux * k0,
-            p0NegY - uy * k0,
-            p0PosX - ux * k0,
-            p0PosY - uy * k0,
-            p0PosX,
-            p0PosY,
-          );
-          path.lineTo(p1PosX, p1PosY);
-          path.cubicTo(
-            p1PosX + ux * k1,
-            p1PosY + uy * k1,
-            p1NegX + ux * k1,
-            p1NegY + uy * k1,
-            p1NegX,
-            p1NegY,
-          );
-          path.close();
-
-          prevX = x;
-          prevY = y;
-          prevR = r;
+          if (ptr >= 6) {
+            vertices = ui.Vertices.raw(
+              ui.VertexMode.triangles,
+              Float32List.sublistView(raw, 0, ptr),
+            );
+            stroke.cachedVertices = vertices;
+          }
         }
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = stroke.color
-            ..style = PaintingStyle.fill
-            ..isAntiAlias = true,
+
+        final fillPaint = Paint()
+          ..color = stroke.color
+          ..style = PaintingStyle.fill
+          ..isAntiAlias = true;
+        if (vertices != null) {
+          canvas.drawVertices(vertices, BlendMode.srcOver, fillPaint);
+        }
+        // Smooth round start & end caps
+        canvas.drawCircle(Offset(pts[0], pts[1]), math.max(0.25, pts[2] * 0.5), fillPaint);
+        final lastIdx = (pts.length ~/ 3 - 1) * 3;
+        canvas.drawCircle(
+          Offset(pts[lastIdx], pts[lastIdx + 1]),
+          math.max(0.25, pts[lastIdx + 2] * 0.5),
+          fillPaint,
         );
       }
     } else {
