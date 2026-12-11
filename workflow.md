@@ -167,6 +167,27 @@ MiNoteData/
 - Flutter (`minote.desktop.flutter`): tuân thủ `flutter_lints: ^6.0.0`, dùng `package:material_ui/material_ui.dart` theo chuẩn Flutter 3.50+, đảm bảo `flutter analyze` đạt **0 issues found**.
 - C++ Windows Runner (`minote.desktop.flutter/windows/runner/`): biên dịch với `/W4 /WX` (**0 Warning**).
 
+### 3.3. Quy Tắc Tách Module & Mở Rộng Mã Nguồn (Chỉ Tách Khi Thực Sự Cần)
+
+1. **Ngưỡng tách file (Chống Over-engineering)**:
+   - **KHÔNG tách nhỏ** các file đang gọn (`≤ 600` dòng, một trách nhiệm rõ ràng như `ink.rs`, `brush.rs`, `viewport.rs`) thành nhiều file 30–50 dòng gây phân mảnh luồng đọc.
+   - **CHỈ tách module con** khi thỏa mãn ít nhất 1 trong 2 điều kiện:
+     - File vượt **`800–1.000` dòng** và bắt đầu khó điều hướng/bảo trì.
+     - File chứa **từ 2–3 trách nhiệm độc lập** hoặc thêm tính năng mới làm phình to cấu trúc hiện tại (ví dụ thêm nhiều loại hình học, nhiều backend render/export, hoặc nhiều màn hình/panel UI mới).
+
+2. **Nguyên tắc tách sạch (Giữ nguyên API & Đồ thị phụ thuộc)**:
+   - Tuyệt đối không tạo vòng lặp phụ thuộc giữa 7 crates (`L0` ➔ `L6`).
+   - Với **Rust**: tách thành module con trong cùng crate (`src/<ten_nhom>/mod.rs` hoặc `src/<module>.rs`) và `pub use` lại qua `lib.rs` để không phá vỡ crate gọi tới.
+   - Với **Flutter**: tách widget/painter lớn thành các file con theo màn hình (`ui/screens/editor/...`), tách logic vẽ (`CustomPainter`) khỏi layout toolbar/drawer.
+
+3. **Lộ trình tách chuẩn cho các file trọng tâm khi mở rộng**:
+   - `crates/minote-ffi/src/`: `worker.rs` (render nền), `commands.rs` (JSON dispatch), `seed.rs` (dữ liệu mẫu), `lib.rs` (C-ABI `extern "C"`).
+   - `crates/minote-graphics/src/`: `cache.rs` (`StaticPageCache`), `paper.rs` (nền giấy), `ink_draw.rs` (vẽ nét/capsule), `compositor.rs` (ghép 6 lớp & PDF tile).
+   - `minote.desktop.flutter/lib/ui/screens/editor/`: `editor_toolbar.dart`, `editor_drawer.dart`, `canvas_viewport.dart`, `live_overlay_painter.dart`.
+
+4. **Kiểm chuẩn sau khi tách**:
+   - Mọi đợt refactor tách file phải giữ nguyên hành vi hiện có và vượt qua đầy đủ Mục 6 (`0 Error, 0 Warning`, `SMOKE_EXIT=0`).
+
 ---
 
 ## 4. Design Tokens & Quy Chuẩn Giao Diện (`minote.desktop.flutter/lib/`)
