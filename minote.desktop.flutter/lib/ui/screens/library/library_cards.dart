@@ -723,8 +723,8 @@ class _FolderPreviewIcon extends StatelessWidget {
     };
 
     return SizedBox(
-      width: 54,
-      height: 74,
+      width: 52,
+      height: 76,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -737,9 +737,9 @@ class _FolderPreviewIcon extends StatelessWidget {
               curve: Curves.easeOutCubic,
               left: offsets[i] +
                   (hovered ? (i - (visible.length - 1) * 0.5) * 2.2 : 0.0),
-              top: hovered ? 5.0 : 10.5,
-              width: 30,
-              height: 42,
+              top: hovered ? 11.0 : 16.0,
+              width: 28,
+              height: 38,
               child: AnimatedRotation(
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
@@ -809,33 +809,45 @@ class _FolderBackPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final backColor = Color.lerp(base, Colors.black, 0.28)!;
-    final backTop = Color.lerp(base, Colors.black, 0.16)!;
+    final backTop = Color.lerp(base, Colors.white, 0.10)!;
+    final backBottom = Color.lerp(base, Colors.black, 0.24)!;
     final w = size.width;
     final h = size.height;
-    const r = 7.0;
+    const r = 6.5;
 
-    // Slender 3:4 vertical portfolio silhouette with compact top-left tab
+    // Exact 2:3 vertical folder silhouette with deep diagonal shoulder step (0.22h)
     final path = Path()
       ..moveTo(0, r)
       ..quadraticBezierTo(0, 0, r, 0)
       ..lineTo(w * 0.34, 0)
-      ..cubicTo(w * 0.45, 0, w * 0.48, h * 0.11, w * 0.59, h * 0.11)
-      ..lineTo(w - r, h * 0.11)
-      ..quadraticBezierTo(w, h * 0.11, w, h * 0.11 + r)
+      ..quadraticBezierTo(w * 0.42, 0, w * 0.46, h * 0.06)
+      ..lineTo(w * 0.56, h * 0.17)
+      ..quadraticBezierTo(w * 0.60, h * 0.22, w * 0.68, h * 0.22)
+      ..lineTo(w - r, h * 0.22)
+      ..quadraticBezierTo(w, h * 0.22, w, h * 0.22 + r)
       ..lineTo(w, h - r)
       ..quadraticBezierTo(w, h, w - r, h)
       ..lineTo(r, h)
       ..quadraticBezierTo(0, h, 0, h - r)
       ..close();
 
+    canvas.drawShadow(path, Colors.black.withValues(alpha: 0.35), 4.0, false);
+
     final grad = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [backTop, backColor],
+        colors: [backTop, backBottom],
       ).createShader(Offset.zero & size);
     canvas.drawPath(path, grad);
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.9
+        ..color = Colors.white.withValues(alpha: 0.24),
+    );
   }
 
   @override
@@ -850,26 +862,19 @@ class _FolderFrontPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-    const r = 7.0;
+    const r = 6.5;
 
-    // Sloped curved pocket front (higher on left spine, gently scooped toward right)
-    final pocket = Path()
-      ..moveTo(0, h * 0.42 + r)
-      ..quadraticBezierTo(0, h * 0.42, r, h * 0.42)
-      ..lineTo(w * 0.24, h * 0.42)
-      ..cubicTo(w * 0.42, h * 0.42, w * 0.50, h * 0.50, w * 0.68, h * 0.50)
-      ..lineTo(w - r, h * 0.50)
-      ..quadraticBezierTo(w, h * 0.50, w, h * 0.50 + r)
-      ..lineTo(w, h - r)
-      ..quadraticBezierTo(w, h, w - r, h)
-      ..lineTo(r, h)
-      ..quadraticBezierTo(0, h, 0, h - r)
-      ..close();
+    final pocket = RRect.fromRectAndCorners(
+      Rect.fromLTWH(0, h * 0.46, w, h * 0.54),
+      topLeft: const Radius.circular(5.5),
+      topRight: const Radius.circular(5.5),
+      bottomLeft: const Radius.circular(r),
+      bottomRight: const Radius.circular(r),
+    );
 
-    // Soft cast shadow onto the tucked-in preview sheets
-    canvas.drawPath(
-      pocket.shift(const Offset(0, -1.5)),
-      Paint()..color = Colors.black.withValues(alpha: 0.16),
+    canvas.drawRect(
+      Rect.fromLTWH(2, h * 0.46 - 2, w - 4, 3),
+      Paint()..color = Colors.black.withValues(alpha: 0.14),
     );
 
     final grad = Paint()
@@ -877,42 +882,20 @@ class _FolderFrontPainter extends CustomPainter {
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
-          Color.lerp(base, Colors.white, 0.24)!,
+          Color.lerp(base, Colors.white, 0.22)!,
           base,
-          Color.lerp(base, Colors.black, 0.08)!,
+          Color.lerp(base, Colors.black, 0.10)!,
         ],
         stops: const [0.0, 0.55, 1.0],
-      ).createShader(Rect.fromLTWH(0, h * 0.42, w, h * 0.58));
-    canvas.drawPath(pocket, grad);
+      ).createShader(pocket.outerRect);
+    canvas.drawRRect(pocket, grad);
 
-    // Subtle left spine crease
     canvas.drawLine(
-      Offset(5.5, h * 0.43),
-      Offset(5.5, h - 4),
+      Offset(r, h * 0.46 + 0.6),
+      Offset(w - r, h * 0.46 + 0.6),
       Paint()
-        ..color = Colors.black.withValues(alpha: 0.09)
-        ..strokeWidth = 1.0,
-    );
-
-    // Crisp specular top highlight along the pocket lip
-    final lip = Path()
-      ..moveTo(r, h * 0.42 + 0.6)
-      ..lineTo(w * 0.24, h * 0.42 + 0.6)
-      ..cubicTo(
-        w * 0.42,
-        h * 0.42 + 0.6,
-        w * 0.50,
-        h * 0.50 + 0.6,
-        w * 0.68,
-        h * 0.50 + 0.6,
-      )
-      ..lineTo(w - r, h * 0.50 + 0.6);
-    canvas.drawPath(
-      lip,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.1
-        ..color = Colors.white.withValues(alpha: 0.36),
+        ..strokeWidth = 1.0
+        ..color = Colors.white.withValues(alpha: 0.34),
     );
   }
 
