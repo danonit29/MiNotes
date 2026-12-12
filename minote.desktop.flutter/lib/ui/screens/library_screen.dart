@@ -491,10 +491,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 padding: const EdgeInsets.fromLTRB(32, 0, 32, 24),
                 sliver: SliverGrid(
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 250,
+                    maxCrossAxisExtent: 255,
                     mainAxisSpacing: 14,
                     crossAxisSpacing: 14,
-                    childAspectRatio: 3.1,
+                    childAspectRatio: 2.65,
                   ),
                   delegate: SliverChildBuilderDelegate(
                     (context, idx) {

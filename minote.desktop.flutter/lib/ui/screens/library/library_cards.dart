@@ -647,11 +647,11 @@ class _FolderPreviewIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final visible = docs.take(3).toList();
-    // Spread angles & horizontal offsets for up to 3 stacked mini pages
+    // Spread angles & horizontal offsets for up to 3 stacked mini pages inside vertical folder
     final offsets = switch (visible.length) {
-      1 => [14.0],
-      2 => [8.0, 20.0],
-      _ => [4.0, 14.0, 24.0],
+      1 => [11.0],
+      2 => [7.0, 16.0],
+      _ => [4.0, 12.0, 20.0],
     };
     final angles = switch (visible.length) {
       1 => [0.0],
@@ -660,8 +660,8 @@ class _FolderPreviewIcon extends StatelessWidget {
     };
 
     return SizedBox(
-      width: 56,
-      height: 46,
+      width: 46,
+      height: 58,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -672,10 +672,11 @@ class _FolderPreviewIcon extends StatelessWidget {
             AnimatedPositioned(
               duration: const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
-              left: offsets[i] + (hovered ? (i - (visible.length - 1) * 0.5) * 2.2 : 0.0),
-              top: hovered ? 1.0 : 5.5,
-              width: 26,
-              height: 34,
+              left: offsets[i] +
+                  (hovered ? (i - (visible.length - 1) * 0.5) * 2.0 : 0.0),
+              top: hovered ? 6.0 : 11.0,
+              width: 24,
+              height: 32,
               child: AnimatedRotation(
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
@@ -748,18 +749,23 @@ class _FolderBackPainter extends CustomPainter {
     final backColor = Color.lerp(base, const Color(0xFFD97706), 0.34)!;
     final w = size.width;
     final h = size.height;
+    const r = 6.0;
 
-    final back = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, h * 0.14, w, h * 0.86),
-      const Radius.circular(8),
-    );
-    canvas.drawRRect(back, Paint()..color = backColor);
+    // Vertical folder silhouette with curved top-left tab
+    final path = Path()
+      ..moveTo(0, r)
+      ..quadraticBezierTo(0, 0, r, 0)
+      ..lineTo(w * 0.40, 0)
+      ..cubicTo(w * 0.52, 0, w * 0.55, h * 0.14, w * 0.67, h * 0.14)
+      ..lineTo(w - r, h * 0.14)
+      ..quadraticBezierTo(w, h * 0.14, w, h * 0.14 + r)
+      ..lineTo(w, h - r)
+      ..quadraticBezierTo(w, h, w - r, h)
+      ..lineTo(r, h)
+      ..quadraticBezierTo(0, h, 0, h - r)
+      ..close();
 
-    final tab = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, h * 0.02, w * 0.44, h * 0.26),
-      const Radius.circular(6),
-    );
-    canvas.drawRRect(tab, Paint()..color = backColor);
+    canvas.drawPath(path, Paint()..color = backColor);
   }
 
   @override
@@ -775,14 +781,14 @@ class _FolderFrontPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
     final front = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, h * 0.34, w, h * 0.66),
-      const Radius.circular(8),
+      Rect.fromLTWH(0, h * 0.36, w, h * 0.64),
+      const Radius.circular(6),
     );
     final grad = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [Color.lerp(base, Colors.white, 0.2)!, base],
+        colors: [Color.lerp(base, Colors.white, 0.22)!, base],
       ).createShader(front.outerRect);
     canvas.drawRRect(front, grad);
   }
