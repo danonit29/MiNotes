@@ -178,13 +178,20 @@ impl MiNoteEngineHandle {
         } else {
             minote_core::ColorRgba::rgb(20, 20, 22)
         };
+        let viewport_ctx = matches!(
+            s.doc.kind,
+            minote_engine::DocumentKind::Whiteboard
+                | minote_engine::DocumentKind::QuickNote
+                | minote_engine::DocumentKind::Notebook
+        )
+        .then_some((&s.viewport, canvas_bg));
         bridge::cover_thumb::write_cover_thumbnail(
             &self.workspace,
             &s.doc,
             &self.tile_cache,
             &mut self.pdf_backend,
             s.pdf_handle,
-            Some((&s.viewport, canvas_bg)),
+            viewport_ctx,
         );
     }
 }
