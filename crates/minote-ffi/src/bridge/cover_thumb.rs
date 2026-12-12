@@ -133,6 +133,120 @@ pub(crate) fn write_cover_thumbnail(
     }
 }
 
+/// Ensures PDF backdrops are warm on the calling thread, then renders, PNG-encodes,
+/// and atomically writes `cover_thumb_v2.png` on a background thread without blocking UI.
+pub(crate) fn spawn_cover_thumbnail_update(
+    ws: &MiNoteWorkspace,
+    doc: &NoteDocument,
+    tile_cache: &Arc<Mutex<LruTileCache>>,
+    pdf_backend: &mut AutoPdfBackend,
+    open_pdf_handle: Option<PdfHandle>,
+    viewport_ctx: Option<(ViewportEngine, ColorRgba)>,
+    wakeup: &Arc<AtomicBool>,
+) {
+    let doc_key = doc.id.as_str_hyphenated();
+    let preset = doc.reading_colors.preset as u8;
+    if viewport_ctx.is_none()
+        && let Some(p0) = doc.pages.first()
+        && let PageBackground::PdfPage { pdf_page_index, .. } = p0.background
+    {
+        ensure_pdf_backdrop_cached(
+            doc,
+            &doc_key,
+            pdf_page_index,
+            preset,
+            tile_cache,
+            pdf_backend,
+            open_pdf_handle,
+        );
+    }
+
+    let doc_cloned = doc.clone();
+    let target = ws.cover_thumb_path(doc.id);
+    let tile_cache_bg = Arc::clone(tile_cache);
+    let wakeup_bg = Arc::clone(wakeup);
+
+    std::thread::spawn(move || {
+        let Some(first_page) = doc_cloned.pages.first() else {
+            return;
+        };
+        let mut text_preview_doc;
+        let doc_for_render =
+            if doc_cloned.kind == DocumentKind::TextDocument && first_page.texts.is_empty() {
+                let preview = doc_cloned
+                    .text_body
+                    .lines()
+                    .take(8)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if !preview.is_empty() {
+                    text_preview_doc = doc_cloned.clone();
+                    if let Some(p0) = text_preview_doc.pages.first_mut() {
+                        p0.texts.push(TextObject {
+                            id: ObjectId::new(),
+                            rect_pt: [
+                                44.0,
+                                48.0,
+                                first_page.width_pt - 44.0,
+                                first_page.height_pt - 48.0,
+                            ],
+                            text: preview,
+                            color: ColorRgba::rgb(28, 30, 36),
+                            font_size_pt: 14.0,
+                            bold: false,
+                        });
+                    }
+                    &text_preview_doc
+                } else {
+                    &doc_cloned
+                }
+            } else {
+                &doc_cloned
+            };
+
+        let Ok(mut tc) = tile_cache_bg.lock() else {
+            return;
+        };
+        let mut rgba = if let Some((ref vp, canvas_bg)) = viewport_ctx {
+            render_viewport_cover_thumbnail(
+                doc_for_render,
+                vp,
+                &mut tc,
+                canvas_bg,
+                COVER_THUMB_W,
+                COVER_THUMB_H,
+            )
+        } else {
+            let Some(p0) = doc_for_render.pages.first() else {
+                return;
+            };
+            render_cover_thumbnail(p0, &doc_key, &mut tc, preset, COVER_THUMB_W, COVER_THUMB_H)
+        };
+        drop(tc);
+
+        unpremultiply_rgba_in_place(&mut rgba);
+        let mut png_bytes = Vec::with_capacity(32 * 1024);
+        if PngEncoder::new(Cursor::new(&mut png_bytes))
+            .write_image(
+                &rgba,
+                COVER_THUMB_W,
+                COVER_THUMB_H,
+                ExtendedColorType::Rgba8,
+            )
+            .is_err()
+        {
+            return;
+        }
+        if let Some(parent) = target.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let tmp = target.with_extension("png.tmp");
+        if fs::write(&tmp, &png_bytes).is_ok() && fs::rename(&tmp, &target).is_ok() {
+            wakeup_bg.store(true, Ordering::Release);
+        }
+    });
+}
+
 fn ensure_pdf_backdrop_cached(
     doc: &NoteDocument,
     doc_key: &str,

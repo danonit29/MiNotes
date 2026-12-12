@@ -183,7 +183,7 @@ extension MiNotePenHandlers on MiNoteController {
     }
 
     if ((kindCode == 0 || kindCode == 1) && liveStroke != null) {
-      liveStroke!.updateFromModeled(_ffi.getLiveStrokePoints());
+      _overlayNeedsLivePoints = true;
       _scheduleOverlayEmit();
     }
 

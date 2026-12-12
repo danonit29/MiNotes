@@ -184,14 +184,15 @@ impl MiNoteEngineHandle {
                 | minote_engine::DocumentKind::QuickNote
                 | minote_engine::DocumentKind::Notebook
         )
-        .then_some((&s.viewport, canvas_bg));
-        bridge::cover_thumb::write_cover_thumbnail(
+        .then(|| (s.viewport.clone(), canvas_bg));
+        bridge::cover_thumb::spawn_cover_thumbnail_update(
             &self.workspace,
             &s.doc,
             &self.tile_cache,
             &mut self.pdf_backend,
             s.pdf_handle,
             viewport_ctx,
+            &self.pdf_wakeup,
         );
     }
 }

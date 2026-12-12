@@ -116,6 +116,7 @@ class MiNoteController extends ChangeNotifier {
   final List<LivePreviewStroke> pendingCommittedStrokes = [];
   int? _activePointerId;
   int overlayVersion = 0;
+  bool _overlayNeedsLivePoints = false;
   Offset? hoverCursorPos;
   double hoverCursorRadius = 4.0;
   bool hoverIsEraser = false;
@@ -134,9 +135,7 @@ class MiNoteController extends ChangeNotifier {
           }
         }
         _pollAsyncRenderedFrame();
-      } else if (activeDocId == null &&
-          documents.any((d) => d.thumbPath == null) &&
-          _ffi.pollPdf()) {
+      } else if (activeDocId == null && _ffi.pollPdf()) {
         _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
         libraryNotifier.emit();
       }
@@ -410,9 +409,14 @@ class MiNoteController extends ChangeNotifier {
     _overlayScheduled = true;
     SchedulerBinding.instance.scheduleFrameCallback((_) {
       _overlayScheduled = false;
-      if (!_disposed) {
-        overlayNotifier.emit();
+      if (_disposed) return;
+      if (_overlayNeedsLivePoints && liveStroke != null) {
+        _overlayNeedsLivePoints = false;
+        liveStroke!.updateFromModeled(_ffi.getLiveStrokePoints());
+      } else {
+        _overlayNeedsLivePoints = false;
       }
+      overlayNotifier.emit();
     });
   }
 
@@ -434,7 +438,7 @@ class MiNoteController extends ChangeNotifier {
 
   void _pollAsyncRenderedFrame() {
     if (_disposed || _rendering || liveStroke != null) return;
-    final buf = _ffi.pollRenderedFrame();
+    final buf = _ffi.pollRenderedFrameZeroCopy();
     if (buf == null) return;
     _rendering = true;
     ui.decodeImageFromPixels(

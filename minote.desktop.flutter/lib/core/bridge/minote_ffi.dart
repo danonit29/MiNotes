@@ -319,6 +319,22 @@ class MiNoteFfi {
         generation: _frameGenPtr.value);
   }
 
+  /// Zero-copy view into the latest rendered RGBA8 frame for immediate `ui.decodeImageFromPixels`.
+  RenderedBuffer? pollRenderedFrameZeroCopy() {
+    if (_handle == nullptr) return null;
+    final ptr = _pollRenderedFrame(_handle, _frameWPtr, _frameHPtr, _frameLenPtr, _frameGenPtr);
+    final w = _frameWPtr.value;
+    final h = _frameHPtr.value;
+    final len = _frameLenPtr.value;
+    if (ptr == nullptr || w == 0 || h == 0 || len < w * h * 4) return null;
+    return RenderedBuffer(
+      w,
+      h,
+      ptr.asTypedList(len),
+      generation: _frameGenPtr.value,
+    );
+  }
+
   RenderedBuffer? renderFrame() {
     if (_handle == nullptr) return null;
     final ptr = _renderFrame(_handle, _frameWPtr, _frameHPtr, _frameLenPtr);

@@ -1,5 +1,6 @@
 //! Background canvas compositor worker thread so UI frames never block on software rendering.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use minote_core::ColorRgba;
@@ -38,6 +39,7 @@ struct PendingRenderQueue {
 pub(crate) struct FrameRenderWorker {
     pending: Arc<(Mutex<PendingRenderQueue>, Condvar)>,
     ready: Arc<Mutex<Option<RenderedFrameResult>>>,
+    has_ready: Arc<AtomicBool>,
     next_generation: u64,
     handle: Option<std::thread::JoinHandle<()>>,
 }
@@ -52,8 +54,10 @@ impl FrameRenderWorker {
             Condvar::new(),
         ));
         let ready = Arc::new(Mutex::new(None::<RenderedFrameResult>));
+        let has_ready = Arc::new(AtomicBool::new(false));
         let pending_bg = pending.clone();
         let ready_bg = ready.clone();
+        let has_ready_bg = has_ready.clone();
 
         let handle = std::thread::Builder::new()
             .name("minote-render-worker".to_string())
@@ -117,6 +121,7 @@ impl FrameRenderWorker {
                             height,
                             rgba,
                         });
+                        has_ready_bg.store(true, Ordering::Release);
                     }
                 }
             })
@@ -125,6 +130,7 @@ impl FrameRenderWorker {
         Self {
             pending,
             ready,
+            has_ready,
             next_generation: 1,
             handle,
         }
@@ -143,6 +149,9 @@ impl FrameRenderWorker {
     }
 
     pub fn take_ready(&self) -> Option<RenderedFrameResult> {
+        if !self.has_ready.swap(false, Ordering::Acquire) {
+            return None;
+        }
         self.ready.lock().ok().and_then(|mut g| g.take())
     }
 }
