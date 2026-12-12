@@ -287,6 +287,7 @@ impl MiNoteEngineHandle {
                     &self.tile_cache,
                     &mut self.pdf_backend,
                     None,
+                    None,
                 );
             }
         }

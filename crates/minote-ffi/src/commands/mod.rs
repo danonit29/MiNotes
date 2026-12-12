@@ -57,6 +57,11 @@ impl MiNoteEngineHandle {
                 self.search_query = query;
             }
             EngineCommand::OpenDocument { id } | EngineCommand::SwitchTab { id } => {
+                if let Some(prev_id) = self.active_doc_id
+                    && prev_id.as_str_hyphenated() != id
+                {
+                    self.update_cover_thumb(prev_id);
+                }
                 self.reset_transient_selection();
                 self.open_doc_by_str(&id);
             }

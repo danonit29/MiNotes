@@ -8,8 +8,10 @@ use std::sync::{Arc, Mutex};
 
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use minote_core::{ColorRgba, ObjectId};
-use minote_engine::{DocumentKind, LibraryFilter, NoteDocument, PageBackground, TextObject};
-use minote_graphics::render_cover_thumbnail;
+use minote_engine::{
+    DocumentKind, LibraryFilter, NoteDocument, PageBackground, TextObject, ViewportEngine,
+};
+use minote_graphics::{render_cover_thumbnail, render_viewport_cover_thumbnail};
 use minote_pdf::{AutoPdfBackend, PdfBackend, PdfHandle, PdfSource, RenderRequest};
 use minote_storage::{CachedTileKey, LruTileCache, MiNoteWorkspace, TileEntry};
 
@@ -18,41 +20,65 @@ use super::snapshot::unpremultiply_rgba_in_place;
 const COVER_THUMB_W: u32 = 240;
 const COVER_THUMB_H: u32 = 320;
 
-/// Renders page 0 of `doc` and atomically writes `cover_thumb.png` into its document folder.
+/// Renders `doc` from the active viewport (or page 0 cover when `viewport_ctx` is `None`)
+/// and atomically writes `cover_thumb_v2.png` into its document folder.
 pub(crate) fn write_cover_thumbnail(
     ws: &MiNoteWorkspace,
     doc: &NoteDocument,
     tile_cache: &Arc<Mutex<LruTileCache>>,
     pdf_backend: &mut AutoPdfBackend,
     open_pdf_handle: Option<PdfHandle>,
+    viewport_ctx: Option<(&ViewportEngine, ColorRgba)>,
 ) {
     let Some(first_page) = doc.pages.first() else {
         return;
     };
-    let mut text_preview_page;
-    let page0 = if doc.kind == DocumentKind::TextDocument && first_page.texts.is_empty() {
-        text_preview_page = first_page.clone();
+    let mut text_preview_doc;
+    let doc_for_render = if doc.kind == DocumentKind::TextDocument && first_page.texts.is_empty() {
         let preview = doc.text_body.lines().take(8).collect::<Vec<_>>().join("\n");
         if !preview.is_empty() {
-            text_preview_page.texts.push(TextObject {
-                id: ObjectId::new(),
-                rect_pt: [44.0, 48.0, first_page.width_pt - 44.0, first_page.height_pt - 48.0],
-                text: preview,
-                color: ColorRgba::rgb(28, 30, 36),
-                font_size_pt: 14.0,
-                bold: false,
-            });
+            text_preview_doc = doc.clone();
+            if let Some(p0) = text_preview_doc.pages.first_mut() {
+                p0.texts.push(TextObject {
+                    id: ObjectId::new(),
+                    rect_pt: [44.0, 48.0, first_page.width_pt - 44.0, first_page.height_pt - 48.0],
+                    text: preview,
+                    color: ColorRgba::rgb(28, 30, 36),
+                    font_size_pt: 14.0,
+                    bold: false,
+                });
+            }
+            &text_preview_doc
+        } else {
+            doc
         }
-        &text_preview_page
     } else {
-        first_page
+        doc
     };
-    let doc_key = doc.id.as_str_hyphenated();
-    let preset = doc.reading_colors.preset as u8;
+    let doc_key = doc_for_render.id.as_str_hyphenated();
+    let preset = doc_for_render.reading_colors.preset as u8;
 
-    if let PageBackground::PdfPage { pdf_page_index, .. } = page0.background {
+    if let Some((vp, _)) = viewport_ctx {
+        for placed in vp.visible_pages(&doc_for_render.pages) {
+            if let Some(page) = doc_for_render.pages.get(placed.page_index)
+                && let PageBackground::PdfPage { pdf_page_index, .. } = page.background
+            {
+                ensure_pdf_backdrop_cached(
+                    doc_for_render,
+                    &doc_key,
+                    pdf_page_index,
+                    preset,
+                    tile_cache,
+                    pdf_backend,
+                    open_pdf_handle,
+                );
+            }
+        }
+    } else if let Some(p0) = doc_for_render.pages.first()
+        && let PageBackground::PdfPage { pdf_page_index, .. } = p0.background
+    {
         ensure_pdf_backdrop_cached(
-            doc,
+            doc_for_render,
             &doc_key,
             pdf_page_index,
             preset,
@@ -65,14 +91,21 @@ pub(crate) fn write_cover_thumbnail(
     let Ok(mut tc) = tile_cache.lock() else {
         return;
     };
-    let mut rgba = render_cover_thumbnail(
-        page0,
-        &doc_key,
-        &mut tc,
-        preset,
-        COVER_THUMB_W,
-        COVER_THUMB_H,
-    );
+    let mut rgba = if let Some((vp, canvas_bg)) = viewport_ctx {
+        render_viewport_cover_thumbnail(
+            doc_for_render,
+            vp,
+            &mut tc,
+            canvas_bg,
+            COVER_THUMB_W,
+            COVER_THUMB_H,
+        )
+    } else {
+        let Some(p0) = doc_for_render.pages.first() else {
+            return;
+        };
+        render_cover_thumbnail(p0, &doc_key, &mut tc, preset, COVER_THUMB_W, COVER_THUMB_H)
+    };
     drop(tc);
 
     unpremultiply_rgba_in_place(&mut rgba);
@@ -189,7 +222,7 @@ pub(crate) fn spawn_missing_cover_thumbs(
                 continue;
             }
             if let Ok(doc) = ws.load_document(summary.id) {
-                write_cover_thumbnail(&ws, &doc, &tile_cache, &mut backend, None);
+                write_cover_thumbnail(&ws, &doc, &tile_cache, &mut backend, None, None);
                 generated_any = true;
             }
         }

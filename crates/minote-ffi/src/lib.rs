@@ -173,12 +173,18 @@ impl MiNoteEngineHandle {
         let Some(s) = self.sessions.get(&doc_id) else {
             return;
         };
+        let canvas_bg = if matches!(self.settings.theme, minote_core::ThemeMode::Light) {
+            minote_core::ColorRgba::rgb(242, 243, 246)
+        } else {
+            minote_core::ColorRgba::rgb(20, 20, 22)
+        };
         bridge::cover_thumb::write_cover_thumbnail(
             &self.workspace,
             &s.doc,
             &self.tile_cache,
             &mut self.pdf_backend,
             s.pdf_handle,
+            Some((&s.viewport, canvas_bg)),
         );
     }
 }

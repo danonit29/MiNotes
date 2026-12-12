@@ -288,6 +288,75 @@ pub fn render_cover_thumbnail(
     render_thumbnail_inner(page, doc_key, tile_cache, reading_preset, thumb_w, thumb_h, 0.0, true)
 }
 
+/// Renders a Library cover thumbnail matching the user's exact current viewport pan and zoom.
+pub fn render_viewport_cover_thumbnail(
+    doc: &NoteDocument,
+    viewport: &ViewportEngine,
+    tile_cache: &mut LruTileCache,
+    canvas_bg: ColorRgba,
+    thumb_w: u32,
+    thumb_h: u32,
+) -> Vec<u8> {
+    let placed = viewport.visible_pages(&doc.pages);
+    if placed.is_empty() {
+        return doc
+            .pages
+            .first()
+            .map(|p| {
+                render_cover_thumbnail(
+                    p,
+                    &doc.id.as_str_hyphenated(),
+                    tile_cache,
+                    doc.reading_colors.preset as u8,
+                    thumb_w,
+                    thumb_h,
+                )
+            })
+            .unwrap_or_default();
+    }
+
+    let tw = thumb_w.clamp(32, 400);
+    let th = thumb_h.clamp(32, 400);
+    let vw = viewport.viewport_w.max(100.0);
+    let vh = viewport.viewport_h.max(100.0);
+    let ratio = (tw as f32 / vw).max(th as f32 / vh);
+
+    let mut pixmap = Pixmap::new(tw, th).expect("viewport thumb pixmap");
+    pixmap.fill(Color::from_rgba8(canvas_bg.r, canvas_bg.g, canvas_bg.b, 255));
+
+    let doc_key = doc.id.as_str_hyphenated();
+    let reading_preset = doc.reading_colors.preset as u8;
+    let empty_lasso = LassoState::default();
+
+    for p in &placed {
+        let Some(page) = doc.pages.get(p.page_index) else {
+            continue;
+        };
+        let mut xf = p.xform;
+        xf.origin_x = (xf.origin_x - vw * 0.5) * ratio + tw as f32 * 0.5;
+        xf.origin_y = (xf.origin_y - vh * 0.5) * ratio + th as f32 * 0.5;
+        xf.scale *= ratio;
+
+        if viewport.layout == PageLayoutMode::Infinite {
+            render_infinite_board_page(&mut pixmap, page, &xf, &empty_lasso, tw, th);
+        } else {
+            draw_page_background_and_pdf(
+                &mut pixmap,
+                page,
+                &xf,
+                &doc_key,
+                reading_preset,
+                tile_cache,
+                &[],
+            );
+            draw_page_objects(&mut pixmap, page, &xf, &empty_lasso);
+            draw_strokes_layered(&mut pixmap, &page.strokes, &xf, &[], None);
+        }
+    }
+
+    pixmap.take()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_thumbnail_inner(
     page: &Page,
@@ -676,5 +745,64 @@ mod tests {
         let (w3, h3) = render_canvas_cached_into(&mut input3, &mut page_cache, &mut out_rgba, true);
         assert_eq!((w3, h3), (900, 620));
         assert_eq!(page_cache.entries.len(), 1);
+    }
+
+    #[test]
+    fn viewport_cover_thumbnail_captures_current_pan_and_zoom() {
+        let mut doc = NoteDocument::new_whiteboard("Test Board".to_string(), None);
+        let mut viewport = ViewportEngine::default();
+        viewport.layout = PageLayoutMode::Infinite;
+        viewport.viewport_w = 800.0;
+        viewport.viewport_h = 600.0;
+        viewport.zoom = 2.0;
+        viewport.scroll_x = 1200.0;
+        viewport.scroll_y = 900.0;
+        let scale = viewport.zoom * minote_core::PT_TO_PX_AT_100;
+        let center_pt_x = (1200.0 + 400.0) / scale;
+        let center_pt_y = (900.0 + 300.0) / scale;
+
+        doc.pages[0].strokes.push(Stroke::new(
+            StrokeId::new(),
+            ToolKind::FountainPen,
+            ColorRgba::CRIMSON,
+            10.0,
+            vec![
+                StrokePoint {
+                    x: center_pt_x - 20.0,
+                    y: center_pt_y,
+                    pressure: 0.9,
+                    tilt_x: 0.0,
+                    tilt_y: 0.0,
+                    dt_ms: 0,
+                },
+                StrokePoint {
+                    x: center_pt_x + 20.0,
+                    y: center_pt_y,
+                    pressure: 0.9,
+                    tilt_x: 0.0,
+                    tilt_y: 0.0,
+                    dt_ms: 16,
+                },
+            ],
+        ));
+        doc.pages[0].rebuild_spatial_index();
+        let _ = viewport.visible_pages(&doc.pages);
+
+        let mut tile_cache = LruTileCache::new(16 * 1024 * 1024);
+        let rgba = render_viewport_cover_thumbnail(
+            &doc,
+            &viewport,
+            &mut tile_cache,
+            ColorRgba::rgb(20, 20, 22),
+            240,
+            320,
+        );
+        assert_eq!(rgba.len(), 240 * 320 * 4);
+        let center_idx = (160 * 240 + 120) * 4;
+        assert!(
+            i16::from(rgba[center_idx]) > i16::from(rgba[center_idx + 1]) + 40,
+            "expected crimson stroke pixel at thumbnail center, got {:?}",
+            &rgba[center_idx..center_idx + 4]
+        );
     }
 }
