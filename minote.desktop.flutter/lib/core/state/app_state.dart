@@ -210,10 +210,17 @@ class MiNoteController extends ChangeNotifier {
     documents = ((s['documents'] as List?) ?? const [])
         .map((e) => DocCardModel.fromJson(e as Map<String, dynamic>))
         .toList();
+    final prevDoc = activeDocId;
+    final nextActiveDoc = s['active_doc_id'] as String?;
     for (final d in documents) {
       final prevRev = _coverThumbRevs[d.id];
-      if (d.thumbPath != null && prevRev != null && prevRev != d.thumbRev) {
-        FileImage(File(d.thumbPath!)).evict();
+      final justLeftDoc = prevDoc != null && nextActiveDoc == null && d.id == prevDoc;
+      if (d.thumbPath != null &&
+          ((prevRev != null && prevRev != d.thumbRev) || justLeftDoc)) {
+        final provider = FileImage(File(d.thumbPath!));
+        provider.evict();
+        ResizeImage.resizeIfNeeded(320, null, provider).evict();
+        ResizeImage.resizeIfNeeded(96, null, provider).evict();
       }
       _coverThumbRevs[d.id] = d.thumbRev;
     }
@@ -224,8 +231,7 @@ class MiNoteController extends ChangeNotifier {
         .map((e) => TreeDocModel.fromJson(e as Map<String, dynamic>))
         .toList();
 
-    final prevDoc = activeDocId;
-    activeDocId = s['active_doc_id'] as String?;
+    activeDocId = nextActiveDoc;
     activeDocTitle = s['active_doc_title'] as String? ?? '';
     activeIsPdf = s['active_is_pdf'] as bool? ?? false;
     activeIsTextDoc = s['active_is_text_doc'] as bool? ?? false;
