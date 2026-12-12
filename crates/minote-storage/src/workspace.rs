@@ -116,7 +116,7 @@ impl MiNoteWorkspace {
 
     #[must_use]
     pub fn cover_thumb_path(&self, id: DocId) -> PathBuf {
-        self.doc_dir(id).join("cover_thumb.png")
+        self.doc_dir(id).join("cover_thumb_v2.png")
     }
 
     #[must_use]

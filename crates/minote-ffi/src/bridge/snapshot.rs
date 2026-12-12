@@ -8,6 +8,7 @@ use minote_platform::detect_platform_capabilities;
 use crate::MiNoteEngineHandle;
 use crate::bridge::dto::{
     DocCardDto, FolderDto, OutlineDto, PageMetaDto, SearchHitDto, StateSnapshotDto, TabDto,
+    TreeDocDto,
 };
 use crate::input::shape_ops::shape_kind_to_str;
 
@@ -26,6 +27,7 @@ impl MiNoteEngineHandle {
                 color_r: f.color.r,
                 color_g: f.color.g,
                 color_b: f.color.b,
+                is_favorite: f.is_favorite,
             })
             .collect();
         folders.sort_by_key(|f| match f.name.as_str() {
@@ -90,6 +92,20 @@ impl MiNoteEngineHandle {
                     thumb_path,
                     thumb_rev,
                 }
+            })
+            .collect();
+
+        let tree_docs: Vec<TreeDocDto> = self
+            .workspace
+            .db
+            .list_documents(LibraryFilter::AllDocuments, "")
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| TreeDocDto {
+                id: d.id.as_str_hyphenated(),
+                title: d.title,
+                folder_id: d.folder_id.map(|f| f.as_str_hyphenated()),
+                is_pdf: d.kind == DocumentKind::PdfDocument,
             })
             .collect();
 
@@ -214,6 +230,7 @@ impl MiNoteEngineHandle {
             search_query: self.search_query.clone(),
             folders,
             documents,
+            tree_docs,
             open_tabs,
             active_doc_id: self.active_doc_id.map(|id| id.as_str_hyphenated()),
             active_doc_title,

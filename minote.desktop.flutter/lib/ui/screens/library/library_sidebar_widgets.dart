@@ -1,7 +1,8 @@
 part of '../library_screen.dart';
 
 class _SidebarNavItem extends StatefulWidget {
-  final MiIcon icon;
+  final MiIcon? icon;
+  final IconData? materialIcon;
   final String label;
   final bool collapsed;
   final bool selected;
@@ -9,13 +10,14 @@ class _SidebarNavItem extends StatefulWidget {
   final VoidCallback onTap;
 
   const _SidebarNavItem({
-    required this.icon,
+    this.icon,
+    this.materialIcon,
     required this.label,
     required this.collapsed,
     required this.selected,
     required this.tokens,
     required this.onTap,
-  });
+  }) : assert(icon != null || materialIcon != null);
 
   @override
   State<_SidebarNavItem> createState() => _SidebarNavItemState();
@@ -53,7 +55,9 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
             mainAxisAlignment:
                 widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: [
-              LucideIcon(widget.icon, size: 20, color: iconColor),
+              widget.icon != null
+                  ? LucideIcon(widget.icon!, size: 20, color: iconColor)
+                  : Icon(widget.materialIcon, size: 20, color: iconColor),
               if (!widget.collapsed) ...[
                 const SizedBox(width: 11),
                 Expanded(
@@ -82,12 +86,18 @@ class _FolderNavRow extends StatefulWidget {
   final bool selected;
   final MiNoteTokens tokens;
   final VoidCallback onTap;
+  final List<TreeDocModel> childDocs;
+  final bool showFiles;
+  final ValueChanged<String>? onOpenDoc;
   const _FolderNavRow({
     required this.folder,
     required this.collapsed,
     required this.selected,
     required this.tokens,
     required this.onTap,
+    this.childDocs = const [],
+    this.showFiles = false,
+    this.onOpenDoc,
   });
 
   @override
@@ -101,6 +111,98 @@ class _FolderNavRowState extends State<_FolderNavRow> {
   Widget build(BuildContext context) {
     final t = widget.tokens;
     final bg = widget.selected ? t.selection : (_hovered ? t.hover : Colors.transparent);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              height: 36,
+              margin: const EdgeInsets.symmetric(vertical: 1),
+              padding: EdgeInsets.symmetric(horizontal: widget.collapsed ? 0 : 10),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                mainAxisAlignment:
+                    widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
+                children: [
+                  LucideIcon(MiIcon.folder, size: 19, color: widget.folder.color),
+                  if (!widget.collapsed) ...[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        widget.folder.name,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: t.textPrimary, fontSize: 13.5),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: t.isDark ? t.hover : t.border.withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '${widget.folder.count}',
+                        style: TextStyle(color: t.textSecondary, fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (!widget.collapsed)
+          AnimatedSize(
+            duration: const Duration(milliseconds: 210),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: (widget.showFiles && widget.childDocs.isNotEmpty)
+                ? Padding(
+                    padding: const EdgeInsets.only(left: 22, top: 2, bottom: 4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final doc in widget.childDocs)
+                          _TreeDocLeafRow(
+                            doc: doc,
+                            tokens: t,
+                            onTap: () => widget.onOpenDoc?.call(doc.id),
+                          ),
+                      ],
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+      ],
+    );
+  }
+}
+
+class _TreeDocLeafRow extends StatefulWidget {
+  final TreeDocModel doc;
+  final MiNoteTokens tokens;
+  final VoidCallback onTap;
+  const _TreeDocLeafRow({required this.doc, required this.tokens, required this.onTap});
+
+  @override
+  State<_TreeDocLeafRow> createState() => _TreeDocLeafRowState();
+}
+
+class _TreeDocLeafRowState extends State<_TreeDocLeafRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -108,40 +210,29 @@ class _FolderNavRowState extends State<_FolderNavRow> {
       child: GestureDetector(
         onTap: widget.onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          height: 34,
-          margin: const EdgeInsets.symmetric(vertical: 1),
-          padding: EdgeInsets.symmetric(horizontal: widget.collapsed ? 0 : 10),
+          duration: const Duration(milliseconds: 120),
+          height: 29,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(8),
+            color: _hovered ? t.hover : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
           ),
           child: Row(
-            mainAxisAlignment:
-                widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: [
-              LucideIcon(MiIcon.folder, size: 19, color: widget.folder.color),
-              if (!widget.collapsed) ...[
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    widget.folder.name,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: t.textPrimary, fontSize: 13),
-                  ),
+              Icon(
+                widget.doc.isPdf ? Icons.picture_as_pdf_outlined : Icons.description_outlined,
+                size: 15,
+                color: widget.doc.isPdf ? t.accent : t.textSecondary,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  widget.doc.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: t.textSecondary, fontSize: 12.5),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: t.isDark ? t.hover : t.border.withValues(alpha: 0.7),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    '${widget.folder.count}',
-                    style: TextStyle(color: t.textSecondary, fontSize: 11, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ],
+              ),
             ],
           ),
         ),

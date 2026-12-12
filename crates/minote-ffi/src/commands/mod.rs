@@ -73,7 +73,7 @@ impl MiNoteEngineHandle {
             EngineCommand::CreateNew { kind } => {
                 self.create_new_item(&kind);
             }
-            EngineCommand::CreateFolder { name } => {
+            EngineCommand::CreateFolder { name, r, g, b } => {
                 let trimmed = name.trim();
                 if !trimmed.is_empty() {
                     let item = FolderItem {
@@ -81,7 +81,12 @@ impl MiNoteEngineHandle {
                         name: trimmed.to_string(),
                         parent_id: None,
                         item_count: 0,
-                        color: ColorRgba::rgb(245, 194, 66),
+                        color: ColorRgba::rgb(
+                            r.unwrap_or(245),
+                            g.unwrap_or(194),
+                            b.unwrap_or(66),
+                        ),
+                        is_favorite: false,
                     };
                     let _ = self.workspace.db.upsert_folder(&item);
                 }
@@ -92,6 +97,41 @@ impl MiNoteEngineHandle {
                         .workspace
                         .db
                         .set_folder_color(FolderId::from_uuid(u), ColorRgba::rgb(r, g, b));
+                }
+            }
+            EngineCommand::ToggleFolderFavorite { id } => {
+                if let Ok(u) = uuid::Uuid::parse_str(&id) {
+                    let cur = self
+                        .workspace
+                        .db
+                        .list_folders()
+                        .ok()
+                        .and_then(|list| list.into_iter().find(|f| f.id.0 == u))
+                        .is_some_and(|f| f.is_favorite);
+                    let _ = self
+                        .workspace
+                        .db
+                        .set_folder_favorite(FolderId::from_uuid(u), !cur);
+                }
+            }
+            EngineCommand::RenameFolder { id, name } => {
+                let trimmed = name.trim();
+                if !trimmed.is_empty()
+                    && let Ok(u) = uuid::Uuid::parse_str(&id)
+                {
+                    let _ = self
+                        .workspace
+                        .db
+                        .rename_folder(FolderId::from_uuid(u), trimmed);
+                }
+            }
+            EngineCommand::DeleteFolder { id } => {
+                if let Ok(u) = uuid::Uuid::parse_str(&id) {
+                    let fid = FolderId::from_uuid(u);
+                    let _ = self.workspace.db.delete_folder(fid);
+                    if self.filter == LibraryFilter::Folder(fid) {
+                        self.filter = LibraryFilter::AllDocuments;
+                    }
                 }
             }
             EngineCommand::ToggleFavorite { id } => {

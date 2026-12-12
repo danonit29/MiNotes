@@ -21,6 +21,7 @@ pub(crate) fn seed_sample_data_if_empty(ws: &MiNoteWorkspace) -> minote_core::Re
         parent_id: None,
         item_count: 0,
         color: ColorRgba::rgb(245, 194, 66),
+        is_favorite: false,
     };
     let physics = FolderItem {
         id: FolderId::new(),
@@ -28,6 +29,7 @@ pub(crate) fn seed_sample_data_if_empty(ws: &MiNoteWorkspace) -> minote_core::Re
         parent_id: None,
         item_count: 0,
         color: ColorRgba::rgb(34, 197, 94),
+        is_favorite: false,
     };
     let personal = FolderItem {
         id: FolderId::new(),
@@ -35,6 +37,7 @@ pub(crate) fn seed_sample_data_if_empty(ws: &MiNoteWorkspace) -> minote_core::Re
         parent_id: None,
         item_count: 0,
         color: ColorRgba::rgb(239, 108, 87),
+        is_favorite: false,
     };
     ws.db.upsert_folder(&math)?;
     ws.db.upsert_folder(&physics)?;

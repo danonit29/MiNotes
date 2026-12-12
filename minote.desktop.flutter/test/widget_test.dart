@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:minote_app/core/state/app_state.dart';
 import 'package:minote_app/core/theme/design_tokens.dart';
 import 'package:minote_app/ui/widgets/window_chrome.dart';
 
@@ -52,5 +53,57 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(dark, isFalse);
+  });
+
+  testWidgets('MiNoteBrowserTabStrip renders Home, tabs, + and handles overflow cleanly',
+      (WidgetTester tester) async {
+    String? switched;
+    String? closed;
+    var created = 0;
+    var wentHome = false;
+
+    final tabs = [
+      const TabModel(id: '1', title: 'Calculus Notes', isPdf: false, active: true),
+      const TabModel(id: '2', title: 'University Physics.pdf', isPdf: true, active: false),
+      const TabModel(id: '3', title: 'Linear Algebra Notes Long Title', isPdf: false, active: false),
+      const TabModel(id: '4', title: 'Untitled Whiteboard', isPdf: false, active: false),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          backgroundColor: MiNoteTokens.dark.appBg,
+          body: SizedBox(
+            width: 720,
+            child: MiNoteBrowserTabStrip(
+              tokens: MiNoteTokens.dark,
+              tabs: tabs,
+              homeActive: false,
+              onHomeTap: () => wentHome = true,
+              onSwitchTab: (id) => switched = id,
+              onCloseTab: (id) => closed = id,
+              onNewTab: () => created++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.home_outlined), findsOneWidget);
+    expect(find.text('Calculus Notes'), findsOneWidget);
+    expect(find.text('University Physics.pdf'), findsOneWidget);
+    expect(find.byIcon(Icons.add_rounded), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.home_outlined));
+    await tester.tap(find.text('University Physics.pdf'));
+    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.tap(find.byIcon(Icons.close_rounded).first);
+    await tester.pumpAndSettle();
+
+    expect(wentHome, isTrue);
+    expect(switched, '2');
+    expect(closed, '1');
+    expect(created, 1);
   });
 }

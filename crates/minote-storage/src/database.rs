@@ -109,11 +109,12 @@ impl LibraryDb {
                 )
                 .map_err(|e| MiNoteError::Storage(e.to_string()))?;
         }
-        // Idempotent migration for per-folder custom colors
+        // Idempotent migration for per-folder custom colors and favorite flag
         for col in [
             "ALTER TABLE folders ADD COLUMN color_r INTEGER NOT NULL DEFAULT 245",
             "ALTER TABLE folders ADD COLUMN color_g INTEGER NOT NULL DEFAULT 194",
             "ALTER TABLE folders ADD COLUMN color_b INTEGER NOT NULL DEFAULT 66",
+            "ALTER TABLE folders ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0",
         ] {
             let _ = self.conn.execute(col, []);
         }
@@ -123,14 +124,15 @@ impl LibraryDb {
     pub fn upsert_folder(&self, folder: &FolderItem) -> Result<()> {
         self.conn
             .execute(
-                "INSERT INTO folders (id, name, parent_id, color_r, color_g, color_b, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO folders (id, name, parent_id, color_r, color_g, color_b, is_favorite, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     parent_id = excluded.parent_id,
                     color_r = excluded.color_r,
                     color_g = excluded.color_g,
-                    color_b = excluded.color_b",
+                    color_b = excluded.color_b,
+                    is_favorite = excluded.is_favorite",
                 params![
                     folder.id.as_str_hyphenated(),
                     folder.name,
@@ -138,6 +140,7 @@ impl LibraryDb {
                     i64::from(folder.color.r),
                     i64::from(folder.color.g),
                     i64::from(folder.color.b),
+                    i64::from(folder.is_favorite),
                     Utc::now().to_rfc3339(),
                 ],
             )
@@ -160,11 +163,42 @@ impl LibraryDb {
         Ok(())
     }
 
+    pub fn set_folder_favorite(&self, folder_id: FolderId, fav: bool) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE folders SET is_favorite = ?2 WHERE id = ?1",
+                params![folder_id.as_str_hyphenated(), i64::from(fav)],
+            )
+            .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn rename_folder(&self, folder_id: FolderId, new_name: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE folders SET name = ?2 WHERE id = ?1",
+                params![folder_id.as_str_hyphenated(), new_name],
+            )
+            .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn delete_folder(&self, folder_id: FolderId) -> Result<()> {
+        let id = folder_id.as_str_hyphenated();
+        self.conn
+            .execute("UPDATE documents SET folder_id = NULL WHERE folder_id = ?1", params![id])
+            .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+        self.conn
+            .execute("DELETE FROM folders WHERE id = ?1", params![id])
+            .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
     pub fn list_folders(&self) -> Result<Vec<FolderItem>> {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT f.id, f.name, f.parent_id, f.color_r, f.color_g, f.color_b,
+                "SELECT f.id, f.name, f.parent_id, f.color_r, f.color_g, f.color_b, f.is_favorite,
                     (SELECT COUNT(*) FROM documents d LEFT JOIN trash t ON d.id = t.doc_id
                      WHERE d.folder_id = f.id AND t.doc_id IS NULL) as cnt
                  FROM folders f ORDER BY f.name ASC",
@@ -179,7 +213,8 @@ impl LibraryDb {
                 let r: i64 = row.get(3)?;
                 let g: i64 = row.get(4)?;
                 let b: i64 = row.get(5)?;
-                let cnt: i64 = row.get(6)?;
+                let is_fav: i64 = row.get(6)?;
+                let cnt: i64 = row.get(7)?;
                 let id = uuid::Uuid::parse_str(&id_str)
                     .map(FolderId::from_uuid)
                     .unwrap_or_default();
@@ -196,6 +231,7 @@ impl LibraryDb {
                         g.clamp(0, 255) as u8,
                         b.clamp(0, 255) as u8,
                     ),
+                    is_favorite: is_fav != 0,
                 })
             })
             .map_err(|e| MiNoteError::Storage(e.to_string()))?;

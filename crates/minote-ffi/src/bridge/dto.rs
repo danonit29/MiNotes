@@ -10,6 +10,15 @@ pub(crate) struct FolderDto {
     pub color_r: u8,
     pub color_g: u8,
     pub color_b: u8,
+    pub is_favorite: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct TreeDocDto {
+    pub id: String,
+    pub title: String,
+    pub folder_id: Option<String>,
+    pub is_pdf: bool,
 }
 
 #[derive(Serialize)]
@@ -68,6 +77,7 @@ pub(crate) struct StateSnapshotDto {
     pub search_query: String,
     pub folders: Vec<FolderDto>,
     pub documents: Vec<DocCardDto>,
+    pub tree_docs: Vec<TreeDocDto>,
     pub open_tabs: Vec<TabDto>,
     pub active_doc_id: Option<String>,
     pub active_doc_title: String,
@@ -140,12 +150,28 @@ pub(crate) enum EngineCommand {
     },
     CreateFolder {
         name: String,
+        #[serde(default)]
+        r: Option<u8>,
+        #[serde(default)]
+        g: Option<u8>,
+        #[serde(default)]
+        b: Option<u8>,
     },
     SetFolderColor {
         id: String,
         r: u8,
         g: u8,
         b: u8,
+    },
+    ToggleFolderFavorite {
+        id: String,
+    },
+    RenameFolder {
+        id: String,
+        name: String,
+    },
+    DeleteFolder {
+        id: String,
     },
     ToggleFavorite {
         id: String,

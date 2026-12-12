@@ -49,6 +49,7 @@ class MiNoteController extends ChangeNotifier {
   String searchQuery = '';
   List<FolderModel> folders = const [];
   List<DocCardModel> documents = const [];
+  List<TreeDocModel> treeDocs = const [];
   List<TabModel> openTabs = const [];
   String? activeDocId;
   String activeDocTitle = '';
@@ -219,6 +220,9 @@ class MiNoteController extends ChangeNotifier {
     openTabs = ((s['open_tabs'] as List?) ?? const [])
         .map((e) => TabModel.fromJson(e as Map<String, dynamic>))
         .toList();
+    treeDocs = ((s['tree_docs'] as List?) ?? const [])
+        .map((e) => TreeDocModel.fromJson(e as Map<String, dynamic>))
+        .toList();
 
     final prevDoc = activeDocId;
     activeDocId = s['active_doc_id'] as String?;
@@ -331,6 +335,12 @@ class MiNoteController extends ChangeNotifier {
 
   void toggleSidebar() {
     sidebarCollapsed = !sidebarCollapsed;
+    libraryNotifier.emit();
+  }
+
+  void setSidebarCollapsed(bool collapsed) {
+    if (sidebarCollapsed == collapsed) return;
+    sidebarCollapsed = collapsed;
     libraryNotifier.emit();
   }
 

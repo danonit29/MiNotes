@@ -9,11 +9,13 @@ class FolderModel {
   final String name;
   final int count;
   final Color color;
+  final bool isFavorite;
   const FolderModel({
     required this.id,
     required this.name,
     required this.count,
     required this.color,
+    this.isFavorite = false,
   });
   factory FolderModel.fromJson(Map<String, dynamic> j) => FolderModel(
         id: j['id'] as String? ?? '',
@@ -25,6 +27,26 @@ class FolderModel {
           (j['color_g'] as num?)?.toInt() ?? 194,
           (j['color_b'] as num?)?.toInt() ?? 66,
         ),
+        isFavorite: j['is_favorite'] as bool? ?? false,
+      );
+}
+
+class TreeDocModel {
+  final String id;
+  final String title;
+  final String? folderId;
+  final bool isPdf;
+  const TreeDocModel({
+    required this.id,
+    required this.title,
+    required this.folderId,
+    required this.isPdf,
+  });
+  factory TreeDocModel.fromJson(Map<String, dynamic> j) => TreeDocModel(
+        id: j['id'] as String? ?? '',
+        title: j['title'] as String? ?? '',
+        folderId: j['folder_id'] as String?,
+        isPdf: j['is_pdf'] as bool? ?? false,
       );
 }
 

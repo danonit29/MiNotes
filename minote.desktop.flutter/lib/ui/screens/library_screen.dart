@@ -30,6 +30,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   bool _showNewMenu = false;
   bool _selectMode = false;
+  bool _showTreeFiles = false;
+  double _sidebarWidth = 248.0;
+  bool _draggingSidebar = false;
   final Set<String> _selectedDocIds = <String>{};
 
   @override
@@ -55,9 +58,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
           children: [
             // ==================== LEFT NAVIGATION SIDEBAR ====================
             AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
+              duration: _draggingSidebar
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
               curve: Curves.easeOutCubic,
-              width: c.sidebarCollapsed ? 68 : 238,
+              width: c.sidebarCollapsed ? 68 : _sidebarWidth,
               decoration: BoxDecoration(
                 color: t.sidebar,
                 border: Border(right: BorderSide(color: t.border)),
@@ -147,25 +152,38 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   Divider(color: t.border, height: 1, indent: 14, endIndent: 14),
                   const SizedBox(height: 12),
 
-                  // Folders Header
+                  // Folders Header (TREE + Documents tree toggle + New Folder +)
                   if (!c.sidebarCollapsed)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: Row(
                         children: [
                           Text(
-                            'Folders',
+                            'TREE',
                             style: TextStyle(
                               color: t.textSecondary,
                               fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.6,
                             ),
                           ),
                           const Spacer(),
                           AnimatedIconBtn(
+                            icon: Icons.description_outlined,
+                            active: _showTreeFiles,
+                            tokens: t,
+                            size: 28,
+                            tooltip: _showTreeFiles
+                                ? 'Hide files in folders'
+                                : 'Show files in folders',
+                            onTap: () =>
+                                setState(() => _showTreeFiles = !_showTreeFiles),
+                          ),
+                          const SizedBox(width: 2),
+                          AnimatedIconBtn(
                             lucideIcon: MiIcon.plus,
                             tokens: t,
-                            size: 30,
+                            size: 28,
                             tooltip: 'New Folder',
                             onTap: () => _showNewFolderDialog(context),
                           ),
@@ -182,11 +200,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         final f = c.folders[idx];
                         final selected =
                             c.libraryFilter == 'folder' && c.activeFolderId == f.id;
+                        final childDocs = _showTreeFiles
+                            ? c.treeDocs
+                                .where((td) => td.folderId == f.id)
+                                .toList()
+                            : const <TreeDocModel>[];
                         return _FolderNavRow(
                           folder: f,
                           collapsed: c.sidebarCollapsed,
                           selected: selected,
                           tokens: t,
+                          showFiles: _showTreeFiles,
+                          childDocs: childDocs,
+                          onOpenDoc: (docId) =>
+                              c.dispatch({'cmd': 'open_document', 'id': docId}),
                           onTap: () => c.dispatch({
                             'cmd': 'set_library_filter',
                             'filter': 'folder',
@@ -197,20 +224,60 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                   ),
 
-                  // Bottom Settings
+                  // Bottom Dark/Light Mode + Settings
                   Divider(color: t.border, height: 1),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                    child: _SidebarNavItem(
-                      icon: MiIcon.settings,
-                      label: 'Settings',
-                      collapsed: c.sidebarCollapsed,
-                      selected: false,
-                      tokens: t,
-                      onTap: () => _openSettings(context),
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                    child: Column(
+                      children: [
+                        _SidebarNavItem(
+                          materialIcon: c.isDark
+                              ? Icons.wb_sunny_outlined
+                              : Icons.dark_mode_outlined,
+                          label: c.isDark ? 'Light Mode' : 'Dark Mode',
+                          collapsed: c.sidebarCollapsed,
+                          selected: false,
+                          tokens: t,
+                          onTap: () => c.dispatch({'cmd': 'toggle_theme'}),
+                        ),
+                        const SizedBox(height: 2),
+                        _SidebarNavItem(
+                          icon: MiIcon.settings,
+                          label: 'Settings',
+                          collapsed: c.sidebarCollapsed,
+                          selected: false,
+                          tokens: t,
+                          onTap: () => _openSettings(context),
+                        ),
+                      ],
                     ),
                   ),
                 ],
+              ),
+            ),
+
+            // Draggable Sidebar Resizer (snap-collapse when dragged below 135px)
+            MouseRegion(
+              cursor: SystemMouseCursors.resizeColumn,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragStart: (_) =>
+                    setState(() => _draggingSidebar = true),
+                onHorizontalDragUpdate: (details) {
+                  final next = (c.sidebarCollapsed ? 68.0 : _sidebarWidth) +
+                      details.delta.dx;
+                  if (next < 135.0) {
+                    c.setSidebarCollapsed(true);
+                  } else {
+                    c.setSidebarCollapsed(false);
+                    setState(() {
+                      _sidebarWidth = next.clamp(180.0, 360.0);
+                    });
+                  }
+                },
+                onHorizontalDragEnd: (_) =>
+                    setState(() => _draggingSidebar = false),
+                child: const SizedBox(width: 6, height: double.infinity),
               ),
             ),
 
@@ -221,46 +288,58 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Custom Window Drag Bar + Controls (drag region isolated from buttons)
-                      Container(
-                        height: 40,
-                        padding: const EdgeInsets.only(right: 18),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onPanStart: (_) => Win32WindowControls.startDrag(),
-                                onDoubleTap: Win32WindowControls.toggleMaximize,
-                                child: const SizedBox.expand(),
+                      // Top Browser-style Tab Strip (when tabs are open) or sleek Window Drag Bar
+                      if (c.openTabs.isNotEmpty)
+                        MiNoteBrowserTabStrip(
+                          tokens: t,
+                          tabs: c.openTabs,
+                          homeActive: true,
+                          onHomeTap: () {},
+                          onSwitchTab: (id) =>
+                              c.dispatch({'cmd': 'switch_tab', 'id': id}),
+                          onCloseTab: (id) =>
+                              c.dispatch({'cmd': 'close_tab', 'id': id}),
+                          onNewTab: () =>
+                              c.dispatch({'cmd': 'create_new', 'kind': 'notebook'}),
+                        )
+                      else
+                        Container(
+                          height: 40,
+                          padding: const EdgeInsets.only(right: 18),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onPanStart: (_) => Win32WindowControls.startDrag(),
+                                  onDoubleTap: Win32WindowControls.toggleMaximize,
+                                  child: const SizedBox.expand(),
+                                ),
                               ),
-                            ),
-                            ThemePillToggle(
-                              isDark: c.isDark,
-                              tokens: t,
-                              onToggle: () => c.dispatch({'cmd': 'toggle_theme'}),
-                            ),
-                            const SizedBox(width: 14),
-                            WindowControlsBar(tokens: t),
-                          ],
+                              WindowControlsBar(tokens: t),
+                            ],
+                          ),
                         ),
-                      ),
 
                       // Header Row: Title + Pill Search + "+ New v"
                       Padding(
                         padding: const EdgeInsets.fromLTRB(32, 6, 32, 18),
                         child: Row(
                           children: [
-                            Text(
-                              _sectionTitle(c),
-                              style: TextStyle(
-                                color: t.textPrimary,
-                                fontSize: 28,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.5,
+                            Expanded(
+                              child: Text(
+                                _sectionTitle(c),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: t.textPrimary,
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.5,
+                                ),
                               ),
                             ),
-                            const Spacer(),
+                            const SizedBox(width: 14),
                             Container(
                               width: 260,
                               height: 38,
@@ -432,8 +511,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
 
-    final showFoldersInGrid =
-        c.libraryFilter == 'all' && c.searchQuery.trim().isEmpty && c.folders.isNotEmpty;
+    final visibleFolders = switch (c.libraryFilter) {
+      'all' when c.searchQuery.trim().isEmpty => c.folders,
+      'favorites' when c.searchQuery.trim().isEmpty =>
+        c.folders.where((f) => f.isFavorite).toList(),
+      _ => const <FolderModel>[],
+    };
+    final showFoldersInGrid = visibleFolders.isNotEmpty;
     if (c.documents.isEmpty && !showFoldersInGrid) {
       return Center(
         child: Column(
@@ -498,16 +582,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                   delegate: SliverChildBuilderDelegate(
                     (context, idx) {
-                      final folder = c.folders[idx];
-                      final previewDocs = c.documents
-                          .where((d) => d.folderId == folder.id && !d.isTrashed)
-                          .take(3)
-                          .toList();
+                      final folder = visibleFolders[idx];
                       return RepaintBoundary(
                         child: _FolderGridCard(
                           folder: folder,
-                          previewDocs: previewDocs,
                           tokens: t,
+                          onToggleFavorite: () => c.dispatch({
+                            'cmd': 'toggle_folder_favorite',
+                            'id': folder.id,
+                          }),
+                          onFolderAction: (act) {
+                            if (act == 'rename') {
+                              _showRenameFolderDialog(context, c, folder);
+                            } else if (act == 'delete') {
+                              c.dispatch({'cmd': 'delete_folder', 'id': folder.id});
+                            }
+                          },
                           onChangeColor: (col) => c.dispatch({
                             'cmd': 'set_folder_color',
                             'id': folder.id,
@@ -529,7 +619,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ),
                       );
                     },
-                    childCount: c.folders.length,
+                    childCount: visibleFolders.length,
                   ),
                 ),
               ),
@@ -815,6 +905,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         c.dispatch({'cmd': 'toggle_favorite', 'id': doc.id});
       case 'rename':
         _showRenameDialog(context, c, doc);
+      case 'duplicate':
+        c.dispatch({'cmd': 'duplicate_documents', 'ids': [doc.id]});
+      case 'move':
+        _showMoveDialog(context, c, [doc.id]);
       case 'export_pdf':
         c.dispatch({'cmd': 'export_pdf', 'id': doc.id});
       case 'export_minote':
@@ -862,6 +956,132 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _showNewFolderDialog(BuildContext context) {
     final t = widget.controller.tokens;
     final ctrl = TextEditingController();
+    Color picked = _kFolderColors.first;
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: t.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: t.border),
+          ),
+          title: Text(
+            'New Folder',
+            style: TextStyle(color: t.textPrimary, fontSize: 17, fontWeight: FontWeight.w700),
+          ),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: ctrl,
+                  autofocus: true,
+                  style: TextStyle(color: t.textPrimary, fontSize: 14),
+                  decoration: InputDecoration(
+                    hintText: 'New Folder',
+                    hintStyle: TextStyle(color: t.textSecondary),
+                    filled: true,
+                    fillColor: t.appBg,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: t.border),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: Color(0xFF3B82F6), width: 1.6),
+                    ),
+                  ),
+                  onSubmitted: (v) {
+                    widget.controller.dispatch({
+                      'cmd': 'create_folder',
+                      'name': v,
+                      'r': (picked.r * 255).round(),
+                      'g': (picked.g * 255).round(),
+                      'b': (picked.b * 255).round(),
+                    });
+                    Navigator.of(ctx).pop();
+                  },
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'COLOUR',
+                  style: TextStyle(
+                    color: t.textSecondary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final col in _kFolderColors)
+                      GestureDetector(
+                        onTap: () => setDialogState(() => picked = col),
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          padding: const EdgeInsets.all(2.5),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: picked == col
+                                  ? const Color(0xFF3B82F6)
+                                  : Colors.transparent,
+                              width: 2,
+                            ),
+                          ),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: col,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text('Cancel', style: TextStyle(color: t.textSecondary)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF3B82F6),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: () {
+                widget.controller.dispatch({
+                  'cmd': 'create_folder',
+                  'name': ctrl.text.trim().isEmpty ? 'New Folder' : ctrl.text,
+                  'r': (picked.r * 255).round(),
+                  'g': (picked.g * 255).round(),
+                  'b': (picked.b * 255).round(),
+                });
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Create'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showRenameFolderDialog(BuildContext context, MiNoteController c, FolderModel folder) {
+    final t = c.tokens;
+    final ctrl = TextEditingController(text: folder.name);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -870,17 +1090,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
           borderRadius: BorderRadius.circular(14),
           side: BorderSide(color: t.border),
         ),
-        title: Text('New Folder', style: TextStyle(color: t.textPrimary, fontSize: 16)),
+        title: Text('Rename Folder', style: TextStyle(color: t.textPrimary, fontSize: 16)),
         content: TextField(
           controller: ctrl,
           autofocus: true,
           style: TextStyle(color: t.textPrimary),
-          decoration: InputDecoration(
-            hintText: 'Folder name...',
-            hintStyle: TextStyle(color: t.textSecondary),
-          ),
           onSubmitted: (v) {
-            widget.controller.dispatch({'cmd': 'create_folder', 'name': v});
+            c.dispatch({'cmd': 'rename_folder', 'id': folder.id, 'name': v});
             Navigator.of(ctx).pop();
           },
         ),
@@ -892,10 +1108,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: t.accent, foregroundColor: Colors.white),
             onPressed: () {
-              widget.controller.dispatch({'cmd': 'create_folder', 'name': ctrl.text});
+              c.dispatch({'cmd': 'rename_folder', 'id': folder.id, 'name': ctrl.text});
               Navigator.of(ctx).pop();
             },
-            child: const Text('Create'),
+            child: const Text('Save'),
           ),
         ],
       ),

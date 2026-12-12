@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/bridge/win32_window.dart';
+import '../../core/state/app_state.dart';
 import '../../core/theme/design_tokens.dart';
 import 'lucide_icons.dart';
 
@@ -276,5 +277,222 @@ class _AnimatedIconBtnState extends State<AnimatedIconBtn> {
       return Tooltip(message: widget.tooltip!, child: child);
     }
     return child;
+  }
+}
+
+class MiNoteBrowserTabStrip extends StatelessWidget {
+  final MiNoteTokens tokens;
+  final List<TabModel> tabs;
+  final bool homeActive;
+  final VoidCallback onHomeTap;
+  final ValueChanged<String> onSwitchTab;
+  final ValueChanged<String> onCloseTab;
+  final VoidCallback onNewTab;
+
+  const MiNoteBrowserTabStrip({
+    super.key,
+    required this.tokens,
+    required this.tabs,
+    required this.homeActive,
+    required this.onHomeTap,
+    required this.onSwitchTab,
+    required this.onCloseTab,
+    required this.onNewTab,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = tokens;
+    final stripBg = t.isDark ? const Color(0xFF0A0A0D) : t.sidebar;
+
+    return Container(
+      height: 42,
+      decoration: BoxDecoration(
+        color: stripBg,
+        border: Border(bottom: BorderSide(color: t.border)),
+      ),
+      child: Row(
+        children: [
+          const SizedBox(width: 6),
+          Tooltip(
+            message: 'Library Home',
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: onHomeTap,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
+                  width: 44,
+                  height: 36,
+                  margin: const EdgeInsets.only(top: 6),
+                  decoration: BoxDecoration(
+                    color: homeActive ? t.surface : Colors.transparent,
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+                    border: homeActive
+                        ? Border(
+                            top: BorderSide(color: t.border),
+                            left: BorderSide(color: t.border),
+                            right: BorderSide(color: t.border),
+                          )
+                        : null,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.home_outlined,
+                    size: 20,
+                    color: homeActive ? t.textPrimary : t.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Stack(
+              alignment: Alignment.bottomLeft,
+              children: [
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onPanStart: (_) => Win32WindowControls.startDrag(),
+                    onDoubleTap: Win32WindowControls.toggleMaximize,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Flexible(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            for (final tab in tabs)
+                              _BrowserTabTile(
+                                tab: tab,
+                                active: !homeActive && tab.active,
+                                tokens: t,
+                                onTap: () => onSwitchTab(tab.id),
+                                onClose: () => onCloseTab(tab.id),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4, bottom: 5),
+                      child: AnimatedIconBtn(
+                        icon: Icons.add_rounded,
+                        tokens: t,
+                        size: 30,
+                        tooltip: 'New Notebook Tab',
+                        onTap: onNewTab,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: WindowControlsBar(tokens: t),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BrowserTabTile extends StatefulWidget {
+  final TabModel tab;
+  final bool active;
+  final MiNoteTokens tokens;
+  final VoidCallback onTap;
+  final VoidCallback onClose;
+  const _BrowserTabTile({
+    required this.tab,
+    required this.active,
+    required this.tokens,
+    required this.onTap,
+    required this.onClose,
+  });
+
+  @override
+  State<_BrowserTabTile> createState() => _BrowserTabTileState();
+}
+
+class _BrowserTabTileState extends State<_BrowserTabTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    final active = widget.active;
+    final bg = active
+        ? t.surface
+        : (_hovered ? t.hover.withValues(alpha: 0.7) : Colors.transparent);
+    final fg = active ? t.textPrimary : t.textSecondary;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          curve: Curves.easeOutCubic,
+          constraints: const BoxConstraints(minWidth: 165, maxWidth: 235),
+          height: 36,
+          margin: const EdgeInsets.only(top: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: active
+                ? const BorderRadius.vertical(top: Radius.circular(10))
+                : BorderRadius.circular(8),
+            border: active
+                ? Border(
+                    top: BorderSide(color: t.border),
+                    left: BorderSide(color: t.border),
+                    right: BorderSide(color: t.border),
+                  )
+                : Border(
+                    right: BorderSide(color: t.border.withValues(alpha: 0.55)),
+                  ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                widget.tab.isPdf ? Icons.picture_as_pdf_outlined : Icons.note_outlined,
+                size: 16,
+                color: active ? t.accent : fg,
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  widget.tab.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 12.5,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              GestureDetector(
+                onTap: widget.onClose,
+                child: Icon(Icons.close_rounded, size: 15, color: fg),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

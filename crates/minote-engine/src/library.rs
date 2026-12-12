@@ -21,6 +21,7 @@ pub struct FolderItem {
     pub parent_id: Option<FolderId>,
     pub item_count: usize,
     pub color: ColorRgba,
+    pub is_favorite: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

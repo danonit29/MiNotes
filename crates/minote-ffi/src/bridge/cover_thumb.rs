@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use minote_core::{ColorRgba, ObjectId};
 use minote_engine::{DocumentKind, LibraryFilter, NoteDocument, PageBackground, TextObject};
-use minote_graphics::render_thumbnail;
+use minote_graphics::render_cover_thumbnail;
 use minote_pdf::{AutoPdfBackend, PdfBackend, PdfHandle, PdfSource, RenderRequest};
 use minote_storage::{CachedTileKey, LruTileCache, MiNoteWorkspace, TileEntry};
 
@@ -65,7 +65,7 @@ pub(crate) fn write_cover_thumbnail(
     let Ok(mut tc) = tile_cache.lock() else {
         return;
     };
-    let mut rgba = render_thumbnail(
+    let mut rgba = render_cover_thumbnail(
         page0,
         &doc_key,
         &mut tc,

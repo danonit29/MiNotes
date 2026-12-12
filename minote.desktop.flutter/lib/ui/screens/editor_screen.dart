@@ -6,7 +6,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/bridge/win32_window.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/design_tokens.dart';
 import '../dialogs/settings_dialog.dart';
@@ -101,87 +100,14 @@ class _EditorScreenState extends State<EditorScreen> {
             curve: Curves.easeOutCubic,
             child: c.focusMode
                 ? const SizedBox.shrink()
-                : Container(
-                    height: 44,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: BoxDecoration(
-                      color: t.sidebar,
-                      border: Border(bottom: BorderSide(color: t.border)),
-                    ),
-                    child: Row(
-                      children: [
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onPanStart: (_) => Win32WindowControls.startDrag(),
-                          onDoubleTap: Win32WindowControls.toggleMaximize,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              MiNoteBrandMark(size: 26, tokens: t),
-                              const SizedBox(width: 8),
-                              Text(
-                                'MiNotes',
-                                style: TextStyle(
-                                  color: t.textPrimary,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        AnimatedIconBtn(
-                          lucideIcon: MiIcon.home,
-                          tokens: t,
-                          tooltip: 'Back to Library',
-                          onTap: () => c.dispatch({'cmd': 'go_home'}),
-                        ),
-                        const SizedBox(width: 6),
-                        // Multi-Document Tabs + drag region in remaining empty space
-                        Expanded(
-                          child: Stack(
-                            alignment: Alignment.centerLeft,
-                            children: [
-                              Positioned.fill(
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onPanStart: (_) => Win32WindowControls.startDrag(),
-                                  onDoubleTap: Win32WindowControls.toggleMaximize,
-                                  child: const SizedBox.expand(),
-                                ),
-                              ),
-                              SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                child: Row(
-                                  children: [
-                                    for (final tab in c.openTabs)
-                                      _DocumentTabChip(
-                                        tab: tab,
-                                        tokens: t,
-                                        onTap: () =>
-                                            c.dispatch({'cmd': 'switch_tab', 'id': tab.id}),
-                                        onClose: () =>
-                                            c.dispatch({'cmd': 'close_tab', 'id': tab.id}),
-                                      ),
-                                    const SizedBox(width: 4),
-                                    AnimatedIconBtn(
-                                      lucideIcon: MiIcon.plus,
-                                      tokens: t,
-                                      size: 28,
-                                      tooltip: 'New Notebook Tab',
-                                      onTap: () =>
-                                          c.dispatch({'cmd': 'create_new', 'kind': 'notebook'}),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        WindowControlsBar(tokens: t),
-                      ],
-                    ),
+                : MiNoteBrowserTabStrip(
+                    tokens: t,
+                    tabs: c.openTabs,
+                    homeActive: false,
+                    onHomeTap: () => c.dispatch({'cmd': 'go_home'}),
+                    onSwitchTab: (id) => c.dispatch({'cmd': 'switch_tab', 'id': id}),
+                    onCloseTab: (id) => c.dispatch({'cmd': 'close_tab', 'id': id}),
+                    onNewTab: () => c.dispatch({'cmd': 'create_new', 'kind': 'notebook'}),
                   ),
           ),
 

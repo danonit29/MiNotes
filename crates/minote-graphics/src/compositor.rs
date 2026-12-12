@@ -273,17 +273,53 @@ pub fn render_thumbnail(
     thumb_w: u32,
     thumb_h: u32,
 ) -> Vec<u8> {
+    render_thumbnail_inner(page, doc_key, tile_cache, reading_preset, thumb_w, thumb_h, 8.0, false)
+}
+
+/// Renders a full-bleed cover thumbnail (no outer gray margins) for Library cards.
+pub fn render_cover_thumbnail(
+    page: &Page,
+    doc_key: &str,
+    tile_cache: &mut LruTileCache,
+    reading_preset: u8,
+    thumb_w: u32,
+    thumb_h: u32,
+) -> Vec<u8> {
+    render_thumbnail_inner(page, doc_key, tile_cache, reading_preset, thumb_w, thumb_h, 0.0, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_thumbnail_inner(
+    page: &Page,
+    doc_key: &str,
+    tile_cache: &mut LruTileCache,
+    reading_preset: u8,
+    thumb_w: u32,
+    thumb_h: u32,
+    pad_px: f32,
+    cover_fit: bool,
+) -> Vec<u8> {
     let tw = thumb_w.clamp(32, 400);
     let th = thumb_h.clamp(32, 400);
     let mut pixmap = Pixmap::new(tw, th).expect("thumb pixmap");
-    let sx = (tw as f32 - 8.0) / page.width_pt.max(100.0);
-    let sy = (th as f32 - 8.0) / page.height_pt.max(100.0);
-    let scale = sx.min(sy);
+    let sx = (tw as f32 - pad_px) / page.width_pt.max(100.0);
+    let sy = (th as f32 - pad_px) / page.height_pt.max(100.0);
+    let scale = if cover_fit { sx.max(sy) } else { sx.min(sy) };
     let dw = page.width_pt * scale;
     let dh = page.height_pt * scale;
+    let origin_x = if cover_fit && dw > tw as f32 {
+        (tw as f32 - dw) * 0.25
+    } else {
+        (tw as f32 - dw) * 0.5
+    };
+    let origin_y = if cover_fit && dh > th as f32 {
+        0.0
+    } else {
+        (th as f32 - dh) * 0.5
+    };
     let xf = PageTransform {
-        origin_x: (tw as f32 - dw) * 0.5,
-        origin_y: (th as f32 - dh) * 0.5,
+        origin_x,
+        origin_y,
         scale,
         width_pt: page.width_pt,
         height_pt: page.height_pt,
