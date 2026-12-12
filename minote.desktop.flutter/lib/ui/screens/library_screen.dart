@@ -583,9 +583,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   delegate: SliverChildBuilderDelegate(
                     (context, idx) {
                       final folder = visibleFolders[idx];
+                      final previewDocs = c.documents
+                          .where((d) => d.folderId == folder.id && !d.isTrashed)
+                          .take(3)
+                          .toList();
                       return RepaintBoundary(
                         child: _FolderGridCard(
                           folder: folder,
+                          previewDocs: previewDocs,
                           tokens: t,
                           onToggleFavorite: () => c.dispatch({
                             'cmd': 'toggle_folder_favorite',

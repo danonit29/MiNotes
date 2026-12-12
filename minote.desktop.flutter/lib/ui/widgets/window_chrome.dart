@@ -313,7 +313,29 @@ class MiNoteBrowserTabStrip extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const SizedBox(width: 6),
+          const SizedBox(width: 10),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanStart: (_) => Win32WindowControls.startDrag(),
+            onDoubleTap: Win32WindowControls.toggleMaximize,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                MiNoteBrandMark(size: 24, tokens: t),
+                const SizedBox(width: 7),
+                Text(
+                  'MiNotes',
+                  style: TextStyle(
+                    color: t.textPrimary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
           Tooltip(
             message: 'Library Home',
             child: MouseRegion(

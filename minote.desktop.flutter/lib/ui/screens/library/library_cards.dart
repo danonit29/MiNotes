@@ -37,7 +37,7 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
       child: GestureDetector(
         onTap: widget.selectionMode ? widget.onToggleSelect : widget.onOpen,
         child: AnimatedScale(
-          scale: widget.selected ? 0.96 : 1.0,
+          scale: widget.selected ? 0.96 : (_hovered && !widget.selectionMode ? 1.015 : 1.0),
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
           child: Column(
@@ -45,28 +45,21 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
             children: [
               Expanded(
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
+                  duration: const Duration(milliseconds: 160),
                   curve: Curves.easeOutCubic,
-                  transform: Matrix4.translationValues(
-                    0,
-                    (_hovered && !widget.selectionMode) ? -3 : 0,
-                    0,
-                  ),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
                       color: widget.selected
                           ? t.accent
-                          : (_hovered ? t.accent.withValues(alpha: 0.7) : t.border),
+                          : (_hovered ? t.accent.withValues(alpha: 0.72) : t.border),
                       width: widget.selected ? 2.2 : (_hovered ? 1.5 : 1),
                     ),
-                    boxShadow: [
+                    boxShadow: const [
                       BoxShadow(
-                        color: Colors.black.withValues(
-                          alpha: _hovered ? 0.22 : 0.08,
-                        ),
-                        blurRadius: _hovered ? 16 : 8,
-                        offset: const Offset(0, 4),
+                        color: Color(0x18000000),
+                        blurRadius: 10,
+                        offset: Offset(0, 4),
                       ),
                     ],
                   ),
@@ -214,6 +207,7 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
             key: ValueKey('${d.id}_${d.thumbRev}'),
             fit: BoxFit.cover,
             alignment: Alignment.topCenter,
+            cacheWidth: 320,
             filterQuality: FilterQuality.medium,
             gaplessPlayback: true,
             errorBuilder: (_, _, _) => fallbackCover,
@@ -568,6 +562,7 @@ const List<Color> _kFolderColors = [
 
 class _FolderGridCard extends StatefulWidget {
   final FolderModel folder;
+  final List<DocCardModel> previewDocs;
   final MiNoteTokens tokens;
   final VoidCallback onOpen;
   final VoidCallback? onToggleFavorite;
@@ -575,6 +570,7 @@ class _FolderGridCard extends StatefulWidget {
   final ValueChanged<Color>? onChangeColor;
   const _FolderGridCard({
     required this.folder,
+    this.previewDocs = const [],
     required this.tokens,
     required this.onOpen,
     this.onToggleFavorite,
@@ -599,33 +595,36 @@ class _FolderGridCardState extends State<_FolderGridCard> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onOpen,
-        child: AnimatedContainer(
+        child: AnimatedScale(
+          scale: _hovered ? 1.015 : 1.0,
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
-          transform: Matrix4.translationValues(0, _hovered ? -2 : 0, 0),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: t.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: _hovered ? f.color.withValues(alpha: 0.75) : t.border,
-              width: _hovered ? 1.4 : 1,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: t.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: _hovered ? f.color.withValues(alpha: 0.78) : t.border,
+                width: _hovered ? 1.4 : 1,
+              ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x14000000),
+                  blurRadius: 10,
+                  offset: Offset(0, 3),
+                ),
+              ],
             ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: _hovered ? 0.16 : 0.05),
-                blurRadius: _hovered ? 14 : 6,
-                offset: const Offset(0, 3),
-              ),
-            ],
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 46,
-                height: 66,
-                child: CustomPaint(painter: _FolderBackPainter(f.color)),
-              ),
+            child: Row(
+              children: [
+                _HorizontalFolderPreview(
+                  base: f.color,
+                  docs: widget.previewDocs,
+                  hovered: _hovered,
+                ),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -778,6 +777,7 @@ class _FolderGridCardState extends State<_FolderGridCard> {
             ],
           ),
         ),
+        ),
       ),
     );
   }
@@ -827,50 +827,194 @@ class _FolderPopoverActionBtn extends StatelessWidget {
   }
 }
 
+class _HorizontalFolderPreview extends StatelessWidget {
+  final Color base;
+  final List<DocCardModel> docs;
+  final bool hovered;
+  const _HorizontalFolderPreview({
+    required this.base,
+    required this.docs,
+    required this.hovered,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = docs.take(3).toList();
+    final offsets = switch (visible.length) {
+      1 => [19.0],
+      2 => [11.0, 26.0],
+      _ => [6.0, 19.0, 32.0],
+    };
+    final angles = switch (visible.length) {
+      1 => [-0.05],
+      2 => [-0.10, 0.09],
+      _ => [-0.14, 0.0, 0.14],
+    };
+
+    return SizedBox(
+      width: 62,
+      height: 50,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: CustomPaint(painter: _FolderBackPainter(base)),
+          ),
+          for (var i = 0; i < visible.length; i++)
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 190),
+              curve: Curves.easeOutCubic,
+              left: offsets[i] +
+                  (hovered ? (i - (visible.length - 1) * 0.5) * 2.5 : 0.0),
+              top: (hovered ? 1.5 : 6.0) -
+                  (visible.length == 3 && i == 1 ? 2.0 : 0.0),
+              width: 23,
+              height: 31,
+              child: AnimatedRotation(
+                duration: const Duration(milliseconds: 190),
+                curve: Curves.easeOutCubic,
+                turns: (angles[i] * (hovered ? 1.25 : 1.0)) / 6.283185,
+                child: _MiniDocSheet(doc: visible[i]),
+              ),
+            ),
+          Positioned.fill(
+            child: CustomPaint(painter: _FolderFrontPainter(base)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniDocSheet extends StatelessWidget {
+  final DocCardModel doc;
+  const _MiniDocSheet({required this.doc});
+
+  @override
+  Widget build(BuildContext context) {
+    final hasThumb = doc.thumbPath != null && doc.thumbPath!.isNotEmpty;
+    return Container(
+      decoration: BoxDecoration(
+        color: doc.isPdf
+            ? const Color(0xFFEAF2FB)
+            : Color.lerp(Colors.white, doc.spineColor, 0.14),
+        borderRadius: BorderRadius.circular(3.5),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.78),
+          width: 0.8,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x28000000),
+            blurRadius: 3,
+            offset: Offset(0, 1),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: hasThumb
+          ? Image.file(
+              File(doc.thumbPath!),
+              key: ValueKey('folder_prev_${doc.id}_${doc.thumbRev}'),
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
+              cacheWidth: 96,
+              filterQuality: FilterQuality.low,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            )
+          : Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                width: 4,
+                color: doc.isPdf ? const Color(0xFF2563EB) : doc.spineColor,
+              ),
+            ),
+    );
+  }
+}
+
 class _FolderBackPainter extends CustomPainter {
   final Color base;
   _FolderBackPainter(this.base);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final backTop = Color.lerp(base, Colors.white, 0.10)!;
-    final backBottom = Color.lerp(base, Colors.black, 0.24)!;
+    final backTop = Color.lerp(base, Colors.black, 0.16)!;
+    final backBottom = Color.lerp(base, Colors.black, 0.30)!;
     final w = size.width;
     final h = size.height;
-    const r = 6.5;
+    const r = 7.5;
 
-    // Exact 2:3 vertical folder silhouette with deep diagonal shoulder step (0.22h)
+    // Classic horizontal macOS / Goodnotes folder silhouette
     final path = Path()
       ..moveTo(0, r)
       ..quadraticBezierTo(0, 0, r, 0)
-      ..lineTo(w * 0.34, 0)
-      ..quadraticBezierTo(w * 0.42, 0, w * 0.46, h * 0.06)
-      ..lineTo(w * 0.56, h * 0.17)
-      ..quadraticBezierTo(w * 0.60, h * 0.22, w * 0.68, h * 0.22)
-      ..lineTo(w - r, h * 0.22)
-      ..quadraticBezierTo(w, h * 0.22, w, h * 0.22 + r)
+      ..lineTo(w * 0.38, 0)
+      ..cubicTo(w * 0.45, 0, w * 0.48, h * 0.14, w * 0.56, h * 0.14)
+      ..lineTo(w - r, h * 0.14)
+      ..quadraticBezierTo(w, h * 0.14, w, h * 0.14 + r)
       ..lineTo(w, h - r)
       ..quadraticBezierTo(w, h, w - r, h)
       ..lineTo(r, h)
       ..quadraticBezierTo(0, h, 0, h - r)
       ..close();
 
-    canvas.drawShadow(path, Colors.black.withValues(alpha: 0.35), 4.0, false);
+    final grad = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [backTop, backBottom],
+      ).createShader(Offset.zero & size);
+    canvas.drawPath(path, grad);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _FolderFrontPainter extends CustomPainter {
+  final Color base;
+  _FolderFrontPainter(this.base);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    const r = 8.0;
+
+    final front = RRect.fromRectAndCorners(
+      Rect.fromLTWH(0, h * 0.34, w, h * 0.66),
+      topLeft: const Radius.circular(6.5),
+      topRight: const Radius.circular(6.5),
+      bottomLeft: const Radius.circular(r),
+      bottomRight: const Radius.circular(r),
+    );
+
+    canvas.drawRect(
+      Rect.fromLTWH(3, h * 0.34 - 1.5, w - 6, 2.5),
+      Paint()..color = Colors.black.withValues(alpha: 0.16),
+    );
 
     final grad = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [backTop, backBottom],
-      ).createShader(Offset.zero & size);
-    canvas.drawPath(path, grad);
+        colors: [
+          Color.lerp(base, Colors.white, 0.22)!,
+          base,
+          Color.lerp(base, Colors.black, 0.08)!,
+        ],
+        stops: const [0.0, 0.55, 1.0],
+      ).createShader(front.outerRect);
+    canvas.drawRRect(front, grad);
 
-    canvas.drawPath(
-      path,
+    canvas.drawLine(
+      Offset(6.5, h * 0.34 + 0.6),
+      Offset(w - 6.5, h * 0.34 + 0.6),
       Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.9
-        ..color = Colors.white.withValues(alpha: 0.24),
+        ..strokeWidth = 1.0
+        ..color = Colors.white.withValues(alpha: 0.38),
     );
   }
 
