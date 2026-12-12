@@ -63,7 +63,7 @@ if errorlevel 1 (
 )
 popd
 
-set "EXE_PATH=%ROOT_DIR%\minote.desktop.flutter\build\windows\x64\runner\Release\MiNote.exe"
+set "EXE_PATH=%ROOT_DIR%\minote.desktop.flutter\build\windows\x64\runner\Release\MiNotes.exe"
 set "DLL_PATH=%ROOT_DIR%\minote.desktop.flutter\build\windows\x64\runner\Release\minote_ffi.dll"
 
 if not exist "%EXE_PATH%" (
@@ -78,11 +78,11 @@ if not exist "%DLL_PATH%" (
 )
 
 echo ==================================================
-echo [4/4] Tu kiem thu khoi chay MiNote.exe (Smoke Test)
+echo [4/4] Tu kiem thu khoi chay MiNotes.exe (Smoke Test)
 echo ==================================================
 "%EXE_PATH%" --smoke-exit-ms 2000
 if errorlevel 1 (
-    echo [ERROR] Smoke test MiNote.exe that bai voi ma loi %errorlevel%!
+    echo [ERROR] Smoke test MiNotes.exe that bai voi ma loi %errorlevel%!
     popd
     exit /b 1
 )
