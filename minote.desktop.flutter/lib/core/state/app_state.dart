@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -106,6 +106,7 @@ class MiNoteController extends ChangeNotifier {
   // Canvas & Thumbnail Images
   ui.Image? canvasImage;
   final Map<int, ui.Image> pageThumbs = {};
+  final Map<String, int> _coverThumbRevs = {};
   String? _thumbsDocId;
   int _thumbJobGen = 0;
 
@@ -132,6 +133,11 @@ class MiNoteController extends ChangeNotifier {
           }
         }
         _pollAsyncRenderedFrame();
+      } else if (activeDocId == null &&
+          documents.any((d) => d.thumbPath == null) &&
+          _ffi.pollPdf()) {
+        _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
+        libraryNotifier.emit();
       }
     });
     _autosaveTimer = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -203,6 +209,13 @@ class MiNoteController extends ChangeNotifier {
     documents = ((s['documents'] as List?) ?? const [])
         .map((e) => DocCardModel.fromJson(e as Map<String, dynamic>))
         .toList();
+    for (final d in documents) {
+      final prevRev = _coverThumbRevs[d.id];
+      if (d.thumbPath != null && prevRev != null && prevRev != d.thumbRev) {
+        FileImage(File(d.thumbPath!)).evict();
+      }
+      _coverThumbRevs[d.id] = d.thumbRev;
+    }
     openTabs = ((s['open_tabs'] as List?) ?? const [])
         .map((e) => TabModel.fromJson(e as Map<String, dynamic>))
         .toList();

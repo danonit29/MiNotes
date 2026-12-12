@@ -115,6 +115,11 @@ impl MiNoteWorkspace {
     }
 
     #[must_use]
+    pub fn cover_thumb_path(&self, id: DocId) -> PathBuf {
+        self.doc_dir(id).join("cover_thumb.png")
+    }
+
+    #[must_use]
     pub fn journal_path(&self, id: DocId) -> PathBuf {
         self.doc_dir(id).join("history").join("operations.log")
     }

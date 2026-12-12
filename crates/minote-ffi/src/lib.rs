@@ -102,6 +102,11 @@ impl MiNoteEngineHandle {
 
         let tile_cache = Arc::new(Mutex::new(LruTileCache::new(256 * 1024 * 1024)));
         let render_worker = FrameRenderWorker::new(tile_cache.clone());
+        bridge::cover_thumb::spawn_missing_cover_thumbs(
+            workspace.root_dir.clone(),
+            tile_cache.clone(),
+            wakeup.clone(),
+        );
 
         Ok(Self {
             workspace,
@@ -162,5 +167,18 @@ impl MiNoteEngineHandle {
             );
         }
         let _ = self.workspace.save_settings(&self.settings);
+    }
+
+    pub(crate) fn update_cover_thumb(&mut self, doc_id: DocId) {
+        let Some(s) = self.sessions.get(&doc_id) else {
+            return;
+        };
+        bridge::cover_thumb::write_cover_thumbnail(
+            &self.workspace,
+            &s.doc,
+            &self.tile_cache,
+            &mut self.pdf_backend,
+            s.pdf_handle,
+        );
     }
 }

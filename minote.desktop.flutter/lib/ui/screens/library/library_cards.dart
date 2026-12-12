@@ -53,9 +53,7 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
                   ],
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: d.isPdf
-                    ? _PdfMountainCover(title: d.title, accent: t.accent)
-                    : _NotebookSpineCover(title: d.title, spineColor: d.spineColor),
+                child: _buildCoverStack(t, d),
               ),
             ),
             const SizedBox(height: 8),
@@ -139,6 +137,103 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildCoverStack(MiNoteTokens t, DocCardModel d) {
+    final fallbackCover = d.isPdf
+        ? _PdfMountainCover(title: d.title, accent: t.accent)
+        : _NotebookSpineCover(title: d.title, spineColor: d.spineColor);
+    final hasThumb = d.thumbPath != null && d.thumbPath!.isNotEmpty;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (hasThumb)
+          Image.file(
+            File(d.thumbPath!),
+            key: ValueKey('${d.id}_${d.thumbRev}'),
+            fit: BoxFit.cover,
+            filterQuality: FilterQuality.medium,
+            gaplessPlayback: true,
+            errorBuilder: (_, _, _) => fallbackCover,
+          )
+        else
+          fallbackCover,
+        if (d.isPdf && hasThumb)
+          Positioned(
+            left: 8,
+            top: 8,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: t.accent,
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: const Text(
+                'PDF',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        if (d.isFavorite || _hovered)
+          Positioned(
+            right: 7,
+            top: 7,
+            child: Tooltip(
+              message: d.isFavorite ? 'Remove Favorite' : 'Add to Favorites',
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => widget.onAction('favorite'),
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      color: d.isFavorite
+                          ? const Color(0xCC18181B)
+                          : const Color(0x9918181B),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.22),
+                      ),
+                    ),
+                    child: Icon(
+                      d.isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
+                      size: 16,
+                      color: d.isFavorite ? const Color(0xFFFBBF24) : Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        Positioned(
+          right: 7,
+          bottom: 7,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+            decoration: BoxDecoration(
+              color: const Color(0xB818181B),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+            ),
+            child: Text(
+              '${d.pageCount}p',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

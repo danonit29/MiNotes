@@ -24,3 +24,4 @@ chrono = { workspace = true }
 uuid = { workspace = true }
 rfd = { workspace = true }
 log = { workspace = true }
+image = { workspace = true }

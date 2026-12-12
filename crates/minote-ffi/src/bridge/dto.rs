@@ -22,6 +22,9 @@ pub(crate) struct DocCardDto {
     pub spine_g: u8,
     pub spine_b: u8,
     pub folder_id: Option<String>,
+    pub page_count: usize,
+    pub thumb_path: Option<String>,
+    pub thumb_rev: u64,
 }
 
 #[derive(Serialize)]

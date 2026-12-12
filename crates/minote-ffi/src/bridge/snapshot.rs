@@ -60,6 +60,17 @@ impl MiNoteEngineHandle {
                     "just now".to_string()
                 };
                 let unit = if d.page_count == 1 { "page" } else { "pages" };
+                let thumb_file = self.workspace.cover_thumb_path(d.id);
+                let (thumb_path, thumb_rev) = if let Ok(meta) = std::fs::metadata(&thumb_file) {
+                    let rev = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(1, |dur| dur.as_millis() as u64);
+                    (Some(thumb_file.to_string_lossy().into_owned()), rev)
+                } else {
+                    (None, 0)
+                };
                 DocCardDto {
                     id: d.id.as_str_hyphenated(),
                     title: d.title,
@@ -72,6 +83,9 @@ impl MiNoteEngineHandle {
                     spine_g: d.cover_color.g,
                     spine_b: d.cover_color.b,
                     folder_id: d.folder_id.map(|f| f.as_str_hyphenated()),
+                    page_count: d.page_count,
+                    thumb_path,
+                    thumb_rev,
                 }
             })
             .collect();

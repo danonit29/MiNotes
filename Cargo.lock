@@ -1428,6 +1428,7 @@ name = "minote-ffi"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "image",
  "log",
  "minote-core",
  "minote-engine",

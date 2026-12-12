@@ -69,6 +69,9 @@ impl MiNoteEngineHandle {
         self.active_doc_id = Some(doc_id);
         self.dirty_canvas = true;
         self.request_visible_pdf_tiles();
+        if !self.workspace.cover_thumb_path(doc_id).exists() {
+            self.update_cover_thumb(doc_id);
+        }
     }
 
     pub(super) fn close_tab_by_str(&mut self, id_str: &str) {
@@ -76,6 +79,7 @@ impl MiNoteEngineHandle {
             return;
         };
         let doc_id = DocId::from_uuid(uuid);
+        self.update_cover_thumb(doc_id);
         if let Some(session) = self.sessions.remove(&doc_id) {
             let _ = self.workspace.save_document(&session.doc);
             let _ = self.workspace.db.save_reading_position(

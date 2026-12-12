@@ -65,6 +65,9 @@ impl MiNoteEngineHandle {
             }
             EngineCommand::GoHome => {
                 self.save_all_open();
+                if let Some(doc_id) = self.active_doc_id {
+                    self.update_cover_thumb(doc_id);
+                }
                 self.active_doc_id = None;
             }
             EngineCommand::CreateNew { kind } => {

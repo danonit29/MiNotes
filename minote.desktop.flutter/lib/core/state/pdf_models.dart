@@ -26,6 +26,9 @@ class DocCardModel {
   final bool isTrashed;
   final Color spineColor;
   final String? folderId;
+  final int pageCount;
+  final String? thumbPath;
+  final int thumbRev;
 
   const DocCardModel({
     required this.id,
@@ -37,6 +40,9 @@ class DocCardModel {
     required this.isTrashed,
     required this.spineColor,
     required this.folderId,
+    required this.pageCount,
+    required this.thumbPath,
+    required this.thumbRev,
   });
 
   factory DocCardModel.fromJson(Map<String, dynamic> j) => DocCardModel(
@@ -54,6 +60,9 @@ class DocCardModel {
           (j['spine_b'] as num?)?.toInt() ?? 64,
         ),
         folderId: j['folder_id'] as String?,
+        pageCount: (j['page_count'] as num?)?.toInt() ?? 1,
+        thumbPath: j['thumb_path'] as String?,
+        thumbRev: (j['thumb_rev'] as num?)?.toInt() ?? 0,
       );
 }
 
