@@ -4,8 +4,8 @@ mod doc_ops;
 mod export_ops;
 
 use minote_core::{
-    DocId, FolderId, ObjectId, PaperColor, PaperSize, PaperTemplate, PenBackendMode, ScreenPoint,
-    ThemeMode, ToolKind, pen::PenButtonAction,
+    ColorRgba, DocId, FolderId, ObjectId, PaperColor, PaperSize, PaperTemplate, PenBackendMode,
+    ScreenPoint, ThemeMode, ToolKind, pen::PenButtonAction,
 };
 use minote_engine::{
     DocumentKind, FolderItem, LibraryFilter, Page, PageBackground, PageLayoutMode, ShapeKind,
@@ -81,8 +81,17 @@ impl MiNoteEngineHandle {
                         name: trimmed.to_string(),
                         parent_id: None,
                         item_count: 0,
+                        color: ColorRgba::rgb(245, 194, 66),
                     };
                     let _ = self.workspace.db.upsert_folder(&item);
+                }
+            }
+            EngineCommand::SetFolderColor { id, r, g, b } => {
+                if let Ok(u) = uuid::Uuid::parse_str(&id) {
+                    let _ = self
+                        .workspace
+                        .db
+                        .set_folder_color(FolderId::from_uuid(u), ColorRgba::rgb(r, g, b));
                 }
             }
             EngineCommand::ToggleFavorite { id } => {

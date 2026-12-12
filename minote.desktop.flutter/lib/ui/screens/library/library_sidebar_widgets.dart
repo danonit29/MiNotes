@@ -120,7 +120,7 @@ class _FolderNavRowState extends State<_FolderNavRow> {
             mainAxisAlignment:
                 widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: [
-              LucideIcon(MiIcon.folder, size: 19, color: t.textSecondary),
+              LucideIcon(MiIcon.folder, size: 19, color: widget.folder.color),
               if (!widget.collapsed) ...[
                 const SizedBox(width: 10),
                 Expanded(

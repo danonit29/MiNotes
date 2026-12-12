@@ -20,18 +20,21 @@ pub(crate) fn seed_sample_data_if_empty(ws: &MiNoteWorkspace) -> minote_core::Re
         name: "Mathematics".into(),
         parent_id: None,
         item_count: 0,
+        color: ColorRgba::rgb(245, 194, 66),
     };
     let physics = FolderItem {
         id: FolderId::new(),
         name: "Physics".into(),
         parent_id: None,
         item_count: 0,
+        color: ColorRgba::rgb(34, 197, 94),
     };
     let personal = FolderItem {
         id: FolderId::new(),
         name: "Personal".into(),
         parent_id: None,
         item_count: 0,
+        color: ColorRgba::rgb(239, 108, 87),
     };
     ws.db.upsert_folder(&math)?;
     ws.db.upsert_folder(&physics)?;

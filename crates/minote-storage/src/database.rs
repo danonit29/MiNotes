@@ -109,20 +109,51 @@ impl LibraryDb {
                 )
                 .map_err(|e| MiNoteError::Storage(e.to_string()))?;
         }
+        // Idempotent migration for per-folder custom colors
+        for col in [
+            "ALTER TABLE folders ADD COLUMN color_r INTEGER NOT NULL DEFAULT 245",
+            "ALTER TABLE folders ADD COLUMN color_g INTEGER NOT NULL DEFAULT 194",
+            "ALTER TABLE folders ADD COLUMN color_b INTEGER NOT NULL DEFAULT 66",
+        ] {
+            let _ = self.conn.execute(col, []);
+        }
         Ok(())
     }
 
     pub fn upsert_folder(&self, folder: &FolderItem) -> Result<()> {
         self.conn
             .execute(
-                "INSERT INTO folders (id, name, parent_id, created_at)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, parent_id = excluded.parent_id",
+                "INSERT INTO folders (id, name, parent_id, color_r, color_g, color_b, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    parent_id = excluded.parent_id,
+                    color_r = excluded.color_r,
+                    color_g = excluded.color_g,
+                    color_b = excluded.color_b",
                 params![
                     folder.id.as_str_hyphenated(),
                     folder.name,
                     folder.parent_id.map(|p| p.as_str_hyphenated()),
+                    i64::from(folder.color.r),
+                    i64::from(folder.color.g),
+                    i64::from(folder.color.b),
                     Utc::now().to_rfc3339(),
+                ],
+            )
+            .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn set_folder_color(&self, folder_id: FolderId, color: ColorRgba) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE folders SET color_r = ?2, color_g = ?3, color_b = ?4 WHERE id = ?1",
+                params![
+                    folder_id.as_str_hyphenated(),
+                    i64::from(color.r),
+                    i64::from(color.g),
+                    i64::from(color.b),
                 ],
             )
             .map_err(|e| MiNoteError::Storage(e.to_string()))?;
@@ -133,7 +164,7 @@ impl LibraryDb {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT f.id, f.name, f.parent_id,
+                "SELECT f.id, f.name, f.parent_id, f.color_r, f.color_g, f.color_b,
                     (SELECT COUNT(*) FROM documents d LEFT JOIN trash t ON d.id = t.doc_id
                      WHERE d.folder_id = f.id AND t.doc_id IS NULL) as cnt
                  FROM folders f ORDER BY f.name ASC",
@@ -145,7 +176,10 @@ impl LibraryDb {
                 let id_str: String = row.get(0)?;
                 let name: String = row.get(1)?;
                 let parent_str: Option<String> = row.get(2)?;
-                let cnt: i64 = row.get(3)?;
+                let r: i64 = row.get(3)?;
+                let g: i64 = row.get(4)?;
+                let b: i64 = row.get(5)?;
+                let cnt: i64 = row.get(6)?;
                 let id = uuid::Uuid::parse_str(&id_str)
                     .map(FolderId::from_uuid)
                     .unwrap_or_default();
@@ -157,6 +191,11 @@ impl LibraryDb {
                     name,
                     parent_id,
                     item_count: cnt.max(0) as usize,
+                    color: ColorRgba::rgb(
+                        r.clamp(0, 255) as u8,
+                        g.clamp(0, 255) as u8,
+                        b.clamp(0, 255) as u8,
+                    ),
                 })
             })
             .map_err(|e| MiNoteError::Storage(e.to_string()))?;

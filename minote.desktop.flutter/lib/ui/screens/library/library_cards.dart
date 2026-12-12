@@ -540,16 +540,29 @@ class _AlpineCoverPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
+const List<Color> _kFolderColors = [
+  Color(0xFFF5C242), // Amber
+  Color(0xFFEF6C57), // Coral
+  Color(0xFFEC4899), // Pink
+  Color(0xFF8B5CF6), // Violet
+  Color(0xFF3B82F6), // Blue
+  Color(0xFF06B6D4), // Cyan
+  Color(0xFF22C55E), // Green
+  Color(0xFF64748B), // Slate
+];
+
 class _FolderGridCard extends StatefulWidget {
   final FolderModel folder;
   final List<DocCardModel> previewDocs;
   final MiNoteTokens tokens;
   final VoidCallback onOpen;
+  final ValueChanged<Color>? onChangeColor;
   const _FolderGridCard({
     required this.folder,
     this.previewDocs = const [],
     required this.tokens,
     required this.onOpen,
+    this.onChangeColor,
   });
 
   @override
@@ -572,12 +585,13 @@ class _FolderGridCardState extends State<_FolderGridCard> {
           duration: const Duration(milliseconds: 160),
           curve: Curves.easeOutCubic,
           transform: Matrix4.translationValues(0, _hovered ? -3 : 0, 0),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
             color: t.surface,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: _hovered ? t.accent.withValues(alpha: 0.6) : t.border,
+              color: _hovered ? widget.folder.color.withValues(alpha: 0.75) : t.border,
+              width: _hovered ? 1.4 : 1,
             ),
             boxShadow: [
               BoxShadow(
@@ -590,11 +604,11 @@ class _FolderGridCardState extends State<_FolderGridCard> {
           child: Row(
             children: [
               _FolderPreviewIcon(
-                base: t.folderYellow,
+                base: widget.folder.color,
                 docs: widget.previewDocs,
                 hovered: _hovered,
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -606,26 +620,75 @@ class _FolderGridCardState extends State<_FolderGridCard> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: t.textPrimary,
-                        fontSize: 14,
+                        fontSize: 15,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 3),
                     Text(
                       '${widget.folder.count} notes',
                       style: TextStyle(
                         color: t.textSecondary,
-                        fontSize: 12,
+                        fontSize: 12.5,
                       ),
                     ),
                   ],
                 ),
               ),
-              LucideIcon(
-                MiIcon.chevronsRight,
-                size: 18,
-                color: t.textSecondary,
-              ),
+              if (widget.onChangeColor != null)
+                PopupMenuButton<Color>(
+                  tooltip: 'Change Folder Color',
+                  padding: EdgeInsets.zero,
+                  color: t.surface,
+                  onSelected: widget.onChangeColor,
+                  itemBuilder: (_) => [
+                    PopupMenuItem<Color>(
+                      enabled: false,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      child: SizedBox(
+                        width: 152,
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            for (final col in _kFolderColors)
+                              GestureDetector(
+                                onTap: () => Navigator.of(context).pop(col),
+                                child: Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    color: col,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: col == widget.folder.color
+                                          ? Colors.white
+                                          : Colors.black26,
+                                      width: col == widget.folder.color ? 2.4 : 1,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: _hovered ? t.hover : Colors.transparent,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.palette_outlined,
+                      size: 18,
+                      color: _hovered ? t.textPrimary : t.textSecondary,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -649,9 +712,9 @@ class _FolderPreviewIcon extends StatelessWidget {
     final visible = docs.take(3).toList();
     // Spread angles & horizontal offsets for up to 3 stacked mini pages inside vertical folder
     final offsets = switch (visible.length) {
-      1 => [11.0],
-      2 => [7.0, 16.0],
-      _ => [4.0, 12.0, 20.0],
+      1 => [14.0],
+      2 => [9.0, 20.0],
+      _ => [5.0, 14.0, 23.0],
     };
     final angles = switch (visible.length) {
       1 => [0.0],
@@ -660,8 +723,8 @@ class _FolderPreviewIcon extends StatelessWidget {
     };
 
     return SizedBox(
-      width: 46,
-      height: 58,
+      width: 56,
+      height: 70,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -673,10 +736,10 @@ class _FolderPreviewIcon extends StatelessWidget {
               duration: const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
               left: offsets[i] +
-                  (hovered ? (i - (visible.length - 1) * 0.5) * 2.0 : 0.0),
-              top: hovered ? 6.0 : 11.0,
-              width: 24,
-              height: 32,
+                  (hovered ? (i - (visible.length - 1) * 0.5) * 2.2 : 0.0),
+              top: hovered ? 8.0 : 14.0,
+              width: 28,
+              height: 38,
               child: AnimatedRotation(
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
@@ -746,7 +809,7 @@ class _FolderBackPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final backColor = Color.lerp(base, const Color(0xFFD97706), 0.34)!;
+    final backColor = Color.lerp(base, Colors.black, 0.24)!;
     final w = size.width;
     final h = size.height;
     const r = 6.0;

@@ -23,6 +23,9 @@ impl MiNoteEngineHandle {
                 id: f.id.as_str_hyphenated(),
                 name: f.name,
                 count: f.item_count,
+                color_r: f.color.r,
+                color_g: f.color.g,
+                color_b: f.color.b,
             })
             .collect();
         folders.sort_by_key(|f| match f.name.as_str() {

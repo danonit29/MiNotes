@@ -7,6 +7,9 @@ pub(crate) struct FolderDto {
     pub id: String,
     pub name: String,
     pub count: usize,
+    pub color_r: u8,
+    pub color_g: u8,
+    pub color_b: u8,
 }
 
 #[derive(Serialize)]
@@ -137,6 +140,12 @@ pub(crate) enum EngineCommand {
     },
     CreateFolder {
         name: String,
+    },
+    SetFolderColor {
+        id: String,
+        r: u8,
+        g: u8,
+        b: u8,
     },
     ToggleFavorite {
         id: String,

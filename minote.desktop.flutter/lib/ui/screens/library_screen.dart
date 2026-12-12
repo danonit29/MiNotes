@@ -491,10 +491,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 padding: const EdgeInsets.fromLTRB(32, 0, 32, 24),
                 sliver: SliverGrid(
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 255,
-                    mainAxisSpacing: 14,
-                    crossAxisSpacing: 14,
-                    childAspectRatio: 2.65,
+                    maxCrossAxisExtent: 285,
+                    mainAxisSpacing: 16,
+                    crossAxisSpacing: 16,
+                    childAspectRatio: 2.35,
                   ),
                   delegate: SliverChildBuilderDelegate(
                     (context, idx) {
@@ -508,6 +508,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           folder: folder,
                           previewDocs: previewDocs,
                           tokens: t,
+                          onChangeColor: (col) => c.dispatch({
+                            'cmd': 'set_folder_color',
+                            'id': folder.id,
+                            'r': (col.r * 255).round(),
+                            'g': (col.g * 255).round(),
+                            'b': (col.b * 255).round(),
+                          }),
                           onOpen: () {
                             setState(() {
                               _selectMode = false;

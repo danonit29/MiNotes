@@ -20,6 +20,7 @@ pub struct FolderItem {
     pub name: String,
     pub parent_id: Option<FolderId>,
     pub item_count: usize,
+    pub color: ColorRgba,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

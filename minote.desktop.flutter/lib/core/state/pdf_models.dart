@@ -8,11 +8,23 @@ class FolderModel {
   final String id;
   final String name;
   final int count;
-  const FolderModel({required this.id, required this.name, required this.count});
+  final Color color;
+  const FolderModel({
+    required this.id,
+    required this.name,
+    required this.count,
+    required this.color,
+  });
   factory FolderModel.fromJson(Map<String, dynamic> j) => FolderModel(
         id: j['id'] as String? ?? '',
         name: j['name'] as String? ?? '',
         count: (j['count'] as num?)?.toInt() ?? 0,
+        color: Color.fromARGB(
+          255,
+          (j['color_r'] as num?)?.toInt() ?? 245,
+          (j['color_g'] as num?)?.toInt() ?? 194,
+          (j['color_b'] as num?)?.toInt() ?? 66,
+        ),
       );
 }
 
