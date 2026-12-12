@@ -59,11 +59,19 @@ void main() {
       (WidgetTester tester) async {
     String? switched;
     String? closed;
+    String? renamedId;
+    String? renamedTitle;
     var created = 0;
     var wentHome = false;
 
     final tabs = [
-      const TabModel(id: '1', title: 'Calculus Notes', isPdf: false, active: true),
+      const TabModel(
+        id: '1',
+        title: 'Calculus Notes',
+        isPdf: false,
+        active: true,
+        lastEdit: '1 m ago',
+      ),
       const TabModel(id: '2', title: 'University Physics.pdf', isPdf: true, active: false),
       const TabModel(id: '3', title: 'Linear Algebra Notes Long Title', isPdf: false, active: false),
       const TabModel(id: '4', title: 'Untitled Whiteboard', isPdf: false, active: false),
@@ -83,6 +91,10 @@ void main() {
               onSwitchTab: (id) => switched = id,
               onCloseTab: (id) => closed = id,
               onNewTab: () => created++,
+              onRenameTab: (id, title) {
+                renamedId = id;
+                renamedTitle = title;
+              },
             ),
           ),
         ),
@@ -94,6 +106,7 @@ void main() {
     expect(find.text('Calculus Notes'), findsOneWidget);
     expect(find.text('University Physics.pdf'), findsOneWidget);
     expect(find.byIcon(Icons.add_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.home_outlined));
     await tester.tap(find.text('University Physics.pdf'));
@@ -105,5 +118,25 @@ void main() {
     expect(switched, '2');
     expect(closed, '1');
     expect(created, 1);
+
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Last edit'), findsOneWidget);
+    expect(find.text('1 m ago'), findsOneWidget);
+    expect(find.text('Saved for offline'), findsOneWidget);
+    expect(find.text('Ready'), findsOneWidget);
+    expect(find.text('Rename'), findsOneWidget);
+
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'Renamed Notes');
+    await tester.pump();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(renamedId, '1');
+    expect(renamedTitle, 'Renamed Notes');
   });
 }

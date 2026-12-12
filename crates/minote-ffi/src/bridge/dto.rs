@@ -45,6 +45,7 @@ pub(crate) struct TabDto {
     pub title: String,
     pub is_pdf: bool,
     pub active: bool,
+    pub last_edit: String,
 }
 
 #[derive(Serialize)]

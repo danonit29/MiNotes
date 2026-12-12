@@ -108,6 +108,11 @@ class _EditorScreenState extends State<EditorScreen> {
                     onSwitchTab: (id) => c.dispatch({'cmd': 'switch_tab', 'id': id}),
                     onCloseTab: (id) => c.dispatch({'cmd': 'close_tab', 'id': id}),
                     onNewTab: () => c.dispatch({'cmd': 'create_new', 'kind': 'notebook'}),
+                    onRenameTab: (id, title) => c.dispatch({
+                      'cmd': 'rename_document',
+                      'id': id,
+                      'title': title,
+                    }),
                   ),
           ),
 

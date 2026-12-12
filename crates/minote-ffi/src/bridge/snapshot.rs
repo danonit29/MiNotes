@@ -54,16 +54,7 @@ impl MiNoteEngineHandle {
                     DocumentKind::QuickNote => "quick_note",
                     DocumentKind::ImageAnnotation => "image",
                 };
-                let age = now.signed_duration_since(d.updated_at);
-                let rel = if age.num_days() >= 1 {
-                    format!("{} d ago", age.num_days())
-                } else if age.num_hours() >= 1 {
-                    format!("{} h ago", age.num_hours())
-                } else if age.num_minutes() >= 1 {
-                    format!("{} m ago", age.num_minutes())
-                } else {
-                    "just now".to_string()
-                };
+                let rel = format_relative_age(now, d.updated_at);
                 let unit = if d.page_count == 1 { "page" } else { "pages" };
                 let thumb_file = self.workspace.cover_thumb_path(d.id);
                 let (thumb_path, thumb_rev) = if let Ok(meta) = std::fs::metadata(&thumb_file) {
@@ -119,6 +110,7 @@ impl MiNoteEngineHandle {
                     title: s.doc.title.clone(),
                     is_pdf: s.doc.kind == DocumentKind::PdfDocument,
                     active: Some(*id) == self.active_doc_id,
+                    last_edit: format_relative_age(now, s.doc.modified_at),
                 })
             })
             .collect();
@@ -302,6 +294,22 @@ pub(crate) fn tool_to_str(t: ToolKind) -> &'static str {
         ToolKind::TextTool => "text",
         ToolKind::ImageTool => "image",
         ToolKind::TapeTool => "tape",
+    }
+}
+
+fn format_relative_age(
+    now: chrono::DateTime<chrono::Utc>,
+    then: chrono::DateTime<chrono::Utc>,
+) -> String {
+    let age = now.signed_duration_since(then);
+    if age.num_days() >= 1 {
+        format!("{} d ago", age.num_days())
+    } else if age.num_hours() >= 1 {
+        format!("{} h ago", age.num_hours())
+    } else if age.num_minutes() >= 1 {
+        format!("{} m ago", age.num_minutes())
+    } else {
+        "just now".to_string()
     }
 }
 

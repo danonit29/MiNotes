@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/bridge/win32_window.dart';
@@ -288,6 +289,7 @@ class MiNoteBrowserTabStrip extends StatelessWidget {
   final ValueChanged<String> onSwitchTab;
   final ValueChanged<String> onCloseTab;
   final VoidCallback onNewTab;
+  final void Function(String id, String title)? onRenameTab;
 
   const MiNoteBrowserTabStrip({
     super.key,
@@ -298,6 +300,7 @@ class MiNoteBrowserTabStrip extends StatelessWidget {
     required this.onSwitchTab,
     required this.onCloseTab,
     required this.onNewTab,
+    this.onRenameTab,
   });
 
   @override
@@ -385,6 +388,9 @@ class MiNoteBrowserTabStrip extends StatelessWidget {
                                 tokens: t,
                                 onTap: () => onSwitchTab(tab.id),
                                 onClose: () => onCloseTab(tab.id),
+                                onRename: onRenameTab == null
+                                    ? null
+                                    : (title) => onRenameTab!(tab.id, title),
                               ),
                           ],
                         ),
@@ -421,12 +427,14 @@ class _BrowserTabTile extends StatefulWidget {
   final MiNoteTokens tokens;
   final VoidCallback onTap;
   final VoidCallback onClose;
+  final ValueChanged<String>? onRename;
   const _BrowserTabTile({
     required this.tab,
     required this.active,
     required this.tokens,
     required this.onTap,
     required this.onClose,
+    this.onRename,
   });
 
   @override
@@ -435,6 +443,163 @@ class _BrowserTabTile extends StatefulWidget {
 
 class _BrowserTabTileState extends State<_BrowserTabTile> {
   bool _hovered = false;
+  bool _editing = false;
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.tab.title);
+  late final FocusNode _focusNode = FocusNode(
+    onKeyEvent: (node, ev) {
+      if (ev is KeyDownEvent && ev.logicalKey == LogicalKeyboardKey.escape) {
+        _cancelRename();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    },
+  )..addListener(_handleFocusChange);
+
+  @override
+  void didUpdateWidget(covariant _BrowserTabTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_editing && oldWidget.tab.title != widget.tab.title) {
+      _ctrl.text = widget.tab.title;
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_handleFocusChange);
+    _focusNode.dispose();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _handleFocusChange() {
+    if (!_focusNode.hasFocus && _editing) {
+      _commitRename();
+    }
+  }
+
+  void _startInlineRename() {
+    if (widget.onRename == null) return;
+    _ctrl.text = widget.tab.title;
+    _ctrl.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _ctrl.text.length,
+    );
+    setState(() => _editing = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  void _commitRename() {
+    if (!_editing) return;
+    final next = _ctrl.text.trim();
+    setState(() => _editing = false);
+    if (next.isNotEmpty && next != widget.tab.title) {
+      widget.onRename?.call(next);
+    }
+  }
+
+  void _cancelRename() {
+    if (!_editing) return;
+    _ctrl.text = widget.tab.title;
+    setState(() => _editing = false);
+  }
+
+  Future<void> _showTabMenu(BuildContext context, Offset globalPos) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final t = widget.tokens;
+    final position = RelativeRect.fromRect(
+      Rect.fromLTWH(globalPos.dx, globalPos.dy, 1, 1),
+      Offset.zero & overlay.size,
+    );
+
+    final picked = await showMenu<String>(
+      context: context,
+      position: position,
+      color: t.surface,
+      elevation: 10,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: t.border),
+      ),
+      items: [
+        PopupMenuItem<String>(
+          enabled: false,
+          height: 36,
+          child: SizedBox(
+            width: 240,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Last edit',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: t.textPrimary, fontSize: 13),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  widget.tab.lastEdit,
+                  style: TextStyle(color: t.textSecondary, fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+        ),
+        PopupMenuItem<String>(
+          enabled: false,
+          height: 36,
+          child: SizedBox(
+            width: 240,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Saved for offline',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: t.textPrimary, fontSize: 13),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Text(
+                  'Ready',
+                  style: TextStyle(
+                    color: Color(0xFF22C55E),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const PopupMenuDivider(height: 8),
+        PopupMenuItem<String>(
+          value: 'rename',
+          height: 38,
+          child: Row(
+            children: [
+              Icon(Icons.edit_outlined, size: 18, color: t.textPrimary),
+              const SizedBox(width: 10),
+              Text(
+                'Rename',
+                style: TextStyle(
+                  color: t.textPrimary,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    if (picked == 'rename' && mounted) {
+      _startInlineRename();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -450,11 +615,12 @@ class _BrowserTabTileState extends State<_BrowserTabTile> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
-        onTap: widget.onTap,
+        onTap: _editing ? null : widget.onTap,
+        onSecondaryTapDown: (d) => _showTabMenu(context, d.globalPosition),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
           curve: Curves.easeOutCubic,
-          constraints: const BoxConstraints(minWidth: 165, maxWidth: 235),
+          constraints: const BoxConstraints(minWidth: 175, maxWidth: 245),
           height: 36,
           margin: const EdgeInsets.only(top: 6),
           padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -483,18 +649,59 @@ class _BrowserTabTileState extends State<_BrowserTabTile> {
               ),
               const SizedBox(width: 8),
               Flexible(
-                child: Text(
-                  widget.tab.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: 12.5,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                child: _editing
+                    ? TextField(
+                        controller: _ctrl,
+                        focusNode: _focusNode,
+                        autofocus: true,
+                        style: TextStyle(
+                          color: t.textPrimary,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: InputBorder.none,
+                          contentPadding: EdgeInsets.symmetric(vertical: 4),
+                        ),
+                        onSubmitted: (_) => _commitRename(),
+                      )
+                    : GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onDoubleTap: (active && widget.onRename != null)
+                            ? _startInlineRename
+                            : null,
+                        child: Text(
+                          widget.tab.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: fg,
+                            fontSize: 12.5,
+                            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 8),
+              if (active && !_editing)
+                Builder(
+                  builder: (btnCtx) => GestureDetector(
+                    onTap: () {
+                      final box = btnCtx.findRenderObject() as RenderBox;
+                      final pos = box.localToGlobal(Offset(0, box.size.height + 4));
+                      _showTabMenu(context, pos);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 17,
+                        color: fg,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
               GestureDetector(
                 onTap: widget.onClose,
                 child: Icon(Icons.close_rounded, size: 15, color: fg),

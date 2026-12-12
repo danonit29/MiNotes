@@ -105,17 +105,20 @@ class TabModel {
   final String title;
   final bool isPdf;
   final bool active;
+  final String lastEdit;
   const TabModel({
     required this.id,
     required this.title,
     required this.isPdf,
     required this.active,
+    this.lastEdit = 'just now',
   });
   factory TabModel.fromJson(Map<String, dynamic> j) => TabModel(
         id: j['id'] as String? ?? '',
         title: j['title'] as String? ?? '',
         isPdf: j['is_pdf'] as bool? ?? false,
         active: j['active'] as bool? ?? false,
+        lastEdit: j['last_edit'] as String? ?? 'just now',
       );
 }
 
