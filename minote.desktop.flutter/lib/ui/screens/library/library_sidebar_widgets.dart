@@ -53,7 +53,7 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
             mainAxisAlignment:
                 widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: [
-              LucideIcon(widget.icon, size: 17, color: iconColor),
+              LucideIcon(widget.icon, size: 20, color: iconColor),
               if (!widget.collapsed) ...[
                 const SizedBox(width: 11),
                 Expanded(
@@ -120,7 +120,7 @@ class _FolderNavRowState extends State<_FolderNavRow> {
             mainAxisAlignment:
                 widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: [
-              LucideIcon(MiIcon.folder, size: 16, color: t.textSecondary),
+              LucideIcon(MiIcon.folder, size: 19, color: t.textSecondary),
               if (!widget.collapsed) ...[
                 const SizedBox(width: 10),
                 Expanded(

@@ -127,6 +127,12 @@ impl MiNoteEngineHandle {
                     let _ = self.workspace.db.delete_permanently(doc_id);
                 }
             }
+            EngineCommand::MoveDocuments { ids, folder_id } => {
+                self.move_docs_to_folder(&ids, folder_id.as_deref());
+            }
+            EngineCommand::DuplicateDocuments { ids } => {
+                self.duplicate_docs(&ids);
+            }
             EngineCommand::ExportPdf { id } => {
                 self.export_pdf(&id);
             }

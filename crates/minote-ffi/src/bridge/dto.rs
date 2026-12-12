@@ -154,6 +154,13 @@ pub(crate) enum EngineCommand {
     DeleteForever {
         id: String,
     },
+    MoveDocuments {
+        ids: Vec<String>,
+        folder_id: Option<String>,
+    },
+    DuplicateDocuments {
+        ids: Vec<String>,
+    },
     ExportPdf {
         id: String,
     },

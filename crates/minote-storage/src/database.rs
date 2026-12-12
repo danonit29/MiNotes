@@ -363,6 +363,18 @@ impl LibraryDb {
         Ok(())
     }
 
+    pub fn set_folder(&self, doc_id: DocId, folder_id: Option<FolderId>) -> Result<()> {
+        let id = doc_id.as_str_hyphenated();
+        let fid = folder_id.map(|f| f.as_str_hyphenated());
+        self.conn
+            .execute(
+                "UPDATE documents SET folder_id = ?2, updated_at = ?3 WHERE id = ?1",
+                params![id, fid, Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
     pub fn save_reading_position(&self, doc_id: DocId, pos: ReadingPosition) -> Result<()> {
         let id = doc_id.as_str_hyphenated();
         self.conn

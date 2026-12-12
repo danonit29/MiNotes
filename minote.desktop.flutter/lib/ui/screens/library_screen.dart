@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -28,6 +29,8 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   bool _showNewMenu = false;
+  bool _selectMode = false;
+  final Set<String> _selectedDocIds = <String>{};
 
   @override
   void dispose() {
@@ -162,7 +165,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           AnimatedIconBtn(
                             lucideIcon: MiIcon.plus,
                             tokens: t,
-                            size: 26,
+                            size: 30,
                             tooltip: 'New Folder',
                             onTap: () => _showNewFolderDialog(context),
                           ),
@@ -243,9 +246,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ),
                       ),
 
-                      // Header Row: Title + "+ New v"
+                      // Header Row: Title + Pill Search + "+ New v"
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(32, 6, 32, 14),
+                        padding: const EdgeInsets.fromLTRB(32, 6, 32, 18),
                         child: Row(
                           children: [
                             Text(
@@ -258,43 +261,37 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ),
                             ),
                             const Spacer(),
-                            _NewDropdownButton(
-                              tokens: t,
-                              onTap: () => setState(() => _showNewMenu = !_showNewMenu),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // Search Bar with "Ctrl + K" keycap
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 32),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 660),
-                            child: Container(
-                              height: 42,
-                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                            Container(
+                              width: 260,
+                              height: 38,
+                              padding: const EdgeInsets.symmetric(horizontal: 13),
                               decoration: BoxDecoration(
-                                color: t.surface,
-                                borderRadius: BorderRadius.circular(10),
+                                color: t.surface.withValues(alpha: t.isDark ? 0.82 : 0.92),
+                                borderRadius: BorderRadius.circular(999),
                                 border: Border.all(color: t.border),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: t.isDark ? 0.16 : 0.04),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
                               ),
                               child: Row(
                                 children: [
-                                  LucideIcon(MiIcon.search, size: 17, color: t.textSecondary),
-                                  const SizedBox(width: 10),
+                                  LucideIcon(MiIcon.search, size: 19, color: t.textSecondary),
+                                  const SizedBox(width: 8),
                                   Expanded(
                                     child: TextField(
                                       controller: _searchCtrl,
                                       focusNode: widget.searchFocusNode,
                                       style: TextStyle(color: t.textPrimary, fontSize: 13.5),
                                       decoration: InputDecoration(
-                                        hintText: 'Search documents...',
+                                        hintText: 'Search...',
                                         hintStyle: TextStyle(color: t.textSecondary, fontSize: 13.5),
                                         border: InputBorder.none,
                                         isDense: true,
+                                        contentPadding: EdgeInsets.zero,
                                       ),
                                       onChanged: (q) => c.dispatch({
                                         'cmd': 'set_library_search',
@@ -302,29 +299,42 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       }),
                                     ),
                                   ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: t.appBg,
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(color: t.border),
-                                    ),
-                                    child: Text(
-                                      'Ctrl + K',
-                                      style: TextStyle(
-                                        color: t.textSecondary,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w500,
+                                  if (_searchCtrl.text.isNotEmpty)
+                                    GestureDetector(
+                                      onTap: () {
+                                        _searchCtrl.clear();
+                                        c.dispatch({'cmd': 'set_library_search', 'query': ''});
+                                      },
+                                      child: Icon(Icons.close_rounded, size: 17, color: t.textSecondary),
+                                    )
+                                  else
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: t.appBg,
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: t.border),
+                                      ),
+                                      child: Text(
+                                        'Ctrl+K',
+                                        style: TextStyle(
+                                          color: t.textSecondary,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
                                       ),
                                     ),
-                                  ),
                                 ],
                               ),
                             ),
-                          ),
+                            const SizedBox(width: 10),
+                            _NewDropdownButton(
+                              tokens: t,
+                              onTap: () => setState(() => _showNewMenu = !_showNewMenu),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 22),
 
                       // 4-State Grid Content
                       Expanded(child: _buildLibraryBody(context, c, t)),
@@ -360,6 +370,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           ),
                         ),
                       ),
+
+                    // Liquid Glass Floating Selection Action Bar (Move, Duplicate, Delete)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 22,
+                      child: IgnorePointer(
+                        ignoring: !(_selectMode && _selectedDocIds.isNotEmpty),
+                        child: AnimatedSlide(
+                          offset: (_selectMode && _selectedDocIds.isNotEmpty)
+                              ? Offset.zero
+                              : const Offset(0, 0.35),
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          child: AnimatedOpacity(
+                            opacity: (_selectMode && _selectedDocIds.isNotEmpty) ? 1.0 : 0.0,
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            child: Center(
+                              child: _buildLiquidGlassSelectionBar(context, c, t),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -420,47 +455,340 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
 
-    final totalCount = c.documents.length + (showFoldersInGrid ? c.folders.length : 0);
+    final visibleIds = c.documents.map((d) => d.id).toSet();
+    _selectedDocIds.removeWhere((id) => !visibleIds.contains(id));
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final cols = (constraints.maxWidth / 225).floor().clamp(2, 5);
-        return GridView.builder(
-          padding: const EdgeInsets.fromLTRB(32, 0, 32, 28),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: cols,
-            mainAxisSpacing: 20,
-            crossAxisSpacing: 20,
-            childAspectRatio: 0.88,
-          ),
-          itemCount: totalCount,
-          itemBuilder: (context, idx) {
-            if (idx < c.documents.length) {
-              final doc = c.documents[idx];
-              return RepaintBoundary(
-                child: _DocumentGridCard(
-                  doc: doc,
-                  tokens: t,
-                  onOpen: () => c.dispatch({'cmd': 'open_document', 'id': doc.id}),
-                  onAction: (action) => _handleDocAction(context, c, doc, action),
+        final noteCols = (constraints.maxWidth / 200).floor().clamp(2, 6);
+        final allSelected =
+            c.documents.isNotEmpty && _selectedDocIds.length == c.documents.length;
+
+        return CustomScrollView(
+          slivers: [
+            if (showFoldersInGrid) ...[
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(32, 0, 32, 10),
+                sliver: SliverToBoxAdapter(
+                  child: Row(
+                    children: [
+                      LucideIcon(MiIcon.folder, size: 17, color: t.textSecondary),
+                      const SizedBox(width: 7),
+                      Text(
+                        'FOLDERS',
+                        style: TextStyle(
+                          color: t.textSecondary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.7,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              );
-            }
-            final folder = c.folders[idx - c.documents.length];
-            return RepaintBoundary(
-              child: _FolderGridCard(
-                folder: folder,
-                tokens: t,
-                onOpen: () => c.dispatch({
-                  'cmd': 'set_library_filter',
-                  'filter': 'folder',
-                  'folder_id': folder.id,
-                }),
               ),
-            );
-          },
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(32, 0, 32, 24),
+                sliver: SliverGrid(
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 250,
+                    mainAxisSpacing: 14,
+                    crossAxisSpacing: 14,
+                    childAspectRatio: 3.1,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, idx) {
+                      final folder = c.folders[idx];
+                      return RepaintBoundary(
+                        child: _FolderGridCard(
+                          folder: folder,
+                          tokens: t,
+                          onOpen: () {
+                            setState(() {
+                              _selectMode = false;
+                              _selectedDocIds.clear();
+                            });
+                            c.dispatch({
+                              'cmd': 'set_library_filter',
+                              'filter': 'folder',
+                              'folder_id': folder.id,
+                            });
+                          },
+                        ),
+                      );
+                    },
+                    childCount: c.folders.length,
+                  ),
+                ),
+              ),
+            ],
+            if (c.documents.isNotEmpty) ...[
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(32, 0, 32, 12),
+                sliver: SliverToBoxAdapter(
+                  child: Row(
+                    children: [
+                      Icon(Icons.description_outlined, size: 18, color: t.textSecondary),
+                      const SizedBox(width: 7),
+                      Text(
+                        'NOTES',
+                        style: TextStyle(
+                          color: t.textSecondary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.7,
+                        ),
+                      ),
+                      if (_selectMode && _selectedDocIds.isNotEmpty) ...[
+                        const SizedBox(width: 10),
+                        Text(
+                          '•  ${_selectedDocIds.length} selected',
+                          style: TextStyle(
+                            color: t.accent,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                      const Spacer(),
+                      if (_selectMode) ...[
+                        TextButton(
+                          onPressed: () {
+                            setState(() {
+                              if (allSelected) {
+                                _selectedDocIds.clear();
+                              } else {
+                                _selectedDocIds
+                                  ..clear()
+                                  ..addAll(visibleIds);
+                              }
+                            });
+                          },
+                          child: Text(
+                            allSelected ? 'DESELECT ALL' : 'SELECT ALL',
+                            style: TextStyle(
+                              color: t.textSecondary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        TextButton(
+                          onPressed: () => setState(() {
+                            _selectMode = false;
+                            _selectedDocIds.clear();
+                          }),
+                          child: Text(
+                            'DONE',
+                            style: TextStyle(
+                              color: t.accent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
+                      ] else
+                        TextButton(
+                          onPressed: () => setState(() {
+                            _selectMode = true;
+                            _selectedDocIds.clear();
+                          }),
+                          child: Text(
+                            'SELECT',
+                            style: TextStyle(
+                              color: t.textSecondary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(32, 0, 32, _selectMode ? 96 : 32),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: noteCols,
+                    mainAxisSpacing: 20,
+                    crossAxisSpacing: 18,
+                    childAspectRatio: 0.72,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, idx) {
+                      final doc = c.documents[idx];
+                      final isSelected = _selectedDocIds.contains(doc.id);
+                      return RepaintBoundary(
+                        child: _DocumentGridCard(
+                          doc: doc,
+                          tokens: t,
+                          selectionMode: _selectMode,
+                          selected: isSelected,
+                          onToggleSelect: () {
+                            setState(() {
+                              if (isSelected) {
+                                _selectedDocIds.remove(doc.id);
+                              } else {
+                                _selectedDocIds.add(doc.id);
+                              }
+                            });
+                          },
+                          onOpen: () => c.dispatch({'cmd': 'open_document', 'id': doc.id}),
+                          onAction: (action) => _handleDocAction(context, c, doc, action),
+                        ),
+                      );
+                    },
+                    childCount: c.documents.length,
+                  ),
+                ),
+              ),
+            ],
+          ],
         );
       },
+    );
+  }
+
+  Widget _buildLiquidGlassSelectionBar(
+    BuildContext context,
+    MiNoteController c,
+    MiNoteTokens t,
+  ) {
+    final ids = _selectedDocIds.toList();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: t.isDark
+                ? const Color(0xCC242429)
+                : const Color(0xDCFFFFFF),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: t.isDark
+                  ? Colors.white.withValues(alpha: 0.14)
+                  : Colors.black.withValues(alpha: 0.08),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: t.isDark ? 0.42 : 0.16),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _LiquidBarButton(
+                icon: Icons.drive_file_move_outlined,
+                label: 'Move',
+                color: t.textPrimary,
+                hoverBg: t.hover,
+                onTap: () => _showMoveDialog(context, c, ids),
+              ),
+              const SizedBox(width: 6),
+              _LiquidBarButton(
+                icon: Icons.copy_all_rounded,
+                label: 'Duplicate',
+                color: t.textPrimary,
+                hoverBg: t.hover,
+                onTap: () {
+                  c.dispatch({'cmd': 'duplicate_documents', 'ids': ids});
+                  setState(() {
+                    _selectMode = false;
+                    _selectedDocIds.clear();
+                  });
+                },
+              ),
+              const SizedBox(width: 6),
+              _LiquidBarButton(
+                icon: Icons.delete_outline_rounded,
+                label: c.libraryFilter == 'trash' ? 'Delete Forever' : 'Delete',
+                color: t.accent,
+                hoverBg: t.accent.withValues(alpha: 0.12),
+                onTap: () {
+                  final cmd = c.libraryFilter == 'trash' ? 'delete_forever' : 'move_to_trash';
+                  for (final id in ids) {
+                    c.dispatch({'cmd': cmd, 'id': id});
+                  }
+                  setState(() {
+                    _selectMode = false;
+                    _selectedDocIds.clear();
+                  });
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showMoveDialog(BuildContext context, MiNoteController c, List<String> ids) {
+    final t = c.tokens;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: t.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: t.border),
+        ),
+        title: Text(
+          'Move ${ids.length} item${ids.length > 1 ? "s" : ""} to Folder',
+          style: TextStyle(color: t.textPrimary, fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        content: SizedBox(
+          width: 300,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: Icon(Icons.folder_off_outlined, color: t.textSecondary, size: 20),
+                title: Text('Unfiled (Root)', style: TextStyle(color: t.textPrimary, fontSize: 14)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                onTap: () {
+                  c.dispatch({'cmd': 'move_documents', 'ids': ids, 'folder_id': null});
+                  Navigator.of(ctx).pop();
+                  setState(() {
+                    _selectMode = false;
+                    _selectedDocIds.clear();
+                  });
+                },
+              ),
+              for (final f in c.folders)
+                ListTile(
+                  leading: Icon(Icons.folder_outlined, color: t.folderYellow, size: 20),
+                  title: Text(f.name, style: TextStyle(color: t.textPrimary, fontSize: 14)),
+                  trailing: Text('${f.count}', style: TextStyle(color: t.textSecondary, fontSize: 12)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  onTap: () {
+                    c.dispatch({'cmd': 'move_documents', 'ids': ids, 'folder_id': f.id});
+                    Navigator.of(ctx).pop();
+                    setState(() {
+                      _selectMode = false;
+                      _selectedDocIds.clear();
+                    });
+                  },
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text('Cancel', style: TextStyle(color: t.textSecondary)),
+          ),
+        ],
+      ),
     );
   }
 

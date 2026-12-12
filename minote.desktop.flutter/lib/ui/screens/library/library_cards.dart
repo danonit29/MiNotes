@@ -5,11 +5,17 @@ class _DocumentGridCard extends StatefulWidget {
   final MiNoteTokens tokens;
   final VoidCallback onOpen;
   final ValueChanged<String> onAction;
+  final bool selectionMode;
+  final bool selected;
+  final VoidCallback? onToggleSelect;
   const _DocumentGridCard({
     required this.doc,
     required this.tokens,
     required this.onOpen,
     required this.onAction,
+    this.selectionMode = false,
+    this.selected = false,
+    this.onToggleSelect,
   });
 
   @override
@@ -29,64 +35,86 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
-        onTap: widget.onOpen,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                curve: Curves.easeOutCubic,
-                transform: Matrix4.translationValues(0, _hovered ? -3 : 0, 0),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: _hovered ? t.accent.withValues(alpha: 0.7) : t.border,
-                    width: _hovered ? 1.5 : 1,
+        onTap: widget.selectionMode ? widget.onToggleSelect : widget.onOpen,
+        child: AnimatedScale(
+          scale: widget.selected ? 0.96 : 1.0,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  transform: Matrix4.translationValues(
+                    0,
+                    (_hovered && !widget.selectionMode) ? -3 : 0,
+                    0,
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: _hovered ? 0.22 : 0.08),
-                      blurRadius: _hovered ? 16 : 8,
-                      offset: const Offset(0, 4),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: widget.selected
+                          ? t.accent
+                          : (_hovered ? t.accent.withValues(alpha: 0.7) : t.border),
+                      width: widget.selected ? 2.2 : (_hovered ? 1.5 : 1),
                     ),
-                  ],
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: _buildCoverStack(t, d),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        d.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: t.textPrimary,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: _hovered ? 0.22 : 0.08,
                         ),
-                      ),
-                      Text(
-                        d.subtitle,
-                        style: TextStyle(color: t.textSecondary, fontSize: 11.5),
+                        blurRadius: _hovered ? 16 : 8,
+                        offset: const Offset(0, 4),
                       ),
                     ],
                   ),
+                  clipBehavior: Clip.antiAlias,
+                  child: _buildCoverStack(t, d),
                 ),
-                SizedBox(
-                  width: 24,
-                  height: 28,
-                  child: PopupMenuButton<String>(
-                    padding: EdgeInsets.zero,
-                    iconSize: 17,
-                    icon: LucideIcon(MiIcon.moreVertical, size: 16, color: t.textSecondary),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          d.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: t.textPrimary,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          d.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: t.textSecondary,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!widget.selectionMode)
+                    SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: PopupMenuButton<String>(
+                        padding: EdgeInsets.zero,
+                        iconSize: 19,
+                        icon: LucideIcon(
+                          MiIcon.moreVertical,
+                          size: 19,
+                          color: t.textSecondary,
+                        ),
                     color: t.surface,
                     onSelected: widget.onAction,
                     itemBuilder: (_) => [
@@ -99,35 +127,51 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
                       ),
                       PopupMenuItem(
                         value: 'rename',
-                        child: Text('Rename', style: TextStyle(color: t.textPrimary, fontSize: 13)),
+                        child: Text(
+                          'Rename',
+                          style: TextStyle(color: t.textPrimary, fontSize: 13),
+                        ),
                       ),
                       PopupMenuItem(
                         value: 'export_pdf',
-                        child:
-                            Text('Export PDF', style: TextStyle(color: t.textPrimary, fontSize: 13)),
+                        child: Text(
+                          'Export PDF',
+                          style: TextStyle(color: t.textPrimary, fontSize: 13),
+                        ),
                       ),
                       PopupMenuItem(
                         value: 'export_minote',
-                        child: Text('Export .minote',
-                            style: TextStyle(color: t.textPrimary, fontSize: 13)),
+                        child: Text(
+                          'Export .minote',
+                          style: TextStyle(color: t.textPrimary, fontSize: 13),
+                        ),
                       ),
                       if (!d.isTrashed)
                         PopupMenuItem(
                           value: 'trash',
-                          child: Text('Move to Trash',
-                              style: TextStyle(color: t.accent, fontSize: 13)),
+                          child: Text(
+                            'Move to Trash',
+                            style: TextStyle(color: t.accent, fontSize: 13),
+                          ),
                         ),
                       if (d.isTrashed)
                         PopupMenuItem(
                           value: 'restore',
-                          child:
-                              Text('Restore', style: TextStyle(color: t.textPrimary, fontSize: 13)),
+                          child: Text(
+                            'Restore',
+                            style: TextStyle(
+                              color: t.textPrimary,
+                              fontSize: 13,
+                            ),
+                          ),
                         ),
                       if (d.isTrashed)
                         PopupMenuItem(
                           value: 'delete',
-                          child: Text('Delete Forever',
-                              style: TextStyle(color: t.accent, fontSize: 13)),
+                          child: Text(
+                            'Delete Forever',
+                            style: TextStyle(color: t.accent, fontSize: 13),
+                          ),
                         ),
                     ],
                   ),
@@ -135,6 +179,7 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
               ],
             ),
           ],
+        ),
         ),
       ),
     );
@@ -160,7 +205,31 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
           )
         else
           fallbackCover,
-        if (d.isPdf && hasThumb)
+        if (widget.selectionMode)
+          Positioned(
+            left: 8,
+            top: 8,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              curve: Curves.easeOutCubic,
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                color: widget.selected ? t.accent : const Color(0x9918181B),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: widget.selected
+                      ? Colors.white.withValues(alpha: 0.9)
+                      : Colors.white.withValues(alpha: 0.65),
+                  width: 1.6,
+                ),
+              ),
+              child: widget.selected
+                  ? const Icon(Icons.check_rounded, size: 15, color: Colors.white)
+                  : null,
+            ),
+          )
+        else if (d.isPdf && hasThumb)
           Positioned(
             left: 8,
             top: 8,
@@ -180,7 +249,7 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
               ),
             ),
           ),
-        if (d.isFavorite || _hovered)
+        if (!widget.selectionMode && (d.isFavorite || _hovered))
           Positioned(
             right: 7,
             top: 7,
@@ -192,8 +261,8 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
                   customBorder: const CircleBorder(),
                   onTap: () => widget.onAction('favorite'),
                   child: Container(
-                    width: 26,
-                    height: 26,
+                    width: 28,
+                    height: 28,
                     decoration: BoxDecoration(
                       color: d.isFavorite
                           ? const Color(0xCC18181B)
@@ -204,9 +273,13 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
                       ),
                     ),
                     child: Icon(
-                      d.isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
-                      size: 16,
-                      color: d.isFavorite ? const Color(0xFFFBBF24) : Colors.white,
+                      d.isFavorite
+                          ? Icons.star_rounded
+                          : Icons.star_outline_rounded,
+                      size: 18,
+                      color: d.isFavorite
+                          ? const Color(0xFFFBBF24)
+                          : Colors.white,
                     ),
                   ),
                 ),
@@ -370,13 +443,18 @@ class _PdfMountainCover extends StatelessWidget {
                           fontSize: 16.5,
                           fontWeight: FontWeight.w700,
                           height: 1.12,
-                          shadows: [Shadow(color: Colors.black38, blurRadius: 6)],
+                          shadows: [
+                            Shadow(color: Colors.black38, blurRadius: 6),
+                          ],
                         ),
                       ),
                     ),
                   ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
                     decoration: BoxDecoration(
                       color: accent,
                       borderRadius: BorderRadius.circular(5),
@@ -441,7 +519,10 @@ class _AlpineCoverPainter extends CustomPainter {
       ..lineTo(size.width * 0.73, size.height * 0.60)
       ..lineTo(size.width * 0.84, size.height * 0.55)
       ..close();
-    canvas.drawPath(snowMain, Paint()..color = Colors.white.withValues(alpha: 0.94));
+    canvas.drawPath(
+      snowMain,
+      Paint()..color = Colors.white.withValues(alpha: 0.94),
+    );
 
     final snowLeft = Path()
       ..moveTo(size.width * 0.26, size.height * 0.60)
@@ -449,7 +530,10 @@ class _AlpineCoverPainter extends CustomPainter {
       ..lineTo(size.width * 0.25, size.height * 0.65)
       ..lineTo(size.width * 0.34, size.height * 0.68)
       ..close();
-    canvas.drawPath(snowLeft, Paint()..color = Colors.white.withValues(alpha: 0.82));
+    canvas.drawPath(
+      snowLeft,
+      Paint()..color = Colors.white.withValues(alpha: 0.82),
+    );
   }
 
   @override
@@ -460,7 +544,11 @@ class _FolderGridCard extends StatefulWidget {
   final FolderModel folder;
   final MiNoteTokens tokens;
   final VoidCallback onOpen;
-  const _FolderGridCard({required this.folder, required this.tokens, required this.onOpen});
+  const _FolderGridCard({
+    required this.folder,
+    required this.tokens,
+    required this.onOpen,
+  });
 
   @override
   State<_FolderGridCard> createState() => _FolderGridCardState();
@@ -482,7 +570,7 @@ class _FolderGridCardState extends State<_FolderGridCard> {
           duration: const Duration(milliseconds: 160),
           curve: Curves.easeOutCubic,
           transform: Matrix4.translationValues(0, _hovered ? -3 : 0, 0),
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
             color: t.surface,
             borderRadius: BorderRadius.circular(14),
@@ -497,43 +585,46 @@ class _FolderGridCardState extends State<_FolderGridCard> {
               ),
             ],
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: [
-              Expanded(
-                child: Center(
-                  child: SizedBox(
-                    width: 96,
-                    height: 76,
-                    child: CustomPaint(painter: _YellowFolderPainter(t.folderYellow)),
-                  ),
+              SizedBox(
+                width: 46,
+                height: 38,
+                child: CustomPaint(
+                  painter: _YellowFolderPainter(t.folderYellow),
                 ),
               ),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.folder.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: t.textPrimary,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          '${widget.folder.count} items',
-                          style: TextStyle(color: t.textSecondary, fontSize: 12),
-                        ),
-                      ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.folder.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: t.textPrimary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                  LucideIcon(MiIcon.moreVertical, size: 16, color: t.textSecondary),
-                ],
+                    const SizedBox(height: 2),
+                    Text(
+                      '${widget.folder.count} notes',
+                      style: TextStyle(
+                        color: t.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              LucideIcon(
+                MiIcon.chevronsRight,
+                size: 18,
+                color: t.textSecondary,
               ),
             ],
           ),
@@ -580,4 +671,62 @@ class _YellowFolderPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _LiquidBarButton extends StatefulWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final Color hoverBg;
+  final VoidCallback onTap;
+  const _LiquidBarButton({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.hoverBg,
+    required this.onTap,
+  });
+
+  @override
+  State<_LiquidBarButton> createState() => _LiquidBarButtonState();
+}
+
+class _LiquidBarButtonState extends State<_LiquidBarButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          decoration: BoxDecoration(
+            color: _hovered ? widget.hoverBg : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(widget.icon, size: 21, color: widget.color),
+              const SizedBox(height: 3),
+              Text(
+                widget.label,
+                style: TextStyle(
+                  color: widget.color,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -233,4 +233,62 @@ impl MiNoteEngineHandle {
             self.open_doc_by_str(&doc_id.as_str_hyphenated());
         }
     }
+
+    pub(super) fn move_docs_to_folder(&mut self, ids: &[String], folder_id: Option<&str>) {
+        let target_folder = folder_id
+            .and_then(|s| uuid::Uuid::parse_str(s).ok())
+            .map(FolderId::from_uuid);
+        for id_str in ids {
+            let Ok(u) = uuid::Uuid::parse_str(id_str) else {
+                continue;
+            };
+            let doc_id = DocId::from_uuid(u);
+            let _ = self.workspace.db.set_folder(doc_id, target_folder);
+            if let Some(s) = self.sessions.get_mut(&doc_id) {
+                s.doc.folder_id = target_folder;
+                let _ = self.workspace.save_document(&s.doc);
+            }
+        }
+    }
+
+    pub(super) fn duplicate_docs(&mut self, ids: &[String]) {
+        for id_str in ids {
+            let Ok(u) = uuid::Uuid::parse_str(id_str) else {
+                continue;
+            };
+            let src_id = DocId::from_uuid(u);
+            let mut doc = if let Some(s) = self.sessions.get(&src_id) {
+                s.doc.clone()
+            } else if let Ok(loaded) = self.workspace.load_document(src_id) {
+                loaded
+            } else {
+                continue;
+            };
+
+            let new_id = DocId::new();
+            let now = chrono::Utc::now();
+            doc.id = new_id;
+            doc.title = format!("{} (Copy)", doc.title);
+            doc.created_at = now;
+            doc.modified_at = now;
+            if let Some(src_pdf) = &doc.pdf_asset_path {
+                let dst_pdf = self.workspace.doc_dir(new_id).join("assets").join("original.pdf");
+                if let Some(parent) = dst_pdf.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if std::fs::copy(src_pdf, &dst_pdf).is_ok() {
+                    doc.pdf_asset_path = Some(dst_pdf);
+                }
+            }
+            if self.workspace.save_document(&doc).is_ok() {
+                crate::bridge::cover_thumb::write_cover_thumbnail(
+                    &self.workspace,
+                    &doc,
+                    &self.tile_cache,
+                    &mut self.pdf_backend,
+                    None,
+                );
+            }
+        }
+    }
 }
