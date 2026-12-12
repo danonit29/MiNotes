@@ -1,57 +1,57 @@
 # MiNotes
 
-Ứng dụng ghi chú viết tay, vở điện tử, bảng trắng vô tận (*Infinite Whiteboard*), ghi chú văn bản và trình đọc/chú thích PDF hiệu năng cao trên Windows Desktop — xây dựng theo kiến trúc lai **Flutter Desktop UI + Shared Rust Core (Edition 2024)** qua cầu **C-ABI FFI (`minote_ffi.dll`)**, tối ưu cho bảng vẽ **XP-Pen** và thao tác chuột/phím.
+A high-performance handwriting note-taking, digital notebook, infinite whiteboard, text note, and PDF reader/annotator desktop application for Windows — built on a hybrid **Flutter Desktop UI + Shared Rust Core (Edition 2024)** architecture via a **C-ABI FFI bridge (`minote_ffi.dll`)**, tuned for **XP-Pen** drawing tablets as well as mouse and keyboard workflows.
 
 ---
 
-## Mục lục
+## Table of Contents
 
-- [Tính năng nổi bật](#tính-năng-nổi-bật)
-- [Kiến trúc hệ thống](#kiến-trúc-hệ-thống)
-- [Cấu trúc thư mục](#cấu-trúc-thư-mục)
-- [Công nghệ sử dụng](#công-nghệ-sử-dụng)
-- [Yêu cầu môi trường](#yêu-cầu-môi-trường)
-- [Hướng dẫn Build & Chạy](#hướng-dẫn-build--chạy)
-- [Kiểm thử & Kiểm chuẩn chất lượng](#kiểm-thử--kiểm-chuẩn-chất-lượng)
-- [Phím tắt & Thao tác nhanh](#phím-tắt--thao-tác-nhanh)
-- [Cấu trúc dữ liệu Runtime (`MiNoteData/`)](#cấu-trúc-dữ-liệu-runtime-minotedata)
-- [Giấy phép](#giấy-phép)
-
----
-
-## Tính năng nổi bật
-
-### 1. Bộ máy mực vẽ & Bảng vẽ XP-Pen độ trễ thấp
-- **Thu nhận phần cứng tần số cao**: Hỗ trợ Windows Ink (`WM_POINTER*`, `GetPointerPenInfoHistory`) và nạp động `Wintab32.dll` cùng `PointerEvent` của Flutter (`stylus`, `invertedStylus`, lực nhấn, độ nghiêng).
-- **Chống chạm nhầm lòng bàn tay (*Palm Rejection*)** & tùy chỉnh đường cong lực nhấn (*Pressure Curve*: gamma, độ nhạy, ngưỡng tối thiểu) kèm bảng thử bút ngay trong Settings.
-- **Xử lý & làm mượt nét**: Kết hợp `OneEuroFilter`, `catmull_rom_resample`, `MotionPredictor` và `ink-stroke-modeler-rs`, vẽ dải ribbon biến thiên độ dày mượt mà không giật khung hình.
-- **Công cụ đa dạng**: Bút máy (*Fountain Pen*), Bút bi, Bút chì hạt, Bút tô sáng (*Highlighter*), Bút laser (*Laser Trail*), Tẩy nét / Tẩy từng phần (*Partial Eraser* qua R-Tree), Thước kẻ (*Ruler Snap*), Băng che ghi nhớ (*Tape*), và nhận diện hình học thông minh (*SmartShape*: đường thẳng, chữ nhật, elip, tam giác, thoi, mũi tên).
-- **Lasso & Biến đổi đối tượng**: Khoanh vùng chọn nét/hình để di chuyển, thu phóng, xoay và đổi màu.
-
-### 2. Trình đọc & Chú thích PDF sắc nét
-- **Render đa luồng thuần Rust** (`hayro 0.9.0` + `memmap2` + `LruTileCache` tile `512×512px`, cô lập `catch_unwind`), giữ nguyên chất lượng chữ và tách luồng nền không chặn UI.
-- **Điều hướng chuyên sâu**: Mục lục (*Outline*), tìm kiếm toàn văn trong PDF (*TextCollector* + *SearchHit*), đánh dấu trang (*Bookmarks*), 3 chế độ bố cục (`ContinuousVertical`, `SinglePage`, `TwoPageSpread`), zoom neo theo con trỏ, nhảy trang `Back / Forward`.
-- **Chế độ màu đọc sách (*Reading Colors*)**: `Original`, `Sepia`, `NightDark`, `HighContrastYellow` (độc lập hoàn toàn với Theme sáng/tối của giao diện).
-- **Chỉnh sửa & Xuất PDF**: Xoay/xóa/gộp/tách trang (`lopdf`), và xuất PDF vector giữ nguyên nét bút thanh đậm cùng bút tô sáng trong suốt (`ExtGState`).
-
-### 3. Thư viện & Giao diện trình duyệt hiện đại
-- **Custom Borderless Win32 Chrome**: Cửa sổ không viền chuẩn Windows (`WM_NCCALCSIZE`, `WM_NCHITTEST`), chuyển đổi mượt giữa **Dark Mode** và **Light Mode**.
-- **Hệ thống Tab kiểu trình duyệt**: Mở nhiều tài liệu song song, logo MiNotes tự ẩn ở trang chủ, mũi tên thông tin tab (`Last edit`, `Saved for offline`) và hỗ trợ **đổi tên trực tiếp (inline rename)** bằng double-click tiêu đề tab, chuột phải hoặc menu tab.
-- **Sidebar kéo thả linh hoạt**: Có thể kéo thay đổi kích thước và tự động thu gọn về thanh icon khi kéo vào hết cỡ; lọc theo `Documents`, `Favorites`, `Trash`, cây thư mục (`TREE`) kèm xem nhanh danh sách file trong từng thư mục, đổi màu/gắn sao thư mục.
-- **Thumbnail thông minh**:
-  - `Whiteboard`, `QuickNote`, `Notebook`: tự động cập nhật ảnh xem trước theo đúng vị trí (pan/scroll) và mức zoom vừa viết khi quay về trang chủ hoặc chuyển/đóng tab.
-  - `PdfDocument`, `ImageAnnotation`, `TextDocument`: giữ ảnh bìa Trang 1 ổn định để dễ nhận diện.
-
-### 4. An toàn dữ liệu & Phục hồi sau sự cố (*Crash-Resilience*)
-- **Ghi nguyên tử (*Atomic Write*)**: Ghi ra `.tmp` ➔ `sync_all()` ➔ kiểm tra kích thước ➔ đổi tên thay thế.
-- **Nhật ký thao tác (*Operation Journal*)**: Mọi thao tác được ghi nối vào `operations.log` và tự động phát lại (`replay_if_present`) nếu ứng dụng thoát đột ngột; tự động lưu định kỳ mỗi 15 giây.
-- **Định dạng lưu trữ tối ưu**: Dữ liệu nét bút lưu nhị phân `MNIK` có mã kiểm lỗi `CRC32`, metadata lưu trong SQLite `WAL + FTS5`, hỗ trợ đóng gói/nhập gói `.minote` nén `Zstd`.
+- [Key Features](#key-features)
+- [System Architecture](#system-architecture)
+- [Repository Structure](#repository-structure)
+- [Tech Stack](#tech-stack)
+- [Prerequisites](#prerequisites)
+- [Build & Run](#build--run)
+- [Testing & Quality Checks](#testing--quality-checks)
+- [Shortcuts & Quick Actions](#shortcuts--quick-actions)
+- [Runtime Data Layout (`MiNoteData/`)](#runtime-data-layout-minotedata)
+- [License](#license)
 
 ---
 
-## Kiến trúc hệ thống
+## Key Features
 
-MiNotes tách biệt hoàn toàn **tầng giao diện (Flutter)** và **tầng lõi nghiệp vụ (Rust)** theo đồ thị phụ thuộc một chiều từ `L0` đến `L6` (không phụ thuộc vòng):
+### 1. Low-Latency Ink Engine & XP-Pen Stylus Pipeline
+- **High-rate hardware pen input**: Supports Windows Ink (`WM_POINTER*`, `GetPointerPenInfoHistory`) and dynamically loaded `Wintab32.dll`, alongside Flutter `PointerEvent` (`stylus`, `invertedStylus`, pressure, tilt).
+- **Palm Rejection & Pressure Curves**: Configurable pressure curve (`gamma`, sensitivity, minimum output) with an interactive Pen Test Pad in Settings.
+- **Smooth Stroke Modeling**: Combines `OneEuroFilter`, `catmull_rom_resample`, `MotionPredictor`, and `ink-stroke-modeler-rs` to render variable-width ribbon contours smoothly at 60–144 FPS.
+- **Tools**: Fountain Pen, Ballpoint, Pencil, Highlighter, Laser Trail, Stroke / Partial Eraser (powered by `rstar` R-Tree), Ruler Snap, Study Tape, and Smart Shapes (Line, Rectangle, Ellipse, Triangle, Diamond, Arrow).
+- **Lasso & Object Transform**: Freeform selection to move, scale, rotate, and recolor strokes and shapes.
+
+### 2. Crisp PDF Reader & Vector Annotation
+- **Pure-Rust multithreaded rendering** (`hayro 0.9.0` + `memmap2` + `LruTileCache` with `512×512px` tiles and `catch_unwind` isolation) to keep text sharp without blocking the UI thread.
+- **Navigation**: PDF Outline, full-text search (`TextCollector` & `SearchHit`), Bookmarks, 3 layout modes (`ContinuousVertical`, `SinglePage`, `TwoPageSpread`), cursor-anchored zoom, and `Back / Forward` page history.
+- **Reading Color Presets**: `Original`, `Sepia`, `NightDark`, `HighContrastYellow` (decoupled from the UI Dark/Light theme).
+- **PDF Editing & Export**: Rotate, delete, merge, and split pages (`lopdf`), and export annotated documents as vector PDFs preserving variable-width ink capsules and transparent `ExtGState` highlights.
+
+### 3. Modern Library & Browser-Style Tab Workspace
+- **Custom Borderless Win32 Chrome**: Native Windows borderless window (`WM_NCCALCSIZE`, `WM_NCHITTEST`) with smooth Dark and Light themes.
+- **Browser-Style Tabs**: Multi-document tabs, contextual MiNotes brand mark (visible in Editor, hidden on Home), tab info dropdown (`Last edit`, `Saved for offline`), and **inline document renaming** via double-clicking the active tab title, right-click menu, or tab dropdown arrow.
+- **Resizable & Snap-Collapse Sidebar**: Drag the sidebar edge to resize, or drag all the way in to automatically snap-collapse into an icon rail; filter by `Documents`, `Favorites`, `Trash`, browse the folder `TREE` (with inline folder file preview, custom folder colors, and favorites).
+- **Smart Cover Thumbnails**:
+  - `Whiteboard`, `QuickNote`, and `Notebook`: automatically capture the user's current viewport position (pan/scroll) and zoom level when returning Home or switching/closing tabs.
+  - `PdfDocument`, `ImageAnnotation`, and `TextDocument`: keep Page 1 as a stable cover for instant visual recognition.
+
+### 4. Crash-Resilience & Atomic Persistence
+- **Atomic Writes**: Writes to `.tmp` ➔ `sync_all()` ➔ size check ➔ atomic rename.
+- **Operation Journal**: Appends operations to `operations.log` and automatically replays uncommitted edits (`replay_if_present`) on reopen after an unexpected exit; auto-saves every 15 seconds.
+- **Compact Storage**: Binary `.ink` format (`MNIK` header + `CRC32` checksum), SQLite `WAL + FTS5` library database, and `.minote` archive export/import compressed with `Zstd`.
+
+---
+
+## System Architecture
+
+MiNotes strictly separates the **Flutter UI layer** from the **Rust Core** following a unidirectional dependency graph (`L0` ➔ `L6`, zero circular dependencies):
 
 ```mermaid
 flowchart TD
@@ -66,30 +66,30 @@ flowchart TD
     PLAT --> CORE
 ```
 
-| Tầng | Crate / Module | Trách nhiệm chính |
+| Layer | Crate / Module | Responsibility |
 | :--- | :--- | :--- |
-| `L0` | `crates/minote-core` | Kiểu dữ liệu nền tảng (`DocId`, `PageId`, `StrokeId`...), 5 hệ tọa độ + `PageTransform`, `PenSample`, `ThemeTokens`, `PageRevisions`, `MiNoteError`. |
-| `L1` | `crates/minote-pdf` | Trait `PdfBackend`, `HayroPdfBackend` (`memmap2` + tile `512×512`), `PdfRenderPool`, `TextCollector`, `ReadingPreset`, `LopdfEditor` & xuất PDF vector. |
+| `L0` | `crates/minote-core` | Core domain types (`DocId`, `PageId`, `StrokeId`...), 5 coordinate spaces + `PageTransform`, `PenSample`, `ThemeTokens`, `PageRevisions`, `MiNoteError`. |
+| `L1` | `crates/minote-pdf` | `PdfBackend` trait, `HayroPdfBackend` (`memmap2` + `512×512` tiles), `PdfRenderPool`, `TextCollector`, `ReadingPreset`, `LopdfEditor` & vector PDF export. |
 | `L2` | `crates/minote-engine` | `StrokeBuilder` (`OneEuroFilter`, `MotionPredictor`), `brush` ribbon contour, `SmartShape`, `StrokeSpatialIndex` (`rstar` R-Tree), `NoteDocument`, `ViewportEngine`. |
-| `L3` | `crates/minote-storage` | `atomic_write_bytes`, `binary_ink` (`MNIK` + `CRC32`), `LruTileCache`, `LibraryDb` (SQLite WAL + FTS5), `OperationJournal`, `HistoryManager`, gói `.minote`. |
-| `L3` | `crates/minote-graphics` | Bộ kết xuất 6 lớp `tiny-skia` (`Paper` ➔ `PDF` ➔ `Objects/Tape` ➔ `Committed Ink` ➔ `Live Ink/Laser` ➔ `Overlay/Lasso/Ruler`), `StaticPageCache`, `render_viewport_cover_thumbnail`. |
-| `L4` | `crates/minote-platform` | `Win32PenProvider` (`SetWindowSubclass`, `GetPointerPenInfoHistory`, `Wintab32.dll`) và `FallbackPenProvider`. |
-| `L5` | `crates/minote-ffi` | Xuất `minote_ffi.dll` (`cdylib`), điều phối command JSON, `FrameRenderWorker`, sinh cover thumbnail bất đồng bộ. |
-| `L6` | `minote.desktop.flutter` | Ứng dụng Flutter Desktop (`MiNotes.exe`), custom Win32 borderless window, Library, Editor, Live GPU Overlay (`ui.Vertices`). |
+| `L3` | `crates/minote-storage` | `atomic_write_bytes`, `binary_ink` (`MNIK` + `CRC32`), `LruTileCache`, `LibraryDb` (SQLite WAL + FTS5), `OperationJournal`, `HistoryManager`, `.minote` archive. |
+| `L3` | `crates/minote-graphics` | 6-layer `tiny-skia` compositor (`Paper` ➔ `PDF` ➔ `Objects/Tape` ➔ `Committed Ink` ➔ `Live Ink/Laser` ➔ `Overlay/Lasso/Ruler`), `StaticPageCache`, `render_viewport_cover_thumbnail`. |
+| `L4` | `crates/minote-platform` | `Win32PenProvider` (`SetWindowSubclass`, `GetPointerPenInfoHistory`, `Wintab32.dll`) and `FallbackPenProvider`. |
+| `L5` | `crates/minote-ffi` | Builds `minote_ffi.dll` (`cdylib`), JSON command dispatch, `FrameRenderWorker`, background cover thumbnail generation. |
+| `L6` | `minote.desktop.flutter` | Flutter Desktop app (`MiNotes.exe`), custom Win32 borderless window, Library, Editor, Live GPU Overlay (`ui.Vertices`). |
 
 ---
 
-## Cấu trúc thư mục
+## Repository Structure
 
 ```text
 MiNotes/
 ├── Cargo.toml                  # Rust workspace (7 crates, Edition 2024, unsafe_code = "deny")
-├── Cargo.lock                  # Khóa phiên bản cây phụ thuộc Rust
-├── build.bat                   # Script kiểm tra + build + smoke test toàn bộ dự án trên Windows
-├── clippy.toml                 # Giới hạn độ phức tạp Clippy
-├── rustfmt.toml                # Quy chuẩn định dạng mã Rust (max_width = 110)
-├── workflow.md                 # Tài liệu quy chuẩn kỹ thuật & luồng xử lý nội bộ (SSOT)
-├── shaders/                    # WGSL Shaders (ink, highlighter, paper, compositor)
+├── Cargo.lock                  # Locked Rust dependency tree
+├── build.bat                   # End-to-end Windows verification, build, and smoke-test script
+├── clippy.toml                 # Clippy complexity thresholds
+├── rustfmt.toml                # Rust formatting rules (max_width = 110)
+├── workflow.md                 # Internal technical specification & runtime workflows (SSOT)
+├── shaders/                    # WGSL shaders (ink, highlighter, paper, compositor)
 ├── crates/
 │   ├── minote-core/
 │   ├── minote-pdf/
@@ -100,118 +100,118 @@ MiNotes/
 │   └── minote-ffi/
 └── minote.desktop.flutter/
     ├── pubspec.yaml            # Flutter dependencies (material_ui, ffi, cupertino_icons)
-    ├── windows/                # Win32 runner (borderless chrome & nhúng minote_ffi.dll)
+    ├── windows/                # Win32 runner (borderless chrome & bundles minote_ffi.dll)
     ├── lib/
-    │   ├── main.dart           # Entry point, phím tắt toàn cục, AnimatedSwitcher Library <-> Editor
+    │   ├── main.dart           # App entry point, global shortcuts, AnimatedSwitcher Library <-> Editor
     │   ├── core/               # Design tokens, FFI bridge, Win32 controls, AppState & PenState
     │   └── ui/                 # Library, Editor, Dialogs, Window Chrome, Floating Pills
-    └── test/widget_test.dart   # Widget tests cho Design Tokens, Chrome & Tab Strip
+    └── test/widget_test.dart   # Widget tests for Design Tokens, Chrome & Tab Strip
 ```
 
 ---
 
-## Công nghệ sử dụng
+## Tech Stack
 
 - **Rust (Edition 2024)**: `hayro 0.9`, `lopdf 0.48`, `tiny-skia 0.12`, `kurbo 0.13`, `glam 0.29`, `rstar 0.12`, `ink-stroke-modeler-rs`, `rusqlite 0.32` (bundled + FTS5), `zstd 0.13`, `memmap2 0.9`, `crossbeam-channel`, `windows-sys 0.59`.
-- **Flutter Desktop (`Dart ^3.14.0` / Flutter Windows)**: `material_ui ^1.1.0`, `ffi ^2.1.3`, `flutter_lints ^6.0.0`, C++ Win32 Runner biên dịch với `/W4 /WX`.
+- **Flutter Desktop (`Dart ^3.14.0` / Flutter Windows)**: `material_ui ^1.1.0`, `ffi ^2.1.3`, `flutter_lints ^6.0.0`, C++ Win32 Runner compiled with `/W4 /WX`.
 
 ---
 
-## Yêu cầu môi trường
+## Prerequisites
 
-Để build và chạy dự án trên **Windows 10/11 (x64)**:
+To build and run MiNotes on **Windows 10/11 (x64)**:
 
-1. **Rust toolchain** (`stable-x86_64-pc-windows-msvc`, hỗ trợ Edition 2024) + `cargo` & `clippy`.
-2. **Flutter SDK** (hỗ trợ Dart `^3.14.0` và Windows Desktop target).
-3. **Visual Studio 2022** (hoặc Build Tools) với workload **Desktop development with C++** (MSVC, Windows SDK, CMake).
+1. **Rust toolchain** (`stable-x86_64-pc-windows-msvc`, Edition 2024) with `cargo` and `clippy`.
+2. **Flutter SDK** (supporting Dart `^3.14.0` and Windows Desktop).
+3. **Visual Studio 2022** (or Build Tools) with the **Desktop development with C++** workload (MSVC, Windows SDK, CMake).
 
 ---
 
-## Hướng dẫn Build & Chạy
+## Build & Run
 
-### Cách 1: Build nhanh toàn bộ bằng `build.bat` (Khuyên dùng)
+### Option 1: Full Build via `build.bat` (Recommended)
 
-Tại thư mục gốc `MiNotes\`:
+From the repository root (`MiNotes\`):
 
 ```bat
 build.bat
 ```
 
-Script sẽ tự động thực hiện lần lượt 4 bước:
-1. Chạy `cargo clippy`, `cargo test` và `cargo build --release -p minote-ffi`.
-2. Chạy `flutter analyze` và `flutter test`.
-3. Build bản Windows Release (`MiNotes.exe` kèm `minote_ffi.dll`).
-4. Chạy smoke test tự động (`MiNotes.exe --smoke-exit-ms 2000`) để xác nhận ứng dụng khởi động giao diện thành công.
+This runs all 4 stages sequentially:
+1. `cargo clippy`, `cargo test`, and `cargo build --release -p minote-ffi`.
+2. `flutter analyze` and `flutter test`.
+3. `flutter build windows --release` (produces `MiNotes.exe` with `minote_ffi.dll`).
+4. Launch smoke test (`MiNotes.exe --smoke-exit-ms 2000`) to verify UI startup without crashing.
 
-### Cách 2: Chạy thủ công từng bước (PowerShell)
+### Option 2: Manual Step-by-Step (PowerShell)
 
 ```powershell
-# 1. Build thư viện lõi Rust FFI (release)
+# 1. Build the Rust FFI shared library (release)
 cargo build --release -p minote-ffi
 
-# 2. Chạy Flutter ở chế độ Debug hoặc build Release
+# 2. Run Flutter in Debug mode or build Release
 Set-Location .\minote.desktop.flutter
 flutter pub get
 flutter run -d windows
-# Hoặc build bản Release:
+# Or build Release:
 flutter build windows --release
 ```
 
-Sản phẩm sau khi build Release nằm tại:
+Release artifacts are located at:
 - `minote.desktop.flutter\build\windows\x64\runner\Release\MiNotes.exe`
 - `minote.desktop.flutter\build\windows\x64\runner\Release\minote_ffi.dll`
 
 ---
 
-## Kiểm thử & Kiểm chuẩn chất lượng
+## Testing & Quality Checks
 
-Dự án duy trì quy chuẩn **0 Error, 0 Warning** trên cả Rust và Flutter trước mỗi commit:
+The project enforces **0 Errors, 0 Warnings** across both Rust and Flutter:
 
 ```powershell
-# Kiểm tra Rust
+# Rust checks
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# Kiểm tra Flutter
+# Flutter checks
 Set-Location .\minote.desktop.flutter
 flutter analyze
 flutter test
 
-# Tự kiểm thử khởi chạy Release (thoát sạch sau 2 giây với mã 0)
+# Release startup smoke test (clean exit with code 0 after 2 seconds)
 & ".\build\windows\x64\runner\Release\MiNotes.exe" --smoke-exit-ms 2000
 ```
 
 ---
 
-## Phím tắt & Thao tác nhanh
+## Shortcuts & Quick Actions
 
-| Phím tắt / Thao tác | Chức năng |
+| Shortcut / Gesture | Action |
 | :--- | :--- |
-| `Ctrl + K` | Tìm kiếm tài liệu |
-| `Ctrl + Z` | Hoàn tác (*Undo*) |
-| `Ctrl + Y` hoặc `Ctrl + Shift + Z` | Làm lại (*Redo*) |
-| `Ctrl + W` | Đóng tab hiện tại |
-| `F11` | Bật / tắt toàn màn hình |
-| `Delete` | Xóa đối tượng / vùng chọn đang chọn |
-| **Double-click** tên tab / Chuột phải tab / Mũi tên `▾` trên tab | Xem thông tin chỉnh sửa (`Last edit`, `Saved for offline`) & đổi tên trực tiếp |
-| **Kéo cạnh phải Sidebar** vào hết cỡ | Tự động thu gọn thanh điều hướng thành dạng thanh icon |
+| `Ctrl + K` | Search documents |
+| `Ctrl + Z` | Undo |
+| `Ctrl + Y` or `Ctrl + Shift + Z` | Redo |
+| `Ctrl + W` | Close active tab |
+| `F11` | Toggle fullscreen |
+| `Delete` | Delete selected strokes / objects |
+| **Double-click** active tab title / Right-click tab / `▾` arrow on tab | View edit info (`Last edit`, `Saved for offline`) & rename document inline |
+| **Drag right edge of Sidebar** all the way in | Automatically snap-collapse sidebar into an icon rail |
 
 ---
 
-## Cấu trúc dữ liệu Runtime (`MiNoteData/`)
+## Runtime Data Layout (`MiNoteData/`)
 
-Khi khởi chạy, ứng dụng tự động tạo thư mục `MiNoteData/` (có thể cấu hình qua biến môi trường `MINOTE_DATA_DIR`, mặc định đặt tại thư mục làm việc hoặc cạnh `MiNotes.exe`) và khởi tạo sẵn dữ liệu mẫu nếu thư viện trống:
+On launch, MiNotes initializes `MiNoteData/` (configurable via `MINOTE_DATA_DIR`, defaulting to the working directory or next to `MiNotes.exe`) and seeds sample notebooks and a sample PDF if the library is empty:
 
 ```text
 MiNoteData/
-├── library.db                   # SQLite WAL + FTS5 (thư mục, tài liệu, favorites, trash, vị trí đọc)
-├── settings.toml                # Cấu hình giao diện, bút vẽ, backend PDF
+├── library.db                   # SQLite WAL + FTS5 (folders, documents, favorites, trash, reading positions)
+├── settings.toml                # User settings (theme, pen config, PDF backend)
 ├── documents/{doc-uuid}/
-│   ├── manifest.json            # Metadata tài liệu & cấu trúc trang (Atomic write)
-│   ├── cover_thumb_v2.png       # Ảnh bìa / thumbnail viewport cache
-│   ├── pages/{page-uuid}.ink    # Dữ liệu nét bút nhị phân "MNIK" kèm CRC32
-│   ├── assets/original.pdf      # Bản PDF gốc bất biến
-│   └── history/operations.log   # Nhật ký phục hồi khi crash
+│   ├── manifest.json            # Document metadata & page list (atomic write)
+│   ├── cover_thumb_v2.png       # Cover / viewport thumbnail cache
+│   ├── pages/{page-uuid}.ink    # Binary ink strokes ("MNIK" + CRC32)
+│   ├── assets/original.pdf      # Immutable original PDF asset
+│   └── history/operations.log   # Crash-recovery operation journal
 ├── cache/
 ├── recovery/
 └── backups/
@@ -219,6 +219,6 @@ MiNoteData/
 
 ---
 
-## Giấy phép
+## License
 
-Phân phối theo giấy phép kép **MIT OR Apache-2.0** (xem `Cargo.toml`).
+Dual-licensed under **MIT OR Apache-2.0** (see `Cargo.toml`).
