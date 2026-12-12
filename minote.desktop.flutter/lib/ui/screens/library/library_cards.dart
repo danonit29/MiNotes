@@ -542,10 +542,12 @@ class _AlpineCoverPainter extends CustomPainter {
 
 class _FolderGridCard extends StatefulWidget {
   final FolderModel folder;
+  final List<DocCardModel> previewDocs;
   final MiNoteTokens tokens;
   final VoidCallback onOpen;
   const _FolderGridCard({
     required this.folder,
+    this.previewDocs = const [],
     required this.tokens,
     required this.onOpen,
   });
@@ -587,12 +589,10 @@ class _FolderGridCardState extends State<_FolderGridCard> {
           ),
           child: Row(
             children: [
-              SizedBox(
-                width: 46,
-                height: 38,
-                child: CustomPaint(
-                  painter: _YellowFolderPainter(t.folderYellow),
-                ),
+              _FolderPreviewIcon(
+                base: t.folderYellow,
+                docs: widget.previewDocs,
+                hovered: _hovered,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -634,37 +634,155 @@ class _FolderGridCardState extends State<_FolderGridCard> {
   }
 }
 
-class _YellowFolderPainter extends CustomPainter {
+class _FolderPreviewIcon extends StatelessWidget {
   final Color base;
-  _YellowFolderPainter(this.base);
+  final List<DocCardModel> docs;
+  final bool hovered;
+  const _FolderPreviewIcon({
+    required this.base,
+    required this.docs,
+    required this.hovered,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = docs.take(3).toList();
+    // Spread angles & horizontal offsets for up to 3 stacked mini pages
+    final offsets = switch (visible.length) {
+      1 => [14.0],
+      2 => [8.0, 20.0],
+      _ => [4.0, 14.0, 24.0],
+    };
+    final angles = switch (visible.length) {
+      1 => [0.0],
+      2 => [-0.05, 0.06],
+      _ => [-0.08, 0.01, 0.09],
+    };
+
+    return SizedBox(
+      width: 56,
+      height: 46,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: CustomPaint(painter: _FolderBackPainter(base)),
+          ),
+          for (var i = 0; i < visible.length; i++)
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              left: offsets[i] + (hovered ? (i - (visible.length - 1) * 0.5) * 2.2 : 0.0),
+              top: hovered ? 1.0 : 5.5,
+              width: 26,
+              height: 34,
+              child: AnimatedRotation(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                turns: (angles[i] * (hovered ? 1.35 : 1.0)) / 6.283185,
+                child: _MiniDocSheet(doc: visible[i]),
+              ),
+            ),
+          Positioned.fill(
+            child: CustomPaint(painter: _FolderFrontPainter(base)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniDocSheet extends StatelessWidget {
+  final DocCardModel doc;
+  const _MiniDocSheet({required this.doc});
+
+  @override
+  Widget build(BuildContext context) {
+    final hasThumb = doc.thumbPath != null && doc.thumbPath!.isNotEmpty;
+    return Container(
+      decoration: BoxDecoration(
+        color: doc.isPdf
+            ? const Color(0xFFEAF2FB)
+            : Color.lerp(Colors.white, doc.spineColor, 0.14),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+          color: Colors.black.withValues(alpha: 0.18),
+          width: 0.7,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.2),
+            blurRadius: 3,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: hasThumb
+          ? Image.file(
+              File(doc.thumbPath!),
+              key: ValueKey('folder_prev_${doc.id}_${doc.thumbRev}'),
+              fit: BoxFit.cover,
+              cacheWidth: 96,
+              filterQuality: FilterQuality.low,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            )
+          : Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                width: 4,
+                color: doc.isPdf ? const Color(0xFF2563EB) : doc.spineColor,
+              ),
+            ),
+    );
+  }
+}
+
+class _FolderBackPainter extends CustomPainter {
+  final Color base;
+  _FolderBackPainter(this.base);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final backColor = Color.lerp(base, const Color(0xFFD97706), 0.32)!;
+    final backColor = Color.lerp(base, const Color(0xFFD97706), 0.34)!;
     final w = size.width;
     final h = size.height;
 
     final back = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, h * 0.12, w, h * 0.88),
-      const Radius.circular(9),
+      Rect.fromLTWH(0, h * 0.14, w, h * 0.86),
+      const Radius.circular(8),
     );
     canvas.drawRRect(back, Paint()..color = backColor);
 
     final tab = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, 0, w * 0.44, h * 0.28),
-      const Radius.circular(7),
+      Rect.fromLTWH(0, h * 0.02, w * 0.44, h * 0.26),
+      const Radius.circular(6),
     );
     canvas.drawRRect(tab, Paint()..color = backColor);
+  }
 
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _FolderFrontPainter extends CustomPainter {
+  final Color base;
+  _FolderFrontPainter(this.base);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
     final front = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, h * 0.22, w, h * 0.78),
-      const Radius.circular(9),
+      Rect.fromLTWH(0, h * 0.34, w, h * 0.66),
+      const Radius.circular(8),
     );
     final grad = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [Color.lerp(base, Colors.white, 0.18)!, base],
+        colors: [Color.lerp(base, Colors.white, 0.2)!, base],
       ).createShader(front.outerRect);
     canvas.drawRRect(front, grad);
   }
