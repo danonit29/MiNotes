@@ -710,21 +710,21 @@ class _FolderPreviewIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final visible = docs.take(3).toList();
-    // Spread angles & horizontal offsets for up to 3 stacked mini pages inside vertical folder
+    // Spread angles & horizontal offsets for up to 3 stacked mini pages inside vertical portfolio
     final offsets = switch (visible.length) {
-      1 => [14.0],
-      2 => [9.0, 20.0],
-      _ => [5.0, 14.0, 23.0],
+      1 => [12.0],
+      2 => [7.0, 17.0],
+      _ => [4.0, 12.0, 20.0],
     };
     final angles = switch (visible.length) {
       1 => [0.0],
-      2 => [-0.05, 0.06],
-      _ => [-0.08, 0.01, 0.09],
+      2 => [-0.04, 0.05],
+      _ => [-0.07, 0.01, 0.08],
     };
 
     return SizedBox(
-      width: 56,
-      height: 70,
+      width: 54,
+      height: 74,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -737,9 +737,9 @@ class _FolderPreviewIcon extends StatelessWidget {
               curve: Curves.easeOutCubic,
               left: offsets[i] +
                   (hovered ? (i - (visible.length - 1) * 0.5) * 2.2 : 0.0),
-              top: hovered ? 8.0 : 14.0,
-              width: 28,
-              height: 38,
+              top: hovered ? 5.0 : 10.5,
+              width: 30,
+              height: 42,
               child: AnimatedRotation(
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
@@ -809,26 +809,33 @@ class _FolderBackPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final backColor = Color.lerp(base, Colors.black, 0.24)!;
+    final backColor = Color.lerp(base, Colors.black, 0.28)!;
+    final backTop = Color.lerp(base, Colors.black, 0.16)!;
     final w = size.width;
     final h = size.height;
-    const r = 6.0;
+    const r = 7.0;
 
-    // Vertical folder silhouette with curved top-left tab
+    // Slender 3:4 vertical portfolio silhouette with compact top-left tab
     final path = Path()
       ..moveTo(0, r)
       ..quadraticBezierTo(0, 0, r, 0)
-      ..lineTo(w * 0.40, 0)
-      ..cubicTo(w * 0.52, 0, w * 0.55, h * 0.14, w * 0.67, h * 0.14)
-      ..lineTo(w - r, h * 0.14)
-      ..quadraticBezierTo(w, h * 0.14, w, h * 0.14 + r)
+      ..lineTo(w * 0.34, 0)
+      ..cubicTo(w * 0.45, 0, w * 0.48, h * 0.11, w * 0.59, h * 0.11)
+      ..lineTo(w - r, h * 0.11)
+      ..quadraticBezierTo(w, h * 0.11, w, h * 0.11 + r)
       ..lineTo(w, h - r)
       ..quadraticBezierTo(w, h, w - r, h)
       ..lineTo(r, h)
       ..quadraticBezierTo(0, h, 0, h - r)
       ..close();
 
-    canvas.drawPath(path, Paint()..color = backColor);
+    final grad = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [backTop, backColor],
+      ).createShader(Offset.zero & size);
+    canvas.drawPath(path, grad);
   }
 
   @override
@@ -843,17 +850,70 @@ class _FolderFrontPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-    final front = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, h * 0.36, w, h * 0.64),
-      const Radius.circular(6),
+    const r = 7.0;
+
+    // Sloped curved pocket front (higher on left spine, gently scooped toward right)
+    final pocket = Path()
+      ..moveTo(0, h * 0.42 + r)
+      ..quadraticBezierTo(0, h * 0.42, r, h * 0.42)
+      ..lineTo(w * 0.24, h * 0.42)
+      ..cubicTo(w * 0.42, h * 0.42, w * 0.50, h * 0.50, w * 0.68, h * 0.50)
+      ..lineTo(w - r, h * 0.50)
+      ..quadraticBezierTo(w, h * 0.50, w, h * 0.50 + r)
+      ..lineTo(w, h - r)
+      ..quadraticBezierTo(w, h, w - r, h)
+      ..lineTo(r, h)
+      ..quadraticBezierTo(0, h, 0, h - r)
+      ..close();
+
+    // Soft cast shadow onto the tucked-in preview sheets
+    canvas.drawPath(
+      pocket.shift(const Offset(0, -1.5)),
+      Paint()..color = Colors.black.withValues(alpha: 0.16),
     );
+
     final grad = Paint()
       ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Color.lerp(base, Colors.white, 0.22)!, base],
-      ).createShader(front.outerRect);
-    canvas.drawRRect(front, grad);
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Color.lerp(base, Colors.white, 0.24)!,
+          base,
+          Color.lerp(base, Colors.black, 0.08)!,
+        ],
+        stops: const [0.0, 0.55, 1.0],
+      ).createShader(Rect.fromLTWH(0, h * 0.42, w, h * 0.58));
+    canvas.drawPath(pocket, grad);
+
+    // Subtle left spine crease
+    canvas.drawLine(
+      Offset(5.5, h * 0.43),
+      Offset(5.5, h - 4),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.09)
+        ..strokeWidth = 1.0,
+    );
+
+    // Crisp specular top highlight along the pocket lip
+    final lip = Path()
+      ..moveTo(r, h * 0.42 + 0.6)
+      ..lineTo(w * 0.24, h * 0.42 + 0.6)
+      ..cubicTo(
+        w * 0.42,
+        h * 0.42 + 0.6,
+        w * 0.50,
+        h * 0.50 + 0.6,
+        w * 0.68,
+        h * 0.50 + 0.6,
+      )
+      ..lineTo(w - r, h * 0.50 + 0.6);
+    canvas.drawPath(
+      lip,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1
+        ..color = Colors.white.withValues(alpha: 0.36),
+    );
   }
 
   @override
