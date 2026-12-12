@@ -31,6 +31,10 @@ class _EditorScreenState extends State<EditorScreen> {
   final TextEditingController _textDocCtrl = TextEditingController();
   final TextEditingController _inlineTextCtrl = TextEditingController();
   final GlobalKey _canvasViewportKey = GlobalKey();
+  final LayerLink _penLink = LayerLink();
+  final LayerLink _widthLink = LayerLink();
+  final LayerLink _colorLink = LayerLink();
+  final LayerLink _moreLink = LayerLink();
   Offset? _inlineTextPos;
   String? _syncedTextDocId;
   bool _showPenFlyout = false;
@@ -124,13 +128,21 @@ class _EditorScreenState extends State<EditorScreen> {
                 ? const SizedBox.shrink()
                 : LayoutBuilder(
                     builder: (context, constraints) {
-                      final toolbarItems = <Widget>[
+                      final leftItems = <Widget>[
                         AnimatedIconBtn(
                           lucideIcon: MiIcon.panelLeft,
                           tokens: t,
                           active: c.editorDrawerOpen,
                           tooltip: 'Toggle Left Drawer',
                           onTap: c.toggleEditorDrawer,
+                        ),
+                        const SizedBox(width: 2),
+                        AnimatedIconBtn(
+                          lucideIcon: MiIcon.search,
+                          tokens: t,
+                          active: c.editorDrawerOpen && c.editorSidebarTab == 'search',
+                          tooltip: 'Search Document',
+                          onTap: () => c.setEditorSidebarTab('search'),
                         ),
                         const SizedBox(width: 4),
                         AnimatedIconBtn(
@@ -147,7 +159,9 @@ class _EditorScreenState extends State<EditorScreen> {
                           tooltip: 'Redo (Ctrl+Y)',
                           onTap: () => c.dispatch({'cmd': 'redo'}),
                         ),
-                        _ToolbarDivider(tokens: t),
+                      ];
+
+                      final centerItems = <Widget>[
                         AnimatedIconBtn(
                           lucideIcon: MiIcon.hand,
                           tokens: t,
@@ -156,31 +170,34 @@ class _EditorScreenState extends State<EditorScreen> {
                           onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'hand'}),
                         ),
                         const SizedBox(width: 2),
-                        // Active Pen Pill (opens Pen Type selector when tapped again)
-                        _PrimaryPenButton(
-                          activeTool: c.activeTool,
+                        AnimatedIconBtn(
+                          lucideIcon: MiIcon.lasso,
                           tokens: t,
-                          onTap: () {
-                            if (_isPenFamily(c.activeTool)) {
-                              setState(() {
-                                _showPenFlyout = !_showPenFlyout;
-                                _showMoreTools = false;
-                                _showWidthFlyout = false;
-                                _showColorFlyout = false;
-                              });
-                            } else {
-                              c.dispatch({'cmd': 'select_tool', 'tool': 'fountain'});
-                            }
-                          },
+                          active: c.activeTool == 'lasso',
+                          tooltip: 'Lasso Selection',
+                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'lasso'}),
                         ),
                         const SizedBox(width: 2),
-                        AnimatedIconBtn(
-                          lucideIcon: MiIcon.ballpoint,
-                          tokens: t,
-                          active: c.activeTool == 'brush',
-                          tooltip: 'Brush Pen',
-                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'brush'}),
+                        CompositedTransformTarget(
+                          link: _penLink,
+                          child: _PrimaryPenButton(
+                            activeTool: c.activeTool,
+                            tokens: t,
+                            onTap: () {
+                              if (_isPenFamily(c.activeTool)) {
+                                setState(() {
+                                  _showPenFlyout = !_showPenFlyout;
+                                  _showMoreTools = false;
+                                  _showWidthFlyout = false;
+                                  _showColorFlyout = false;
+                                });
+                              } else {
+                                c.dispatch({'cmd': 'select_tool', 'tool': 'fountain'});
+                              }
+                            },
+                          ),
                         ),
+                        const SizedBox(width: 2),
                         AnimatedIconBtn(
                           lucideIcon: MiIcon.highlighter,
                           tokens: t,
@@ -196,13 +213,12 @@ class _EditorScreenState extends State<EditorScreen> {
                           tooltip: 'Eraser (Partial / Whole)',
                           onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'partial_eraser'}),
                         ),
-                        _ToolbarDivider(tokens: t),
                         AnimatedIconBtn(
-                          lucideIcon: MiIcon.lasso,
+                          lucideIcon: MiIcon.type,
                           tokens: t,
-                          active: c.activeTool == 'lasso',
-                          tooltip: 'Lasso Selection',
-                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'lasso'}),
+                          active: c.activeTool == 'text',
+                          tooltip: 'Text Tool (IME)',
+                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'text'}),
                         ),
                         AnimatedIconBtn(
                           lucideIcon: MiIcon.image,
@@ -211,17 +227,10 @@ class _EditorScreenState extends State<EditorScreen> {
                           tooltip: 'Image Tool',
                           onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'image'}),
                         ),
-                        AnimatedIconBtn(
-                          lucideIcon: MiIcon.type,
-                          tokens: t,
-                          active: c.activeTool == 'text',
-                          tooltip: 'Text Tool (IME)',
-                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'text'}),
-                        ),
                         Tooltip(
                           message: 'Shapes & Connectors',
                           child: InkWell(
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(10),
                             onTap: () {
                               setState(() {
                                 if (c.activeTool != 'shape') {
@@ -244,7 +253,7 @@ class _EditorScreenState extends State<EditorScreen> {
                                 color: (c.activeTool == 'shape' || c.activeTool == 'smart_shape')
                                     ? t.selection
                                     : Colors.transparent,
-                                borderRadius: BorderRadius.circular(8),
+                                borderRadius: BorderRadius.circular(10),
                               ),
                               child: ShapesToolbarIcon(
                                 color: (c.activeTool == 'shape' || c.activeTool == 'smart_shape')
@@ -254,85 +263,68 @@ class _EditorScreenState extends State<EditorScreen> {
                             ),
                           ),
                         ),
-                        AnimatedIconBtn(
-                          lucideIcon: MiIcon.moreHorizontal,
+                        _ExtraToolIconBtn(
+                          glyph: _ExtraToolGlyph.tape,
+                          active: c.activeTool == 'tape',
                           tokens: t,
-                          active: _showMoreTools,
-                          tooltip: 'Smart Shape, Ruler, Tape, Laser & PDF',
-                          onTap: () => setState(() {
-                            _showMoreTools = !_showMoreTools;
-                            _showPenFlyout = false;
-                            _showWidthFlyout = false;
-                            _showColorFlyout = false;
-                          }),
+                          tooltip: 'Tape Tool (Study Recall)',
+                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'tape'}),
+                        ),
+                        _ExtraToolIconBtn(
+                          glyph: _ExtraToolGlyph.laser,
+                          active: c.activeTool == 'laser',
+                          tokens: t,
+                          tooltip: 'Laser Pointer',
+                          onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'laser'}),
                         ),
                         _ToolbarDivider(tokens: t),
-                        // 6 Quick Color Swatches + "+" Custom Color
-                        for (var i = 0; i < kInkPalette.length; i++)
-                          _ColorSwatchDot(
-                            color: i == 0 ? Colors.white : kInkPalette[i],
-                            active: c.activeColorIndex == i,
+                        CompositedTransformTarget(
+                          link: _colorLink,
+                          child: _ActiveColorButton(
+                            color: kInkPalette[c.activeColorIndex],
+                            open: _showColorFlyout,
                             tokens: t,
-                            onTap: () => c.dispatch({'cmd': 'select_color', 'index': i}),
-                          ),
-                        _AddColorBtn(
-                          tokens: t,
-                          active: _showColorFlyout,
-                          onTap: () => setState(() {
-                            _showColorFlyout = !_showColorFlyout;
-                            _showPenFlyout = false;
-                            _showMoreTools = false;
-                            _showWidthFlyout = false;
-                          }),
-                        ),
-                        _ToolbarDivider(tokens: t),
-                        // Sine-wave stroke preview pill
-                        Container(
-                          width: 58,
-                          height: 28,
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: t.surface,
-                            borderRadius: BorderRadius.circular(7),
-                            border: Border.all(color: t.border),
-                          ),
-                          child: CustomPaint(
-                            painter: _StrokePreviewWavePainter(
-                              kInkPalette[c.activeColorIndex],
-                              c.strokeWidthPt,
-                            ),
+                            onTap: () => setState(() {
+                              _showColorFlyout = !_showColorFlyout;
+                              _showPenFlyout = false;
+                              _showMoreTools = false;
+                              _showWidthFlyout = false;
+                            }),
                           ),
                         ),
                         const SizedBox(width: 6),
-                        // Width dropdown pill ("3.0 px v")
-                        _PillDropdown(
-                          label: '${c.strokeWidthPt.toStringAsFixed(1)} px',
-                          tokens: t,
-                          onTap: () => setState(() {
-                            _showWidthFlyout = !_showWidthFlyout;
-                            _showPenFlyout = false;
-                            _showMoreTools = false;
-                            _showColorFlyout = false;
-                          }),
+                        CompositedTransformTarget(
+                          link: _widthLink,
+                          child: _PillDropdown(
+                            label: '${c.strokeWidthPt.toStringAsFixed(1)} px',
+                            tokens: t,
+                            onTap: () => setState(() {
+                              _showWidthFlyout = !_showWidthFlyout;
+                              _showPenFlyout = false;
+                              _showMoreTools = false;
+                              _showColorFlyout = false;
+                            }),
+                          ),
                         ),
-                        const SizedBox(width: 6),
-                        // Pen Settings Slider button with subtle caret
-                        _TuneDropdownBtn(
-                          tokens: t,
-                          tooltip: 'Pen Pressure, Theme & XP-Pen Settings',
-                          onTap: () => _openSettings(context),
+                        const SizedBox(width: 2),
+                        CompositedTransformTarget(
+                          link: _moreLink,
+                          child: AnimatedIconBtn(
+                            lucideIcon: MiIcon.moreHorizontal,
+                            tokens: t,
+                            active: _showMoreTools,
+                            tooltip: 'Smart Shape, Ruler, Layout & Reading Mode',
+                            onTap: () => setState(() {
+                              _showMoreTools = !_showMoreTools;
+                              _showPenFlyout = false;
+                              _showWidthFlyout = false;
+                              _showColorFlyout = false;
+                            }),
+                          ),
                         ),
-                        if (constraints.maxWidth >= 1060)
-                          const Spacer()
-                        else
-                          _ToolbarDivider(tokens: t),
-                        AnimatedIconBtn(
-                          lucideIcon: MiIcon.layers,
-                          tokens: t,
-                          active: c.editorSidebarTab == 'outline',
-                          tooltip: 'Layers & Outline',
-                          onTap: () => c.setEditorSidebarTab('outline'),
-                        ),
+                      ];
+
+                      final rightItems = <Widget>[
                         AnimatedIconBtn(
                           lucideIcon: MiIcon.filePlus,
                           tokens: t,
@@ -342,15 +334,15 @@ class _EditorScreenState extends State<EditorScreen> {
                             refreshThumbs: true,
                           ),
                         ),
-                        const SizedBox(width: 6),
                         if (c.layoutMode == 'infinite') ...[
+                          const SizedBox(width: 4),
                           _PillDropdown(
                             label: 'Origin',
                             tokens: t,
                             onTap: () => c.dispatch({'cmd': 'reset_viewport_origin'}),
                           ),
-                          const SizedBox(width: 4),
                         ],
+                        const SizedBox(width: 4),
                         _PillDropdown(
                           label: '${c.zoomPercent}%',
                           tokens: t,
@@ -358,10 +350,23 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                         const SizedBox(width: 4),
                         AnimatedIconBtn(
+                          lucideIcon: MiIcon.layers,
+                          tokens: t,
+                          active: c.editorSidebarTab == 'outline',
+                          tooltip: 'Layers & Outline',
+                          onTap: () => c.setEditorSidebarTab('outline'),
+                        ),
+                        AnimatedIconBtn(
                           lucideIcon: MiIcon.maximize,
                           tokens: t,
                           tooltip: 'Focus Mode (F11)',
                           onTap: c.toggleFocusMode,
+                        ),
+                        const SizedBox(width: 4),
+                        _TuneDropdownBtn(
+                          tokens: t,
+                          tooltip: 'Pen Pressure, Theme & XP-Pen Settings',
+                          onTap: () => _openSettings(context),
                         ),
                       ];
 
@@ -372,11 +377,44 @@ class _EditorScreenState extends State<EditorScreen> {
                           color: t.sidebar,
                           border: Border(bottom: BorderSide(color: t.border)),
                         ),
-                        child: constraints.maxWidth >= 1060
-                            ? Row(children: toolbarItems)
+                        child: constraints.maxWidth >= 1120
+                            ? Row(
+                                children: [
+                                  Expanded(
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: leftItems,
+                                      ),
+                                    ),
+                                  ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: centerItems,
+                                  ),
+                                  Expanded(
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: rightItems,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              )
                             : SingleChildScrollView(
                                 scrollDirection: Axis.horizontal,
-                                child: Row(children: toolbarItems),
+                                child: Row(
+                                  children: [
+                                    ...leftItems,
+                                    _ToolbarDivider(tokens: t),
+                                    ...centerItems,
+                                    _ToolbarDivider(tokens: t),
+                                    ...rightItems,
+                                  ],
+                                ),
                               ),
                       );
                     },
@@ -469,57 +507,89 @@ class _EditorScreenState extends State<EditorScreen> {
                   ],
                 ),
 
-                // Floating Tool Popovers (Smooth AnimatedScale + Opacity)
+                // Floating Tool Popovers anchored accurately to their toolbar triggers
                 if (_showPenFlyout)
                   Positioned(
-                    left: 165,
-                    top: 6,
-                    child: _PenFamilyFlyout(
-                      controller: c,
-                      tokens: t,
-                      onPicked: () => setState(() => _showPenFlyout = false),
+                    left: 0,
+                    top: 0,
+                    child: CompositedTransformFollower(
+                      link: _penLink,
+                      targetAnchor: Alignment.bottomCenter,
+                      followerAnchor: Alignment.topCenter,
+                      offset: const Offset(0, 6),
+                      showWhenUnlinked: false,
+                      child: _PenFamilyFlyout(
+                        controller: c,
+                        tokens: t,
+                        onPicked: () => setState(() => _showPenFlyout = false),
+                      ),
                     ),
                   ),
                 if (_showWidthFlyout)
                   Positioned(
-                    left: 520,
-                    top: 6,
-                    child: _StrokeWidthFlyout(
-                      controller: c,
-                      tokens: t,
-                      onPicked: () => setState(() => _showWidthFlyout = false),
+                    left: 0,
+                    top: 0,
+                    child: CompositedTransformFollower(
+                      link: _widthLink,
+                      targetAnchor: Alignment.bottomCenter,
+                      followerAnchor: Alignment.topCenter,
+                      offset: const Offset(0, 6),
+                      showWhenUnlinked: false,
+                      child: _StrokeWidthFlyout(
+                        controller: c,
+                        tokens: t,
+                        onPicked: () => setState(() => _showWidthFlyout = false),
+                      ),
                     ),
                   ),
                 if (_showMoreTools)
                   Positioned(
-                    left: 340,
-                    top: 6,
-                    child: _MoreToolsFlyout(
-                      controller: c,
-                      tokens: t,
-                      onClose: () => setState(() => _showMoreTools = false),
+                    left: 0,
+                    top: 0,
+                    child: CompositedTransformFollower(
+                      link: _moreLink,
+                      targetAnchor: Alignment.bottomCenter,
+                      followerAnchor: Alignment.topCenter,
+                      offset: const Offset(0, 6),
+                      showWhenUnlinked: false,
+                      child: _MoreToolsFlyout(
+                        controller: c,
+                        tokens: t,
+                        onClose: () => setState(() => _showMoreTools = false),
+                      ),
                     ),
                   ),
                 if (_showColorFlyout)
                   Positioned(
-                    left: 520,
-                    top: 6,
-                    child: _ColorPaletteFlyout(
-                      controller: c,
-                      tokens: t,
-                      onClose: () => setState(() => _showColorFlyout = false),
+                    left: 0,
+                    top: 0,
+                    child: CompositedTransformFollower(
+                      link: _colorLink,
+                      targetAnchor: Alignment.bottomCenter,
+                      followerAnchor: Alignment.topCenter,
+                      offset: const Offset(0, 6),
+                      showWhenUnlinked: false,
+                      child: _ColorPaletteFlyout(
+                        controller: c,
+                        tokens: t,
+                        onClose: () => setState(() => _showColorFlyout = false),
+                      ),
                     ),
                   ),
                 if ((_showShapesBar || c.activeTool == 'shape') &&
                     !c.focusMode &&
                     !c.activeIsTextDoc)
                   Positioned(
-                    left: c.editorDrawerOpen ? 236 : 70,
+                    left: 0,
+                    right: 0,
                     top: 8,
-                    child: ShapesFloatingPill(
-                      controller: c,
-                      tokens: t,
-                      onOpenMoreShapes: () => setState(() => _showMoreTools = true),
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: ShapesFloatingPill(
+                        controller: c,
+                        tokens: t,
+                        onOpenMoreShapes: () => setState(() => _showMoreTools = true),
+                      ),
                     ),
                   ),
 
@@ -762,7 +832,7 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   bool _isPenFamily(String t) =>
-      t == 'fountain' || t == 'ballpoint' || t == 'pencil';
+      t == 'fountain' || t == 'ballpoint' || t == 'pencil' || t == 'brush';
 
   void _openSettings(BuildContext context) {
     _settingsModalOpen = true;

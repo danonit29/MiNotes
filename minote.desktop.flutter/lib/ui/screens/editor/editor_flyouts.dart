@@ -1,4 +1,4 @@
-﻿part of '../editor_screen.dart';
+part of '../editor_screen.dart';
 
 class _PenFamilyFlyout extends StatelessWidget {
   final MiNoteController controller;
@@ -22,6 +22,7 @@ class _PenFamilyFlyout extends StatelessWidget {
             ('fountain', 'Fountain Pen (Pressure)'),
             ('ballpoint', 'Ballpoint Pen'),
             ('pencil', 'Pencil (Tilt Texture)'),
+            ('brush', 'Brush Pen (Calligraphy)'),
           ])
             _FlyoutRow(
               label: item.$2,
@@ -218,45 +219,6 @@ class _MoreToolsFlyout extends StatelessWidget {
                 ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AddColorBtn extends StatefulWidget {
-  final MiNoteTokens tokens;
-  final bool active;
-  final VoidCallback onTap;
-  const _AddColorBtn({required this.tokens, required this.active, required this.onTap});
-
-  @override
-  State<_AddColorBtn> createState() => _AddColorBtnState();
-}
-
-class _AddColorBtnState extends State<_AddColorBtn> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = widget.tokens;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Container(
-          width: 24,
-          height: 24,
-          margin: const EdgeInsets.only(left: 4),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: widget.active ? t.selection : (_hovered ? t.hover : Colors.transparent),
-            border: Border.all(color: widget.active ? t.accent : t.border),
-          ),
-          alignment: Alignment.center,
-          child: LucideIcon(MiIcon.plus, size: 14, color: t.textSecondary),
         ),
       ),
     );

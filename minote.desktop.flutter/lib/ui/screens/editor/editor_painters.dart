@@ -225,35 +225,3 @@ class _LiveOverlayPainter extends CustomPainter {
   bool shouldRepaint(covariant _LiveOverlayPainter oldDelegate) =>
       oldDelegate.version != version;
 }
-
-class _StrokePreviewWavePainter extends CustomPainter {
-  final Color color;
-  final double width;
-  _StrokePreviewWavePainter(this.color, this.width);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..moveTo(0, size.height * 0.65)
-      ..cubicTo(
-        size.width * 0.30,
-        0,
-        size.width * 0.65,
-        size.height,
-        size.width,
-        size.height * 0.35,
-      );
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = (width * 0.55).clamp(1.2, 4.2)
-        ..strokeCap = StrokeCap.round,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _StrokePreviewWavePainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.width != width;
-}
