@@ -32,6 +32,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _selectMode = false;
   bool _showTreeFiles = false;
   double _sidebarWidth = 248.0;
+  double _dragSidebarRawWidth = 248.0;
   bool _draggingSidebar = false;
   final Set<String> _selectedDocIds = <String>{};
 
@@ -256,26 +257,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
             ),
 
-            // Draggable Sidebar Resizer (snap-collapse when dragged below 135px)
+            // Draggable Sidebar Resizer (snap-collapse when dragged past min width)
             MouseRegion(
               cursor: SystemMouseCursors.resizeColumn,
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
-                onHorizontalDragStart: (_) =>
-                    setState(() => _draggingSidebar = true),
+                onHorizontalDragStart: (_) {
+                  setState(() {
+                    _draggingSidebar = true;
+                    _dragSidebarRawWidth =
+                        c.sidebarCollapsed ? 68.0 : _sidebarWidth;
+                  });
+                },
                 onHorizontalDragUpdate: (details) {
-                  final next = (c.sidebarCollapsed ? 68.0 : _sidebarWidth) +
-                      details.delta.dx;
-                  if (next < 135.0) {
-                    c.setSidebarCollapsed(true);
-                  } else {
+                  _dragSidebarRawWidth =
+                      (_dragSidebarRawWidth + details.delta.dx).clamp(40.0, 380.0);
+                  if (!c.sidebarCollapsed) {
+                    if (_dragSidebarRawWidth <= 140.0) {
+                      c.setSidebarCollapsed(true);
+                      _dragSidebarRawWidth = 68.0;
+                    } else {
+                      setState(() {
+                        _sidebarWidth = _dragSidebarRawWidth.clamp(180.0, 360.0);
+                      });
+                    }
+                  } else if (_dragSidebarRawWidth >= 130.0) {
                     c.setSidebarCollapsed(false);
                     setState(() {
-                      _sidebarWidth = next.clamp(180.0, 360.0);
+                      _sidebarWidth = 180.0;
+                      _dragSidebarRawWidth = 180.0;
                     });
                   }
                 },
                 onHorizontalDragEnd: (_) =>
+                    setState(() => _draggingSidebar = false),
+                onHorizontalDragCancel: () =>
                     setState(() => _draggingSidebar = false),
                 child: const SizedBox(width: 6, height: double.infinity),
               ),
