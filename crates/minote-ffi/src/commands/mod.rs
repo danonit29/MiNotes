@@ -287,7 +287,7 @@ impl MiNoteEngineHandle {
                         }
                     } else {
                         s.viewport.fit = ZoomFit::FitWidth;
-                        s.viewport.recompute_fit_zoom(&s.doc.pages);
+                        s.viewport.fit_and_center(&s.doc.pages);
                     }
                     self.request_visible_pdf_tiles();
                     self.dirty_canvas = true;
@@ -305,7 +305,7 @@ impl MiNoteEngineHandle {
                         }
                     } else {
                         s.viewport.fit = ZoomFit::FitPage;
-                        s.viewport.recompute_fit_zoom(&s.doc.pages);
+                        s.viewport.fit_and_center(&s.doc.pages);
                     }
                     self.request_visible_pdf_tiles();
                     self.dirty_canvas = true;
@@ -331,7 +331,7 @@ impl MiNoteEngineHandle {
                             PageLayoutMode::Infinite => PageLayoutMode::Infinite,
                         };
                     }
-                    s.viewport.recompute_fit_zoom(&s.doc.pages);
+                    s.viewport.fit_and_center(&s.doc.pages);
                     self.request_visible_pdf_tiles();
                     self.dirty_canvas = true;
                 }

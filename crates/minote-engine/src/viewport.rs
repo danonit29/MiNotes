@@ -1,4 +1,4 @@
-use minote_core::{PagePoint, ScreenPoint, PT_TO_PX_AT_100, PageTransform};
+use minote_core::{PT_TO_PX_AT_100, PagePoint, PageTransform, ScreenPoint};
 use minote_pdf::Tile;
 use serde::{Deserialize, Serialize};
 
@@ -86,11 +86,35 @@ impl ViewportEngine {
         if let Some((p, frac)) = old_anchor {
             self.jump_to_page_fraction(pages, p, frac);
         }
+        let _ = self.layout_pages(pages);
+        self.clamp_scroll();
+    }
+
+    /// Recomputes fit zoom and recenters scroll within valid document bounds.
+    pub fn fit_and_center(&mut self, pages: &[Page]) {
+        if self.layout == PageLayoutMode::Infinite {
+            self.recompute_fit_zoom(pages);
+            return;
+        }
+        let old_anchor = self.reading_anchor_fraction(pages);
+        self.recompute_fit_zoom(pages);
+        self.scroll_x = 0.0;
+        if let Some((p, frac)) = old_anchor {
+            self.jump_to_page_fraction(pages, p, frac);
+        } else {
+            self.jump_to_page_fraction(pages, self.current_page, 0.0);
+        }
+        let _ = self.layout_pages(pages);
+        self.clamp_scroll();
+        self.update_current_page_from_scroll(pages);
     }
 
     pub fn recompute_fit_zoom(&mut self, pages: &[Page]) {
         if self.layout == PageLayoutMode::Infinite {
-            if matches!(self.fit, ZoomFit::ActualSize | ZoomFit::FitWidth | ZoomFit::FitPage) {
+            if matches!(
+                self.fit,
+                ZoomFit::ActualSize | ZoomFit::FitWidth | ZoomFit::FitPage
+            ) {
                 self.zoom = 1.0;
             }
             return;
@@ -125,9 +149,7 @@ impl ViewportEngine {
     #[must_use]
     pub fn effective_page_size(page: &Page) -> (f32, f32) {
         match page.background {
-            crate::document::PageBackground::PdfPage { rotation_deg, .. }
-                if rotation_deg % 180 == 90 =>
-            {
+            crate::document::PageBackground::PdfPage { rotation_deg, .. } if rotation_deg % 180 == 90 => {
                 (page.height_pt, page.width_pt)
             }
             _ => (page.width_pt, page.height_pt),
@@ -149,22 +171,38 @@ impl ViewportEngine {
             (0.2, 8.0)
         };
         let new_zoom = new_zoom.clamp(min_z, max_z);
-        let old_scale = self.zoom * PT_TO_PX_AT_100;
-        let new_scale = new_zoom * PT_TO_PX_AT_100;
-        let doc_x = self.scroll_x + anchor.x;
-        let doc_y = self.scroll_y + anchor.y;
-        let ratio = new_scale / old_scale.max(1e-4);
 
-        self.fit = ZoomFit::Custom;
-        self.zoom = new_zoom;
         if self.layout == PageLayoutMode::Infinite {
+            let old_scale = self.zoom * PT_TO_PX_AT_100;
+            let new_scale = new_zoom * PT_TO_PX_AT_100;
+            let doc_x = self.scroll_x + anchor.x;
+            let doc_y = self.scroll_y + anchor.y;
+            let ratio = new_scale / old_scale.max(1e-4);
+
+            self.fit = ZoomFit::Custom;
+            self.zoom = new_zoom;
             self.scroll_x = doc_x * ratio - anchor.x;
             self.scroll_y = doc_y * ratio - anchor.y;
-        } else {
-            self.scroll_x = (doc_x * ratio - anchor.x).max(-self.viewport_w * 0.25);
-            self.scroll_y = (doc_y * ratio - anchor.y).max(0.0);
+            let _ = self.layout_pages(pages);
+            return;
+        }
+
+        // Anchor to actual page coordinates so dynamic centering and fixed page gaps don't drift.
+        let page_anchor = self.find_zoom_anchor_page(pages, anchor);
+        self.fit = ZoomFit::Custom;
+        self.zoom = new_zoom;
+
+        let updated = self.compute_all_placements(pages);
+        if let Some((page_idx, page_pt)) = page_anchor
+            && let Some(placed) = updated.into_iter().find(|p| p.page_index == page_idx)
+        {
+            let new_screen = placed.xform.page_to_screen(page_pt);
+            self.scroll_x += new_screen.x - anchor.x;
+            self.scroll_y += new_screen.y - anchor.y;
         }
         let _ = self.layout_pages(pages);
+        self.clamp_scroll();
+        self.update_current_page_from_scroll(pages);
     }
 
     pub fn scroll_by(&mut self, pages: &[Page], dx: f32, dy: f32) {
@@ -174,11 +212,54 @@ impl ViewportEngine {
             return;
         }
         let _ = self.layout_pages(pages);
-        let max_y = (self.total_height - self.viewport_h).max(0.0);
-        let max_x = (self.total_width - self.viewport_w).max(0.0);
-        self.scroll_x = (self.scroll_x + dx).clamp(0.0, max_x);
-        self.scroll_y = (self.scroll_y + dy).clamp(0.0, max_y);
+        self.scroll_x += dx;
+        self.scroll_y += dy;
+        self.clamp_scroll();
         self.update_current_page_from_scroll(pages);
+    }
+
+    fn clamp_scroll(&mut self) {
+        if self.layout == PageLayoutMode::Infinite {
+            return;
+        }
+        let max_x = (self.total_width - self.viewport_w).max(0.0);
+        let max_y = (self.total_height - self.viewport_h).max(0.0);
+        self.scroll_x = self.scroll_x.clamp(0.0, max_x);
+        self.scroll_y = self.scroll_y.clamp(0.0, max_y);
+    }
+
+    fn find_zoom_anchor_page(&mut self, pages: &[Page], anchor: ScreenPoint) -> Option<(usize, PagePoint)> {
+        let placements = self.compute_all_placements(pages);
+        let target = placements
+            .iter()
+            .find(|p| p.xform.contains_screen_point(anchor))
+            .or_else(|| {
+                placements.iter().min_by(|a, b| {
+                    let da = Self::distance_sq_to_page_rect(a, anchor);
+                    let db = Self::distance_sq_to_page_rect(b, anchor);
+                    da.total_cmp(&db)
+                })
+            })?;
+        Some((target.page_index, target.xform.screen_to_page(anchor)))
+    }
+
+    fn distance_sq_to_page_rect(placed: &PlacedPage, p: ScreenPoint) -> f32 {
+        let (w, h) = placed.xform.displayed_size_px();
+        let dx = if p.x < placed.xform.origin_x {
+            placed.xform.origin_x - p.x
+        } else if p.x > placed.xform.origin_x + w {
+            p.x - (placed.xform.origin_x + w)
+        } else {
+            0.0
+        };
+        let dy = if p.y < placed.xform.origin_y {
+            placed.xform.origin_y - p.y
+        } else if p.y > placed.xform.origin_y + h {
+            p.y - (placed.xform.origin_y + h)
+        } else {
+            0.0
+        };
+        dx * dx + dy * dy
     }
 
     /// Centers the Infinite Board camera at world origin `(0, 0)` with 100% zoom.
@@ -602,8 +683,7 @@ impl ViewportEngine {
             let Some(page) = pages.get(placed.page_index) else {
                 continue;
             };
-            let crate::document::PageBackground::PdfPage { pdf_page_index, .. } = page.background
-            else {
+            let crate::document::PageBackground::PdfPage { pdf_page_index, .. } = page.background else {
                 continue;
             };
 
@@ -661,5 +741,101 @@ impl ViewportEngine {
             }
         }
         specs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use minote_core::{PaperColor, PaperSize, PaperTemplate};
+
+    use super::*;
+    use crate::document::PageBackground;
+
+    fn sample_pages(count: usize) -> Vec<Page> {
+        (0..count)
+            .map(|_| Page::new_paper(PaperSize::A4Portrait, PaperTemplate::Blank, PaperColor::PureWhite))
+            .collect()
+    }
+
+    #[test]
+    fn zoom_preserves_anchor_point_on_deep_and_rotated_page() {
+        let mut pages = sample_pages(5);
+        pages[2].background = PageBackground::PdfPage {
+            pdf_page_index: 2,
+            rotation_deg: 90,
+        };
+        let mut vp = ViewportEngine {
+            viewport_w: 1000.0,
+            viewport_h: 700.0,
+            zoom: 1.6,
+            fit: ZoomFit::Custom,
+            layout: PageLayoutMode::ContinuousVertical,
+            ..ViewportEngine::default()
+        };
+        let _ = vp.layout_pages(&pages);
+        vp.scroll_by(&pages, 200.0, 2200.0);
+
+        let anchor = ScreenPoint { x: 460.0, y: 310.0 };
+        let (idx_before, pt_before, _) = vp
+            .hit_test_page_with_xform(&pages, anchor)
+            .expect("anchor must hit a page");
+
+        vp.zoom_at_screen_point(&pages, 2.5, anchor);
+
+        let placed_after = vp
+            .visible_pages(&pages)
+            .into_iter()
+            .find(|p| p.page_index == idx_before)
+            .expect("anchored page must remain visible");
+        let screen_after = placed_after.xform.page_to_screen(pt_before);
+        assert!(
+            (screen_after.x - anchor.x).abs() < 0.05 && (screen_after.y - anchor.y).abs() < 0.05,
+            "anchored point drifted: before={anchor:?}, after={screen_after:?}"
+        );
+    }
+
+    #[test]
+    fn zoom_out_clamps_scroll_so_pages_stay_centered_and_visible() {
+        let pages = sample_pages(4);
+        let mut vp = ViewportEngine {
+            viewport_w: 1100.0,
+            viewport_h: 720.0,
+            zoom: 2.5,
+            fit: ZoomFit::Custom,
+            layout: PageLayoutMode::ContinuousVertical,
+            ..ViewportEngine::default()
+        };
+        let _ = vp.layout_pages(&pages);
+        vp.scroll_by(&pages, 350.0, 4000.0);
+
+        vp.zoom_at_screen_point(&pages, 0.2, ScreenPoint { x: 950.0, y: 600.0 });
+
+        let max_x = (vp.total_width - vp.viewport_w).max(0.0);
+        let max_y = (vp.total_height - vp.viewport_h).max(0.0);
+        assert!(vp.scroll_x >= 0.0 && vp.scroll_x <= max_x + 1e-3);
+        assert!(vp.scroll_y >= 0.0 && vp.scroll_y <= max_y + 1e-3);
+        assert!(!vp.visible_pages(&pages).is_empty());
+    }
+
+    #[test]
+    fn fit_and_center_resets_horizontal_pan_in_single_page() {
+        let pages = sample_pages(2);
+        let mut vp = ViewportEngine {
+            viewport_w: 1100.0,
+            viewport_h: 720.0,
+            zoom: 3.0,
+            fit: ZoomFit::Custom,
+            layout: PageLayoutMode::SinglePage,
+            ..ViewportEngine::default()
+        };
+        let _ = vp.layout_pages(&pages);
+        vp.scroll_by(&pages, 420.0, 300.0);
+
+        vp.fit = ZoomFit::FitPage;
+        vp.fit_and_center(&pages);
+
+        assert!((vp.scroll_x).abs() < 1e-3);
+        assert!((vp.scroll_y).abs() < 1e-3);
+        assert_eq!(vp.visible_pages(&pages).len(), 1);
     }
 }
