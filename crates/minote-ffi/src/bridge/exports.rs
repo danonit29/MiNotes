@@ -76,7 +76,10 @@ pub unsafe extern "C" fn minote_dispatch_json(
         let raw = unsafe { CStr::from_ptr(cmd_json) }.to_string_lossy();
         let mut skip_snapshot = false;
         if let Ok(cmd) = serde_json::from_str::<EngineCommand>(&raw) {
-            if matches!(cmd, EngineCommand::SaveAllQuiet) {
+            if matches!(
+                cmd,
+                EngineCommand::SaveAllQuiet | EngineCommand::SnapLiveStrokeToLine
+            ) {
                 skip_snapshot = true;
             }
             engine.execute(cmd);

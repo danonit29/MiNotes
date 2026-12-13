@@ -126,6 +126,7 @@ class MiNoteController extends ChangeNotifier {
   Offset? _strokeStartPos;
   Offset? _lastHoldCheckPos;
   Offset? _readOnlyPanPos;
+  double _totalTravelPx = 0.0;
   bool _straightSnapped = false;
   int overlayVersion = 0;
   bool _overlayNeedsLivePoints = false;

@@ -96,22 +96,22 @@ extension MiNotePenHandlers on MiNoteController {
 
   void _armHoldSnapTimer() {
     _holdSnapTimer?.cancel();
-    _holdSnapTimer = Timer(const Duration(milliseconds: 420), () {
+    _holdSnapTimer = Timer(const Duration(milliseconds: 350), () {
       if (_disposed || liveStroke == null || _straightSnapped) return;
-      final start = _strokeStartPos;
       final end = _lastHoldCheckPos;
-      if (start == null || end == null) return;
-      if ((end - start).distance < 12.0) return;
+      if (end == null || _totalTravelPx < 12.0) return;
       _ffi.dispatch({'cmd': 'snap_live_stroke_to_line'});
       final pts = _ffi.getLiveStrokePoints();
-      _straightSnapped = true;
       if (pts != null && pts.length >= 6) {
+        _straightSnapped = true;
         liveStroke!.isStraightLocked = true;
         liveStroke!.updateFromModeled(pts);
-      } else {
+        _scheduleOverlayEmit();
+      } else if (_strokeStartPos != null && (end - _strokeStartPos!).distance >= 12.0) {
+        _straightSnapped = true;
         liveStroke!.snapLineTo(end);
+        _scheduleOverlayEmit();
       }
-      _scheduleOverlayEmit();
     });
   }
 
@@ -194,6 +194,7 @@ extension MiNotePenHandlers on MiNoteController {
       livePenHover = false;
       _strokeStartPos = event.localPosition;
       _lastHoldCheckPos = event.localPosition;
+      _totalTravelPx = 0.0;
       final barrelOverridesInk = barrel && barrelAction != 'none';
       _straightSnapped = false;
       if (_isInkTool(activeTool) && !eraser && !barrelOverridesInk) {
@@ -215,17 +216,21 @@ extension MiNotePenHandlers on MiNoteController {
       livePenTiltX = tiltX;
       livePenTiltY = tiltY;
       if (liveStroke != null) {
-        if (!_straightSnapped && _lastHoldCheckPos != null) {
-          if ((event.localPosition - _lastHoldCheckPos!).distance > 3.5) {
+        if (_lastHoldCheckPos != null) {
+          final step = (event.localPosition - _lastHoldCheckPos!).distance;
+          _totalTravelPx += step;
+          if (!_straightSnapped && step > 9.0) {
             _lastHoldCheckPos = event.localPosition;
             _armHoldSnapTimer();
+          } else if (_straightSnapped) {
+            _lastHoldCheckPos = event.localPosition;
           }
-        } else if (_straightSnapped) {
-          _lastHoldCheckPos = event.localPosition;
         }
-        final moved = liveStroke!.addPoint(event.localPosition);
-        if (!moved && !isPen && (normPressure - prevP).abs() < 0.01) {
-          return;
+        if (!_straightSnapped) {
+          final moved = liveStroke!.addPoint(event.localPosition);
+          if (!moved && !isPen && (normPressure - prevP).abs() < 0.01) {
+            return;
+          }
         }
         _scheduleOverlayEmit();
       }
@@ -235,6 +240,7 @@ extension MiNotePenHandlers on MiNoteController {
       }
       _holdSnapTimer?.cancel();
       _straightSnapped = false;
+      _totalTravelPx = 0.0;
       _strokeStartPos = null;
       _lastHoldCheckPos = null;
       _activePointerId = null;

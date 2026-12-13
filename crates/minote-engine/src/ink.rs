@@ -237,6 +237,7 @@ pub struct StrokeBuilder {
     sim_pressure: f64,
     last_tilt: (f32, f32),
     pub straight_locked: bool,
+    pub shape_locked: bool,
     pub smart_highlighter: bool,
     hold_anchor_pos: (f32, f32),
     hold_anchor_ts_us: u64,
@@ -262,6 +263,7 @@ impl StrokeBuilder {
             sim_pressure: 0.5,
             last_tilt: (0.0, 0.0),
             straight_locked: false,
+            shape_locked: false,
             smart_highlighter: true,
             hold_anchor_pos: (0.0, 0.0),
             hold_anchor_ts_us: 0,
@@ -270,7 +272,7 @@ impl StrokeBuilder {
         }
     }
 
-    /// Snaps the active stroke into a straight segment from start to the current tip (with angle snap).
+    /// Snaps the active stroke into a straight line (open gesture) or canonical shape (closed loop).
     pub fn lock_straight_line(&mut self) -> bool {
         let Some(live) = self.active.as_mut() else {
             return false;
@@ -278,6 +280,22 @@ impl StrokeBuilder {
         let Some(first) = live.raw_points.first().copied() else {
             return false;
         };
+        let p = live
+            .raw_points
+            .iter()
+            .map(|pt| pt.pressure)
+            .sum::<f32>()
+            / (live.raw_points.len().max(1) as f32);
+        if live.tool != ToolKind::Highlighter
+            && let Some(shape_pts) =
+                crate::smart_stroke::straightener::snap_closed_shape_points(&live.raw_points, p)
+        {
+            live.raw_points = shape_pts;
+            live.predicted_tip = None;
+            self.shape_locked = true;
+            self.straight_locked = false;
+            return true;
+        }
         let end_raw = PagePoint::new(
             self.last_modeler_pos.0 as f32,
             self.last_modeler_pos.1 as f32,
@@ -287,12 +305,6 @@ impl StrokeBuilder {
         }
         let snapped_end =
             crate::smart_stroke::straightener::snap_endpoint_angle(first.pos(), end_raw, 4.5);
-        let p = live
-            .raw_points
-            .iter()
-            .map(|pt| pt.pressure)
-            .sum::<f32>()
-            / (live.raw_points.len().max(1) as f32);
         let end_dt = live.raw_points.last().map_or(1, |pt| pt.dt_ms.max(1));
         live.raw_points = crate::smart_stroke::straightener::build_straight_stroke_points(
             first,
@@ -358,8 +370,8 @@ impl StrokeBuilder {
         } else {
             OneEuroFilter::new(2.6, 0.05)
         };
-        if self.straight_locked {
-            // Keep straight line intact without modeler curve distortion at stroke end.
+        if self.straight_locked || self.shape_locked {
+            // Keep straight line / snapped shape intact without modeler curve distortion.
         } else if self.use_modeler {
             let params = modeler_params_for_smoothing(config.smoothing_strength);
             if self.modeler.reset_w_params(params).is_err() {
@@ -422,6 +434,7 @@ impl StrokeBuilder {
         };
 
         self.straight_locked = false;
+        self.shape_locked = false;
         self.hold_anchor_pos = (page_pt.x, page_pt.y);
         self.hold_anchor_ts_us = sample.timestamp_us;
         self.total_travel_pt = 0.0;
@@ -476,6 +489,9 @@ impl StrokeBuilder {
         self.last_tilt = (sample.tilt_x, sample.tilt_y);
 
         let dt_ms = ((sample.timestamp_us.saturating_sub(self.start_ts_us)) / 1000).min(65535) as u16;
+        if self.shape_locked {
+            return;
+        }
         if self.straight_locked
             && let Some(live) = self.active.as_mut()
             && let Some(first) = live.raw_points.first().copied()
@@ -496,10 +512,10 @@ impl StrokeBuilder {
         let anchor_dist = ((page_pt.x - self.hold_anchor_pos.0).powi(2)
             + (page_pt.y - self.hold_anchor_pos.1).powi(2))
         .sqrt();
-        if anchor_dist > 2.4 {
+        if anchor_dist > 7.5 {
             self.hold_anchor_pos = (page_pt.x, page_pt.y);
             self.hold_anchor_ts_us = sample.timestamp_us;
-        } else if sample.timestamp_us.saturating_sub(self.hold_anchor_ts_us) >= 420_000
+        } else if sample.timestamp_us.saturating_sub(self.hold_anchor_ts_us) >= 350_000
             && self.total_travel_pt >= 16.0
             && self.lock_straight_line()
         {
@@ -579,8 +595,8 @@ impl StrokeBuilder {
         let mut live = self.active.take()?;
         live.predicted_tip = None;
 
-        if self.straight_locked {
-            // Keep straight line intact without modeler curve distortion at stroke end.
+        if self.straight_locked || self.shape_locked {
+            // Keep straight line / snapped shape intact without modeler curve distortion.
         } else if self.use_modeler {
             self.modeler_time_s += 0.001;
             let up_input = ModelerInput {
@@ -623,7 +639,7 @@ impl StrokeBuilder {
                 self.smart_highlighter,
                 self.straight_locked,
             )
-        } else if self.use_modeler || self.straight_locked {
+        } else if self.use_modeler || self.straight_locked || self.shape_locked {
             live.raw_points
         } else {
             catmull_rom_resample(&live.raw_points, 1.2)
