@@ -131,7 +131,68 @@ pub(super) fn draw_object_highlight(pixmap: &mut Pixmap, rect_pt: [f32; 4], xf: 
     }
 }
 
-pub(crate) fn draw_selection_box(pixmap: &mut Pixmap, sb: [f32; 4], xf: &PageTransform) {
+pub(crate) fn draw_selection_box(
+    pixmap: &mut Pixmap,
+    sb: [f32; 4],
+    preview_box: Option<[f32; 5]>,
+    xf: &PageTransform,
+) {
+    let accent = Color::from_rgba8(211, 50, 64, 235);
+    let accent_dash = Color::from_rgba8(211, 50, 64, 210);
+    if let Some([cx_pt, cy_pt, hw_pt, hh_pt, angle_rad]) = preview_box {
+        let center_px = xf.page_to_screen(PagePoint::new(cx_pt, cy_pt));
+        let (ca, sa) = (angle_rad.cos(), angle_rad.sin());
+        let rot = |dx_pt: f32, dy_pt: f32| {
+            let px = cx_pt + dx_pt * ca - dy_pt * sa;
+            let py = cy_pt + dx_pt * sa + dy_pt * ca;
+            xf.page_to_screen(PagePoint::new(px, py))
+        };
+        let corners = [rot(-hw_pt, -hh_pt), rot(hw_pt, -hh_pt), rot(hw_pt, hh_pt), rot(-hw_pt, hh_pt)];
+        let mut pb = PathBuilder::new();
+        pb.move_to(corners[0].x, corners[0].y);
+        for c in &corners[1..] {
+            pb.line_to(c.x, c.y);
+        }
+        pb.close();
+        if let Some(path) = pb.finish() {
+            let mut sp = Paint::default();
+            sp.set_color(accent_dash);
+            sp.anti_alias = true;
+            let st = SkiaStroke {
+                width: 1.6,
+                dash: StrokeDash::new(vec![5.0, 3.0], 0.0),
+                ..Default::default()
+            };
+            pixmap.stroke_path(&path, &sp, &st, Transform::identity(), None);
+        }
+        let stem_offset = hh_pt + 24.0 / xf.scale.max(0.25);
+        let top_mid = rot(0.0, -hh_pt);
+        let handle_px = rot(0.0, -stem_offset);
+        draw_rotate_stem_and_handle(pixmap, top_mid, handle_px, accent, center_px);
+        let mut deg = angle_rad.to_degrees().rem_euclid(360.0);
+        if deg > 180.0 {
+            deg -= 360.0;
+        }
+        let label = format!("{:+.0}°", deg);
+        let bx = (handle_px.x + 16.0).min(pixmap.width() as f32 - 58.0).max(6.0);
+        let by = (handle_px.y - 10.0).max(6.0);
+        if let Some(badge_rect) = Rect::from_xywh(bx, by, 46.0, 20.0) {
+            let mut bg = Paint::default();
+            bg.set_color(Color::from_rgba8(28, 28, 32, 230));
+            pixmap.fill_rect(badge_rect, &bg, Transform::identity(), None);
+            crate::text_draw::draw_text_block(
+                pixmap,
+                bx + 4.0,
+                by + 3.0,
+                40.0,
+                &label,
+                minote_core::ColorRgba::WHITE,
+                11.0,
+            );
+        }
+        return;
+    }
+
     let p0 = xf.page_to_screen(PagePoint::new(sb[0], sb[1]));
     let p1 = xf.page_to_screen(PagePoint::new(sb[2], sb[3]));
     let x = p0.x.min(p1.x);
@@ -143,7 +204,7 @@ pub(crate) fn draw_selection_box(pixmap: &mut Pixmap, sb: [f32; 4], xf: &PageTra
         pb.push_rect(r);
         if let Some(path) = pb.finish() {
             let mut sp = Paint::default();
-            sp.set_color(Color::from_rgba8(211, 50, 64, 210));
+            sp.set_color(accent_dash);
             let st = SkiaStroke {
                 width: 1.5,
                 dash: StrokeDash::new(vec![5.0, 3.0], 0.0),
@@ -169,6 +230,111 @@ pub(crate) fn draw_selection_box(pixmap: &mut Pixmap, sb: [f32; 4], xf: &PageTra
                 pixmap.stroke_path(&path, &sp, &st, Transform::identity(), None);
             }
         }
+    }
+    let (handle_pt, flipped) = minote_engine::lasso_rotate_handle_pos(sb, xf.scale);
+    let handle_px = xf.page_to_screen(handle_pt);
+    let edge_mid = minote_core::ScreenPoint {
+        x: x + w * 0.5,
+        y: if flipped { y + h } else { y },
+    };
+    draw_rotate_stem_and_handle(
+        pixmap,
+        edge_mid,
+        handle_px,
+        accent,
+        minote_core::ScreenPoint {
+            x: x + w * 0.5,
+            y: y + h * 0.5,
+        },
+    );
+}
+
+fn draw_rotate_stem_and_handle(
+    pixmap: &mut Pixmap,
+    edge_mid: minote_core::ScreenPoint,
+    handle_px: minote_core::ScreenPoint,
+    accent: Color,
+    _box_center: minote_core::ScreenPoint,
+) {
+    let mut stem = PathBuilder::new();
+    stem.move_to(edge_mid.x, edge_mid.y);
+    stem.line_to(handle_px.x, handle_px.y);
+    if let Some(path) = stem.finish() {
+        let mut sp = Paint::default();
+        sp.set_color(accent);
+        sp.anti_alias = true;
+        pixmap.stroke_path(
+            &path,
+            &sp,
+            &SkiaStroke {
+                width: 1.4,
+                ..Default::default()
+            },
+            Transform::identity(),
+            None,
+        );
+    }
+
+    let r = 10.5_f32;
+    if let Some(circle) = Rect::from_xywh(handle_px.x - r, handle_px.y - r, r * 2.0, r * 2.0) {
+        let mut pb = PathBuilder::new();
+        pb.push_oval(circle);
+        if let Some(path) = pb.finish() {
+            let mut fill = Paint::default();
+            fill.set_color(Color::from_rgba8(255, 255, 255, 248));
+            fill.anti_alias = true;
+            pixmap.fill_path(&path, &fill, FillRule::Winding, Transform::identity(), None);
+
+            let mut border = Paint::default();
+            border.set_color(accent);
+            border.anti_alias = true;
+            pixmap.stroke_path(
+                &path,
+                &border,
+                &SkiaStroke {
+                    width: 1.5,
+                    ..Default::default()
+                },
+                Transform::identity(),
+                None,
+            );
+        }
+    }
+
+    // Draw circular rotate arrow icon inside the button
+    let ir = 5.0_f32;
+    let mut arc = PathBuilder::new();
+    for i in 0..=14 {
+        let a = -0.35 + (i as f32 / 14.0) * 4.6;
+        let ax = handle_px.x + ir * a.cos();
+        let ay = handle_px.y + ir * a.sin();
+        if i == 0 {
+            arc.move_to(ax, ay);
+        } else {
+            arc.line_to(ax, ay);
+        }
+    }
+    let tip_a = -0.35 + 4.6_f32;
+    let tx = handle_px.x + ir * tip_a.cos();
+    let ty = handle_px.y + ir * tip_a.sin();
+    arc.move_to(tx - 2.6, ty - 1.2);
+    arc.line_to(tx, ty);
+    arc.line_to(tx + 2.4, ty - 2.2);
+    if let Some(path) = arc.finish() {
+        let mut icon_p = Paint::default();
+        icon_p.set_color(accent);
+        icon_p.anti_alias = true;
+        pixmap.stroke_path(
+            &path,
+            &icon_p,
+            &SkiaStroke {
+                width: 1.5,
+                line_cap: tiny_skia::LineCap::Round,
+                ..Default::default()
+            },
+            Transform::identity(),
+            None,
+        );
     }
 }
 

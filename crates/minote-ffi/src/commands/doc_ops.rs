@@ -66,6 +66,7 @@ impl MiNoteEngineHandle {
             );
             self.tab_order.push(doc_id);
         }
+        self.reset_transient_selection();
         self.active_doc_id = Some(doc_id);
         self.dirty_canvas = true;
         self.request_visible_pdf_tiles();
@@ -108,6 +109,7 @@ impl MiNoteEngineHandle {
             self.page_cache.clear_all_including_frame();
             self.render_worker.clear_caches();
         }
+        self.reset_transient_selection();
         self.dirty_canvas = true;
     }
 

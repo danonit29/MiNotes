@@ -2,15 +2,17 @@
 
 use minote_core::{ColorRgba, ObjectId, PagePoint};
 use minote_engine::{
-    LassoState, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, Stroke, TextObject, normalized_rect,
-    point_hits_shape, scale_shapes_in_box, scale_strokes_anisotropic, scale_texts_in_box,
-    translate_shapes, translate_strokes, translate_texts,
+    LassoState, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, Stroke, TextObject,
+    lasso_rotate_handle_pos, normalized_rect, point_hits_shape, rotate_shapes_around,
+    rotate_texts_around, scale_rotate_strokes, scale_shapes_in_box, scale_strokes_anisotropic,
+    scale_texts_in_box, translate_shapes, translate_strokes, translate_texts,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LassoDragMode {
     Move,
     Resize,
+    Rotate,
 }
 
 /// A live lasso drag. `before_*` hold the whole page state for one atomic undo step.
@@ -18,6 +20,7 @@ pub(crate) struct ActiveLassoTransform {
     pub mode: LassoDragMode,
     pub page_index: usize,
     pub start_pt: PagePoint,
+    pub start_angle_rad: f32,
     pub initial_bounds: [f32; 4],
     pub before_strokes: Vec<Stroke>,
     pub before_shapes: Vec<ShapeObject>,
@@ -99,6 +102,7 @@ pub(crate) fn build_drag_shape(
         stroke_width_pt: stroke_width_pt.clamp(1.0, 8.0),
         fill_color: (fill_enabled && closed).then_some(ColorRgba::new(color.r, color.g, color.b, 56)),
         stroke_style,
+        ..Default::default()
     }
 }
 
@@ -116,36 +120,56 @@ pub(crate) fn eraser_hits_shape(pt: PagePoint, shape: &ShapeObject, radius: f32)
     point_hits_shape(pt, shape, radius)
 }
 
-/// Starts a move (inside the selection box) or resize (bottom-right handle) drag if `pt` hits the selection.
+/// Starts a move (inside box), resize (bottom-right handle), or rotate (top/bottom stem handle) drag.
 pub(crate) fn begin_lasso_transform(
     lasso: &LassoState,
     page: &Page,
     page_index: usize,
     pt: PagePoint,
+    xf_scale: f32,
 ) -> Option<ActiveLassoTransform> {
     if !lasso.has_selection() || lasso.page_index != Some(page_index) {
         return None;
     }
     let sb = lasso.selected_bounds?;
-    let on_handle = ((pt.x - sb[2]).powi(2) + (pt.y - sb[3]).powi(2)).sqrt() <= 12.0;
-    let inside = pt.x >= sb[0] - 6.0 && pt.x <= sb[2] + 6.0 && pt.y >= sb[1] - 6.0 && pt.y <= sb[3] + 6.0;
-    if !on_handle && !inside {
+    let hit_tol = 14.0 / xf_scale.max(0.25);
+    let (rot_pos, _) = lasso_rotate_handle_pos(sb, xf_scale);
+    let on_rotate = ((pt.x - rot_pos.x).powi(2) + (pt.y - rot_pos.y).powi(2)).sqrt() <= hit_tol;
+    let on_resize = ((pt.x - sb[2]).powi(2) + (pt.y - sb[3]).powi(2)).sqrt() <= hit_tol;
+    let pad = 6.0 / xf_scale.max(0.25);
+    let inside = pt.x >= sb[0] - pad && pt.x <= sb[2] + pad && pt.y >= sb[1] - pad && pt.y <= sb[3] + pad;
+    if !on_rotate && !on_resize && !inside {
         return None;
     }
+    let pivot = PagePoint::new((sb[0] + sb[2]) * 0.5, (sb[1] + sb[3]) * 0.5);
+    let mode = if on_rotate {
+        LassoDragMode::Rotate
+    } else if on_resize {
+        LassoDragMode::Resize
+    } else {
+        LassoDragMode::Move
+    };
     Some(ActiveLassoTransform {
-        mode: if on_handle {
-            LassoDragMode::Resize
-        } else {
-            LassoDragMode::Move
-        },
+        mode,
         page_index,
         start_pt: pt,
+        start_angle_rad: (pt.y - pivot.y).atan2(pt.x - pivot.x),
         initial_bounds: sb,
         before_strokes: page.strokes.clone(),
         before_shapes: page.shapes.clone(),
         before_texts: page.texts.clone(),
         changed: false,
     })
+}
+
+fn snap_rotation_angle(delta_rad: f32) -> f32 {
+    let deg = delta_rad.to_degrees();
+    let nearest_45 = (deg / 45.0).round() * 45.0;
+    if (deg - nearest_45).abs() <= 3.5 {
+        nearest_45.to_radians()
+    } else {
+        delta_rad
+    }
 }
 
 /// Re-applies the drag from the pristine `before_*` snapshot so repeated pointer moves never accumulate error.
@@ -161,18 +185,42 @@ pub(crate) fn apply_lasso_transform(
     let ib = tf.initial_bounds;
     match tf.mode {
         LassoDragMode::Move => {
+            lasso.preview_box = None;
             let (dx, dy) = (pt.x - tf.start_pt.x, pt.y - tf.start_pt.y);
             translate_strokes(&mut page.strokes, &lasso.selected_strokes, dx, dy);
             translate_shapes(&mut page.shapes, &lasso.selected_shapes, dx, dy);
             translate_texts(&mut page.texts, &lasso.selected_texts, dx, dy);
         }
         LassoDragMode::Resize => {
+            lasso.preview_box = None;
             let pivot = PagePoint::new(ib[0], ib[1]);
             let sx = ((pt.x - pivot.x) / (ib[2] - pivot.x).max(8.0)).clamp(0.2, 6.0);
             let sy = ((pt.y - pivot.y) / (ib[3] - pivot.y).max(8.0)).clamp(0.2, 6.0);
             scale_strokes_anisotropic(&mut page.strokes, &lasso.selected_strokes, pivot, sx, sy);
             scale_shapes_in_box(&mut page.shapes, &lasso.selected_shapes, pivot, sx, sy);
             scale_texts_in_box(&mut page.texts, &lasso.selected_texts, pivot, sx, sy);
+        }
+        LassoDragMode::Rotate => {
+            let pivot = PagePoint::new((ib[0] + ib[2]) * 0.5, (ib[1] + ib[3]) * 0.5);
+            let cur_ang = (pt.y - pivot.y).atan2(pt.x - pivot.x);
+            let mut delta = cur_ang - tf.start_angle_rad;
+            while delta > std::f32::consts::PI {
+                delta -= std::f32::consts::TAU;
+            }
+            while delta < -std::f32::consts::PI {
+                delta += std::f32::consts::TAU;
+            }
+            let snapped = snap_rotation_angle(delta);
+            scale_rotate_strokes(&mut page.strokes, &lasso.selected_strokes, pivot, 1.0, snapped);
+            rotate_shapes_around(&mut page.shapes, &lasso.selected_shapes, pivot, snapped);
+            rotate_texts_around(&mut page.texts, &lasso.selected_texts, pivot, snapped);
+            lasso.preview_box = Some([
+                pivot.x,
+                pivot.y,
+                ((ib[2] - ib[0]) * 0.5).max(4.0),
+                ((ib[3] - ib[1]) * 0.5).max(4.0),
+                snapped,
+            ]);
         }
     }
     page.rebuild_spatial_index();
@@ -292,7 +340,7 @@ mod tests {
         lasso.page_index = Some(0);
         lasso.recompute_bounds(&page.strokes, &page.shapes, &page.texts);
         let mut tf =
-            begin_lasso_transform(&lasso, &page, 0, PagePoint::new(150.0, 130.0)).expect("inside selection");
+            begin_lasso_transform(&lasso, &page, 0, PagePoint::new(150.0, 130.0), 1.0).expect("inside selection");
         assert_eq!(tf.mode, LassoDragMode::Move);
 
         apply_lasso_transform(&mut tf, &mut lasso, &mut page, PagePoint::new(170.0, 140.0));
@@ -300,10 +348,20 @@ mod tests {
         assert_eq!(page.shapes[0].rect_pt, [110.0, 120.0, 210.0, 180.0]);
 
         let handle =
-            begin_lasso_transform(&lasso, &page, 0, PagePoint::new(210.0, 180.0)).expect("handle hit");
+            begin_lasso_transform(&lasso, &page, 0, PagePoint::new(210.0, 180.0), 1.0).expect("handle hit");
         assert_eq!(handle.mode, LassoDragMode::Resize);
-        assert!(begin_lasso_transform(&lasso, &page, 0, PagePoint::new(600.0, 600.0)).is_none());
-        assert!(begin_lasso_transform(&lasso, &page, 1, PagePoint::new(150.0, 150.0)).is_none());
+
+        let (rot_pt, _) = lasso_rotate_handle_pos(lasso.selected_bounds.unwrap(), 1.0);
+        let mut rot_tf = begin_lasso_transform(&lasso, &page, 0, rot_pt, 1.0).expect("rotate handle hit");
+        assert_eq!(rot_tf.mode, LassoDragMode::Rotate);
+        // Drag 90 deg clockwise (top -> right of pivot)
+        let pivot_y = (lasso.selected_bounds.unwrap()[1] + lasso.selected_bounds.unwrap()[3]) * 0.5;
+        let pivot_x = (lasso.selected_bounds.unwrap()[0] + lasso.selected_bounds.unwrap()[2]) * 0.5;
+        apply_lasso_transform(&mut rot_tf, &mut lasso, &mut page, PagePoint::new(pivot_x + 40.0, pivot_y));
+        assert!((page.shapes[0].rotation_rad - std::f32::consts::FRAC_PI_2).abs() < 0.05);
+
+        assert!(begin_lasso_transform(&lasso, &page, 0, PagePoint::new(600.0, 600.0), 1.0).is_none());
+        assert!(begin_lasso_transform(&lasso, &page, 1, PagePoint::new(150.0, 150.0), 1.0).is_none());
 
         let (_, shapes, _) = content_without_selection(&lasso, &page);
         assert!(shapes.is_empty());

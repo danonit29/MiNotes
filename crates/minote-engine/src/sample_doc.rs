@@ -33,6 +33,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 0.0,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(249, 220, 226, 210)),
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -41,6 +42,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(24, 24, 28),
         font_size_pt: 21.0,
         bold: true,
+        ..Default::default()
     });
 
     // Center column divider line
@@ -52,6 +54,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 1.0,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: None,
+        ..Default::default()
     });
 
     // Left column: Section 1 highlight + heading
@@ -63,6 +66,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 0.0,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(212, 229, 252, 215)),
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -71,6 +75,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(26, 62, 138),
         font_size_pt: 14.5,
         bold: true,
+        ..Default::default()
     });
 
     // Definition box
@@ -82,6 +87,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 1.2,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(253, 240, 243, 195)),
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -90,6 +96,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(208, 45, 58),
         font_size_pt: 13.0,
         bold: true,
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -98,6 +105,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(28, 30, 36),
         font_size_pt: 12.5,
         bold: false,
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -106,6 +114,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(28, 30, 36),
         font_size_pt: 12.5,
         bold: false,
+        ..Default::default()
     });
 
     // Example & Solution
@@ -117,6 +126,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 0.0,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(212, 229, 252, 215)),
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -125,6 +135,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(26, 62, 138),
         font_size_pt: 13.0,
         bold: true,
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -133,6 +144,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(211, 50, 64),
         font_size_pt: 13.0,
         bold: true,
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -141,6 +153,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(28, 30, 36),
         font_size_pt: 11.2,
         bold: false,
+        ..Default::default()
     });
     page.shapes.push(ShapeObject {
         id: ObjectId::new(),
@@ -150,6 +163,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 0.0,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(249, 216, 222, 220)),
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -158,6 +172,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(28, 30, 36),
         font_size_pt: 14.0,
         bold: true,
+        ..Default::default()
     });
 
     // Right column: Section 2 Continuity
@@ -169,6 +184,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 0.0,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(212, 229, 252, 215)),
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -177,6 +193,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(26, 62, 138),
         font_size_pt: 14.5,
         bold: true,
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -185,6 +202,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(28, 30, 36),
         font_size_pt: 12.5,
         bold: false,
+        ..Default::default()
     });
     page.shapes.push(ShapeObject {
         id: ObjectId::new(),
@@ -194,6 +212,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 0.0,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(254, 243, 199, 220)),
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -202,6 +221,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(28, 30, 36),
         font_size_pt: 13.0,
         bold: true,
+        ..Default::default()
     });
 
     // Right column: Section 3 Graph of a function
@@ -213,6 +233,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 0.0,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(212, 229, 252, 215)),
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -221,6 +242,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(26, 62, 138),
         font_size_pt: 14.5,
         bold: true,
+        ..Default::default()
     });
 
     // Coordinate axes with arrowheads
@@ -232,6 +254,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 1.5,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: None,
+        ..Default::default()
     });
     page.shapes.push(ShapeObject {
         id: ObjectId::new(),
@@ -241,6 +264,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 1.5,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: None,
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -249,6 +273,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(28, 30, 36),
         font_size_pt: 12.5,
         bold: true,
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -257,6 +282,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(28, 30, 36),
         font_size_pt: 12.5,
         bold: true,
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -265,6 +291,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(48, 50, 58),
         font_size_pt: 10.5,
         bold: false,
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -273,6 +300,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(48, 50, 58),
         font_size_pt: 10.5,
         bold: false,
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -281,6 +309,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(48, 50, 58),
         font_size_pt: 10.5,
         bold: false,
+        ..Default::default()
     });
 
     // Label callout y = x^3 - 3x
@@ -292,6 +321,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 1.2,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(253, 240, 243, 220)),
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -300,6 +330,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::CRIMSON,
         font_size_pt: 12.0,
         bold: true,
+        ..Default::default()
     });
     page.shapes.push(ShapeObject {
         id: ObjectId::new(),
@@ -309,6 +340,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 1.2,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: None,
+        ..Default::default()
     });
 
     // Red intercept dots
@@ -321,6 +353,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
             stroke_width_pt: 1.0,
             stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::CRIMSON),
+        ..Default::default()
         });
     }
 
@@ -358,6 +391,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         stroke_width_pt: 1.2,
         stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(253, 240, 243, 195)),
+        ..Default::default()
     });
     page.texts.push(TextObject {
         id: ObjectId::new(),
@@ -366,6 +400,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(28, 30, 36),
         font_size_pt: 11.5,
         bold: false,
+        ..Default::default()
     });
 
     page.rebuild_spatial_index();
@@ -378,6 +413,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(26, 62, 138),
         font_size_pt: 16.0,
         bold: true,
+        ..Default::default()
     });
 
     let mut page3 = Page::new_paper(PaperSize::A4Landscape, PaperTemplate::Grid, PaperColor::PureWhite);
@@ -388,6 +424,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::rgb(26, 62, 138),
         font_size_pt: 16.0,
         bold: true,
+        ..Default::default()
     });
 
     let mut page4 = Page::new_paper(PaperSize::A4Landscape, PaperTemplate::Ruled, PaperColor::PureWhite);
@@ -398,6 +435,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         color: ColorRgba::CRIMSON,
         font_size_pt: 16.0,
         bold: true,
+        ..Default::default()
     });
 
     let page5 = Page::new_paper(PaperSize::A4Landscape, PaperTemplate::Grid, PaperColor::PureWhite);

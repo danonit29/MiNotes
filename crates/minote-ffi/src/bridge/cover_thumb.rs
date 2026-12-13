@@ -46,6 +46,7 @@ pub(crate) fn write_cover_thumbnail(
                     color: ColorRgba::rgb(28, 30, 36),
                     font_size_pt: 14.0,
                     bold: false,
+                    ..Default::default()
                 });
             }
             &text_preview_doc
@@ -194,6 +195,7 @@ pub(crate) fn spawn_cover_thumbnail_update(
                             color: ColorRgba::rgb(28, 30, 36),
                             font_size_pt: 14.0,
                             bold: false,
+                            ..Default::default()
                         });
                     }
                     &text_preview_doc

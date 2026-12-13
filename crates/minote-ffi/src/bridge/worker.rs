@@ -22,6 +22,7 @@ pub(crate) struct RenderJob {
     pub dpi_scale: f32,
     pub pdf_epoch: u64,
     pub live_shape: Option<(usize, ShapeObject)>,
+    pub editing_text_id: Option<minote_core::ObjectId>,
 }
 
 pub(crate) struct RenderedFrameResult {
@@ -124,6 +125,7 @@ impl FrameRenderWorker {
                         dpi_scale: job.dpi_scale,
                         pdf_epoch: job.pdf_epoch,
                         live_shape: job.live_shape.clone(),
+                        editing_text_id: job.editing_text_id,
                     };
                     let (width, height) =
                         render_canvas_cached_into(&mut input, &mut page_cache, &mut out_rgba, true);

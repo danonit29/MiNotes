@@ -2,6 +2,7 @@
 
 mod doc_ops;
 mod export_ops;
+mod text_ops;
 
 use minote_core::{
     ColorRgba, DocId, FolderId, ObjectId, PageId, PaperColor, PaperSize, PaperTemplate,
@@ -9,7 +10,7 @@ use minote_core::{
 };
 use minote_engine::{
     DocumentKind, FolderItem, LibraryFilter, Page, PageBackground, PageLayoutMode, ShapeKind,
-    ShapeStrokeStyle, TextObject, ZoomFit,
+    ShapeStrokeStyle, ZoomFit,
 };
 use minote_pdf::{PdfBackend, ReadingPreset};
 use minote_storage::DocumentCommand;
@@ -477,33 +478,97 @@ impl MiNoteEngineHandle {
                 font_size_pt,
                 bold,
             } => {
-                let trimmed = text.trim();
-                if trimmed.is_empty() {
-                    return;
-                }
-                if let Some(id) = self.active_doc_id
-                    && let Some(s) = self.sessions.get_mut(&id)
-                    && let Some((page_idx, page_pt)) =
-                        s.viewport.hit_test_page(&s.doc.pages, ScreenPoint { x, y })
-                {
-                    let jp = self.workspace.journal_path(id);
-                    s.history.execute(
-                        DocumentCommand::AddText {
-                            page_index: page_idx,
-                            text: TextObject {
-                                id: ObjectId::new(),
-                                rect_pt: [page_pt.x, page_pt.y, page_pt.x + 260.0, page_pt.y + 80.0],
-                                text: trimmed.to_string(),
-                                color: PALETTE[self.active_color_index],
-                                font_size_pt: font_size_pt.unwrap_or(14.0).clamp(8.0, 72.0),
-                                bold: bold.unwrap_or(false),
-                            },
-                        },
-                        &mut s.doc,
-                        Some(&jp),
-                    );
-                    self.dirty_canvas = true;
-                }
+                self.add_quick_text_at(x, y, text, font_size_pt, bold);
+            }
+            EngineCommand::OpenTextAt {
+                x,
+                y,
+                only_existing,
+            } => {
+                self.open_text_at(x, y, only_existing);
+            }
+            EngineCommand::SetEditingTextBounds {
+                page_index,
+                id,
+                rect_pt,
+            } => {
+                self.set_editing_text_bounds(page_index, &id, rect_pt);
+            }
+            EngineCommand::CommitTextObject {
+                page_index,
+                id,
+                rect_pt,
+                text,
+                color_rgba,
+                font_size_pt,
+                bold,
+                italic,
+                align,
+                font_family,
+                bg_color,
+                border_color,
+                bullet_list,
+                rotation_rad,
+            } => {
+                self.commit_text_object(
+                    text_ops::TextUpsertArgs {
+                        page_index,
+                        id,
+                        rect_pt,
+                        text,
+                        color_rgba,
+                        font_size_pt,
+                        bold,
+                        italic,
+                        align,
+                        font_family,
+                        bg_color,
+                        border_color,
+                        bullet_list,
+                        rotation_rad,
+                    },
+                    true,
+                );
+            }
+            EngineCommand::DuplicateTextObject {
+                page_index,
+                id,
+                rect_pt,
+                text,
+                color_rgba,
+                font_size_pt,
+                bold,
+                italic,
+                align,
+                font_family,
+                bg_color,
+                border_color,
+                bullet_list,
+                rotation_rad,
+            } => {
+                self.duplicate_text_object(text_ops::TextUpsertArgs {
+                    page_index,
+                    id,
+                    rect_pt,
+                    text,
+                    color_rgba,
+                    font_size_pt,
+                    bold,
+                    italic,
+                    align,
+                    font_family,
+                    bg_color,
+                    border_color,
+                    bullet_list,
+                    rotation_rad,
+                });
+            }
+            EngineCommand::DeleteTextObject { page_index, id } => {
+                self.delete_text_object(page_index, &id);
+            }
+            EngineCommand::CancelEditingText => {
+                self.editing_text = None;
+                self.dirty_canvas = true;
             }
             EngineCommand::UpdateTextDocBody { body } => {
                 if let Some(id) = self.active_doc_id
@@ -599,6 +664,7 @@ impl MiNoteEngineHandle {
                             stroke_width_pt: self.stroke_width_pt.clamp(1.0, 4.0),
                             fill_color: None,
                             stroke_style: self.active_shape_style,
+                            ..Default::default()
                         };
                         let jp = self.workspace.journal_path(id);
                         s.history.execute(

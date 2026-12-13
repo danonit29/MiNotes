@@ -17,6 +17,7 @@ impl MiNoteEngineHandle {
         self.lasso.clear();
         self.lasso_transform = None;
         self.shape_drag = None;
+        self.editing_text = None;
     }
 
     pub(crate) fn current_live_shape(&self) -> Option<(usize, ShapeObject)> {
@@ -72,8 +73,9 @@ impl MiNoteEngineHandle {
         self.dirty_canvas = true;
     }
 
-    /// Commits a finished lasso move / resize drag into history as a single undo step.
+    /// Commits a finished lasso move / resize / rotate drag into history as a single undo step.
     pub(crate) fn commit_lasso_transform(&mut self) {
+        self.lasso.preview_box = None;
         let Some(tf) = self.lasso_transform.take() else {
             return;
         };
@@ -206,7 +208,7 @@ impl MiNoteEngineHandle {
             return true;
         }
 
-        // O(1) coordinate mapping during active stroke drag (PointerMove)
+        // O(1) coordinate mapping during active stroke / lasso transform drag (PointerMove)
         let mapped = if kind_code == 1
             && let Some((cached_idx, xf)) = self.active_pen_xform
         {
@@ -219,6 +221,18 @@ impl MiNoteEngineHandle {
                 self.active_pen_xform = Some((idx, xf));
             }
             Some((idx, pt))
+        } else if kind_code == 0
+            && effective_tool == ToolKind::Lasso
+            && self.lasso.has_selection()
+            && let Some(sel_page) = self.lasso.page_index
+            && let Some(placed) = session
+                .viewport
+                .visible_pages(&session.doc.pages)
+                .into_iter()
+                .find(|p| p.page_index == sel_page)
+        {
+            self.active_pen_xform = Some((sel_page, placed.xform));
+            Some((sel_page, placed.xform.screen_to_page(sample.pos)))
         } else {
             None
         };
@@ -418,11 +432,14 @@ impl MiNoteEngineHandle {
             },
             ToolKind::Lasso => match kind_code {
                 0 => {
+                    let xf_scale = self
+                        .active_pen_xform
+                        .map_or(1.0, |(_, xf)| xf.scale);
                     let started = session
                         .doc
                         .pages
                         .get(page_idx)
-                        .and_then(|page| begin_lasso_transform(&self.lasso, page, page_idx, page_pt));
+                        .and_then(|page| begin_lasso_transform(&self.lasso, page, page_idx, page_pt, xf_scale));
                     if let Some(tf) = started {
                         self.lasso_transform = Some(tf);
                     } else {

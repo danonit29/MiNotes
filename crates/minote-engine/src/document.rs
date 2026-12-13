@@ -79,6 +79,40 @@ pub struct ShapeObject {
     pub fill_color: Option<ColorRgba>,
     #[serde(default)]
     pub stroke_style: ShapeStrokeStyle,
+    #[serde(default)]
+    pub rotation_rad: f32,
+}
+
+impl Default for ShapeObject {
+    fn default() -> Self {
+        Self {
+            id: ObjectId::new(),
+            kind: ShapeKind::Rectangle,
+            rect_pt: [0.0, 0.0, 0.0, 0.0],
+            color: ColorRgba::BLACK,
+            stroke_width_pt: 2.0,
+            fill_color: None,
+            stroke_style: ShapeStrokeStyle::Solid,
+            rotation_rad: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TextFontFamily {
+    #[default]
+    Sans,
+    Handwriting,
+    Serif,
+    Mono,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -89,6 +123,40 @@ pub struct TextObject {
     pub color: ColorRgba,
     pub font_size_pt: f32,
     pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub align: TextAlign,
+    #[serde(default)]
+    pub font_family: TextFontFamily,
+    #[serde(default)]
+    pub bg_color: Option<ColorRgba>,
+    #[serde(default)]
+    pub border_color: Option<ColorRgba>,
+    #[serde(default)]
+    pub bullet_list: bool,
+    #[serde(default)]
+    pub rotation_rad: f32,
+}
+
+impl Default for TextObject {
+    fn default() -> Self {
+        Self {
+            id: ObjectId::new(),
+            rect_pt: [0.0, 0.0, 260.0, 44.0],
+            text: String::new(),
+            color: ColorRgba::BLACK,
+            font_size_pt: 16.0,
+            bold: false,
+            italic: false,
+            align: TextAlign::Left,
+            font_family: TextFontFamily::Sans,
+            bg_color: None,
+            border_color: None,
+            bullet_list: false,
+            rotation_rad: 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

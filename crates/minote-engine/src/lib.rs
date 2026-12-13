@@ -14,7 +14,7 @@ pub use brush::{
 };
 pub use document::{
     DocumentKind, ImageObject, NoteDocument, Page, PageBackground, ShapeKind, ShapeObject,
-    ShapeStrokeStyle, TapeObject, TextObject,
+    ShapeStrokeStyle, TapeObject, TextAlign, TextFontFamily, TextObject,
 };
 pub use ink::{
     LaserTrailPoint, LiveStrokeState, OneEuroFilter, Stroke, StrokeBuilder, StrokePoint, catmull_rom_resample,
@@ -24,9 +24,10 @@ pub use library::{DocumentSummary, FolderItem, LibraryFilter};
 pub use ruler::RulerState;
 pub use sample_doc::create_sample_calculus_notebook;
 pub use selection::{
-    LassoState, StrokeSpatialIndex, erase_partial_stroke, normalized_rect, point_hits_shape,
-    scale_shapes_in_box, scale_strokes_anisotropic, scale_texts_in_box, translate_shapes, translate_strokes,
-    translate_texts,
+    LassoState, StrokeSpatialIndex, erase_partial_stroke, lasso_rotate_handle_pos, normalized_rect,
+    point_hits_shape, point_hits_text, rotate_shapes_around, rotate_texts_around,
+    scale_shapes_in_box, scale_strokes_anisotropic, scale_rotate_strokes, scale_texts_in_box,
+    translate_shapes, translate_strokes, translate_texts,
 };
 pub use smart_shape::recognize_smart_shape;
 pub use smart_stroke::SmartStrokeMode;

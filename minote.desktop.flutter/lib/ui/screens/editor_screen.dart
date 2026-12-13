@@ -12,6 +12,7 @@ import '../dialogs/settings_dialog.dart';
 import '../widgets/contextual_pills.dart';
 import '../widgets/lucide_icons.dart';
 import '../widgets/shapes_floating_pill.dart';
+import '../widgets/text_box_overlay.dart';
 import '../widgets/window_chrome.dart';
 
 part 'editor/editor_painters.dart';
@@ -30,10 +31,10 @@ class EditorScreen extends StatefulWidget {
 class _EditorScreenState extends State<EditorScreen> {
   final TextEditingController _pdfSearchCtrl = TextEditingController();
   final TextEditingController _textDocCtrl = TextEditingController();
-  final TextEditingController _inlineTextCtrl = TextEditingController();
   final GlobalKey _canvasViewportKey = GlobalKey();
   final LayerLink _moreLink = LayerLink();
-  Offset? _inlineTextPos;
+  DateTime? _lastCanvasTapAt;
+  Offset? _lastCanvasTapPos;
   String? _syncedTextDocId;
   bool _showMoreTools = false;
   bool _showColorFlyout = false;
@@ -46,7 +47,6 @@ class _EditorScreenState extends State<EditorScreen> {
     widget.controller.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
     _pdfSearchCtrl.dispose();
     _textDocCtrl.dispose();
-    _inlineTextCtrl.dispose();
     super.dispose();
   }
 
@@ -59,7 +59,7 @@ class _EditorScreenState extends State<EditorScreen> {
         c.activeTool == 'text' ||
         _showMoreTools ||
         _showColorFlyout ||
-        _inlineTextPos != null ||
+        c.editingText != null ||
         _settingsModalOpen) {
       c.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
       return;
@@ -156,7 +156,6 @@ class _EditorScreenState extends State<EditorScreen> {
                             setState(() {
                               _showMoreTools = false;
                               _showColorFlyout = false;
-                              _inlineTextPos = null;
                             });
                             c.toggleReadOnly();
                           },
@@ -248,14 +247,10 @@ class _EditorScreenState extends State<EditorScreen> {
                                 size: 38,
                                 iconSize: 22,
                                 active: c.activeTool == 'text',
-                                tooltip: 'Text Tool (Click again to toggle sub-bar)',
+                                tooltip: 'Text Tool',
                                 onTap: () {
-                                  if (c.activeTool == 'text') {
-                                    c.toggleSubBarCollapsed();
-                                  } else {
-                                    c.setSubBarCollapsed(false);
-                                    c.dispatch({'cmd': 'select_tool', 'tool': 'text'});
-                                  }
+                                  c.commitEditingText();
+                                  c.dispatch({'cmd': 'select_tool', 'tool': 'text'});
                                 },
                               ),
                               const SizedBox(width: 4),
@@ -679,12 +674,26 @@ class _EditorScreenState extends State<EditorScreen> {
                       _showColorFlyout = false;
                     });
                   }
+                  final hadEditingText = c.editingText != null;
+                  if (hadEditingText) {
+                    c.commitEditingText();
+                  }
                   if (!c.readOnly && c.activeTool == 'text') {
-                    setState(() {
-                      _inlineTextPos = e.localPosition;
-                      _inlineTextCtrl.clear();
-                    });
+                    c.openTextAt(e.localPosition);
                     return;
+                  }
+                  if (!hadEditingText && !c.readOnly && (c.activeTool == 'hand' || c.activeTool == 'lasso')) {
+                    final now = DateTime.now();
+                    final isDblTap = _lastCanvasTapAt != null &&
+                        _lastCanvasTapPos != null &&
+                        now.difference(_lastCanvasTapAt!).inMilliseconds <= 320 &&
+                        (e.localPosition - _lastCanvasTapPos!).distance <= 14.0;
+                    _lastCanvasTapAt = now;
+                    _lastCanvasTapPos = e.localPosition;
+                    if (isDblTap) {
+                      c.openTextAt(e.localPosition, onlyExisting: true);
+                      if (c.editingText != null) return;
+                    }
                   }
                   c.handlePointer(0, e);
                 },
@@ -748,65 +757,17 @@ class _EditorScreenState extends State<EditorScreen> {
               ),
             ),
 
-            // Hybrid Native IME Text Input Overlay when using Text Tool
-            if (_inlineTextPos != null)
-              Positioned(
-                left: (_inlineTextPos!.dx).clamp(12, constraints.maxWidth - 280),
-                top: (_inlineTextPos!.dy).clamp(12, constraints.maxHeight - 56),
-                child: Container(
-                  width: 268,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: t.accent, width: 2),
-                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 12)],
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _inlineTextCtrl,
-                          autofocus: true,
-                          style: const TextStyle(color: Color(0xFF161618), fontSize: 13),
-                          decoration: const InputDecoration(
-                            hintText: 'Type text (IME)...',
-                            isDense: true,
-                            border: InputBorder.none,
-                          ),
-                          onSubmitted: _commitInlineText,
-                        ),
-                      ),
-                      IconButton(
-                        icon: Icon(Icons.check_rounded, size: 18, color: t.accent),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                        onPressed: () => _commitInlineText(_inlineTextCtrl.text),
-                      ),
-                    ],
-                  ),
-                ),
+            // Contextual Interactive Text Box + Floating Style Pill
+            if (!c.readOnly)
+              TextBoxOverlay(
+                controller: c,
+                tokens: t,
+                viewportSize: Size(cw, ch),
               ),
           ],
         );
       },
     );
-  }
-
-  void _commitInlineText(String value) {
-    final pos = _inlineTextPos;
-    setState(() => _inlineTextPos = null);
-    if (pos != null && value.trim().isNotEmpty) {
-      final c = widget.controller;
-      c.dispatch({
-        'cmd': 'add_text_at',
-        'x': pos.dx,
-        'y': pos.dy,
-        'text': value,
-        'font_size_pt': c.textFontSizePt,
-        'bold': c.textBold,
-      });
-    }
   }
 
   Widget _buildContextualPill(MiNoteController c, MiNoteTokens t) {
@@ -819,9 +780,6 @@ class _EditorScreenState extends State<EditorScreen> {
     }
     if (c.activeTool == 'partial_eraser' || c.activeTool == 'whole_eraser') {
       return EraserFloatingPill(controller: c, tokens: t);
-    }
-    if (c.activeTool == 'text') {
-      return TextFloatingPill(controller: c, tokens: t);
     }
     if (c.activeTool == 'shape') {
       return ShapesFloatingPill(

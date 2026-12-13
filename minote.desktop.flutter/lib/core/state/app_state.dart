@@ -40,6 +40,7 @@ class MiNoteController extends ChangeNotifier {
   final UiChannel canvasNotifier = UiChannel();
   final UiChannel overlayNotifier = UiChannel();
   final UiChannel thumbsNotifier = UiChannel();
+  final UiChannel textEditorNotifier = UiChannel();
 
   // Engine Snapshot Fields
   bool isDark = true;
@@ -106,8 +107,7 @@ class MiNoteController extends ChangeNotifier {
   bool focusMode = false;
   bool readOnly = false;
   bool subBarCollapsed = false;
-  double textFontSizePt = 16.0;
-  bool textBold = false;
+  EditingTextModel? editingText;
   String libraryStatus = 'loading';
   String? libraryError;
 
@@ -288,6 +288,9 @@ class MiNoteController extends ChangeNotifier {
     livePenTiltX = (s['live_pen_tilt_x'] as num?)?.toDouble() ?? 0.0;
     livePenTiltY = (s['live_pen_tilt_y'] as num?)?.toDouble() ?? 0.0;
     livePenHover = s['live_pen_hover'] as bool? ?? false;
+    final rawEdit = s['editing_text'];
+    editingText = rawEdit is Map<String, dynamic> ? EditingTextModel.fromJson(rawEdit) : null;
+    textEditorNotifier.emit();
     statusMessage = s['status_message'] as String? ?? 'Ready';
 
     libraryStatus = documents.isEmpty ? 'empty' : 'success';
@@ -347,6 +350,13 @@ class MiNoteController extends ChangeNotifier {
     livePenTiltX = (h['live_pen_tilt_x'] as num?)?.toDouble() ?? livePenTiltX;
     livePenTiltY = (h['live_pen_tilt_y'] as num?)?.toDouble() ?? livePenTiltY;
     livePenHover = h['live_pen_hover'] as bool? ?? livePenHover;
+    final rawEditRect = h['editing_text_rect'];
+    if (editingText != null && rawEditRect is List && rawEditRect.length >= 5) {
+      editingText = editingText!.copyWith(
+        screenRect: rawEditRect.map((e) => (e as num).toDouble()).toList(),
+      );
+      textEditorNotifier.emit();
+    }
 
     if (prevUndo != canUndo ||
         prevRedo != canRedo ||
@@ -387,6 +397,7 @@ class MiNoteController extends ChangeNotifier {
   void toggleReadOnly() {
     readOnly = !readOnly;
     if (readOnly) {
+      commitEditingText();
       _holdSnapTimer?.cancel();
       _activePointerId = null;
       _readOnlyPanPos = null;
@@ -410,14 +421,85 @@ class MiNoteController extends ChangeNotifier {
     hudNotifier.emit();
   }
 
-  void setTextFontSize(double pt) {
-    textFontSizePt = pt.clamp(10.0, 48.0);
-    hudNotifier.emit();
+  void openTextAt(Offset localPos, {bool onlyExisting = false}) {
+    if (readOnly || !inEditor || activeIsTextDoc) return;
+    dispatch({
+      'cmd': 'open_text_at',
+      'x': localPos.dx,
+      'y': localPos.dy,
+      'only_existing': onlyExisting,
+    });
   }
 
-  void toggleTextBold() {
-    textBold = !textBold;
-    hudNotifier.emit();
+  void updateEditingTextLocal(EditingTextModel next, {bool syncBounds = false}) {
+    editingText = next;
+    textEditorNotifier.emit();
+    if (syncBounds) {
+      _ffi.dispatch({
+        'cmd': 'set_editing_text_bounds',
+        'page_index': next.pageIndex,
+        'id': next.id,
+        'rect_pt': next.rectPt,
+      });
+    }
+  }
+
+  static List<int> _rgbaList(Color c) => [
+        (c.r * 255).round().clamp(0, 255),
+        (c.g * 255).round().clamp(0, 255),
+        (c.b * 255).round().clamp(0, 255),
+        (c.a * 255).round().clamp(0, 255),
+      ];
+
+  Map<String, dynamic> _textPayload(String cmd, EditingTextModel e) => {
+        'cmd': cmd,
+        'page_index': e.pageIndex,
+        'id': e.id,
+        'rect_pt': e.rectPt,
+        'text': e.text,
+        'color_rgba': _rgbaList(e.color),
+        'font_size_pt': e.fontSizePt,
+        'bold': e.bold,
+        'italic': e.italic,
+        'align': e.align,
+        'font_family': e.fontFamily,
+        'bg_color': e.bgColor == null ? null : _rgbaList(e.bgColor!),
+        'border_color': e.borderColor == null ? null : _rgbaList(e.borderColor!),
+        'bullet_list': e.bulletList,
+        'rotation_rad': e.rotationRad,
+      };
+
+  void commitEditingText() {
+    final e = editingText;
+    if (e == null) return;
+    editingText = null;
+    textEditorNotifier.emit();
+    dispatch(_textPayload('commit_text_object', e));
+  }
+
+  void duplicateEditingText() {
+    final e = editingText;
+    if (e == null) return;
+    dispatch(_textPayload('duplicate_text_object', e));
+  }
+
+  void deleteEditingText() {
+    final e = editingText;
+    if (e == null) return;
+    editingText = null;
+    textEditorNotifier.emit();
+    dispatch({
+      'cmd': 'delete_text_object',
+      'page_index': e.pageIndex,
+      'id': e.id,
+    });
+  }
+
+  void cancelEditingText() {
+    if (editingText == null) return;
+    editingText = null;
+    textEditorNotifier.emit();
+    dispatch({'cmd': 'cancel_editing_text'});
   }
 
   double _lastDpiScale = 1.0;
@@ -621,6 +703,7 @@ class MiNoteController extends ChangeNotifier {
     canvasNotifier.dispose();
     overlayNotifier.dispose();
     thumbsNotifier.dispose();
+    textEditorNotifier.dispose();
     _ffi.dispose();
     super.dispose();
   }

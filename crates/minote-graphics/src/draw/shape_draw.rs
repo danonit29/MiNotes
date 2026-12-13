@@ -5,16 +5,17 @@ use tiny_skia::{
     StrokeDash, Transform,
 };
 
-use minote_core::{ColorRgba, PagePoint, PageTransform};
+use minote_core::{ColorRgba, ObjectId, PagePoint, PageTransform};
 use minote_engine::{LassoState, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, TapeObject};
 
 use super::overlay_draw::draw_object_highlight;
-use crate::text_draw::draw_text_block;
+use crate::text_draw::{TextRenderStyle, draw_styled_text_block, draw_text_block};
 pub(crate) fn draw_page_objects(
     pixmap: &mut Pixmap,
     page: &Page,
     xf: &PageTransform,
     lasso: &LassoState,
+    editing_text_id: Option<ObjectId>,
 ) {
     for shape in &page.shapes {
         if lasso.selected_shapes.contains(&shape.id) {
@@ -23,13 +24,28 @@ pub(crate) fn draw_page_objects(
         draw_shape_object(pixmap, shape, xf);
     }
     for text in &page.texts {
+        if editing_text_id == Some(text.id) {
+            continue;
+        }
         if lasso.selected_texts.contains(&text.id) {
             draw_object_highlight(pixmap, text.rect_pt, xf);
         }
         let s0 = xf.page_to_screen(PagePoint::new(text.rect_pt[0], text.rect_pt[1]));
         let s1 = xf.page_to_screen(PagePoint::new(text.rect_pt[2], text.rect_pt[3]));
         let w = (s1.x - s0.x).abs().max(40.0);
-        draw_text_block(
+        let h = (s1.y - s0.y).abs().max(24.0);
+        let style = TextRenderStyle {
+            font_family: text.font_family,
+            bold: text.bold,
+            italic: text.italic,
+            align: text.align,
+            bg_color: text.bg_color,
+            border_color: text.border_color,
+            bullet_list: text.bullet_list,
+            rotation_rad: text.rotation_rad,
+            box_h_px: h,
+        };
+        draw_styled_text_block(
             pixmap,
             s0.x.min(s1.x),
             s0.y.min(s1.y),
@@ -37,6 +53,7 @@ pub(crate) fn draw_page_objects(
             &text.text,
             text.color,
             text.font_size_pt * xf.scale,
+            &style,
         );
     }
     for tape in &page.tapes {
@@ -225,11 +242,16 @@ pub(crate) fn draw_shape_object(pixmap: &mut Pixmap, shape: &ShapeObject, xf: &P
     let Some(path) = pb.finish() else {
         return;
     };
+    let rot_xf = if shape.rotation_rad.abs() > 1e-4 {
+        Transform::from_rotate_at(shape.rotation_rad.to_degrees(), (p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5)
+    } else {
+        Transform::identity()
+    };
     if let Some(fc) = shape.fill_color {
         let mut fp = Paint::default();
         fp.set_color(Color::from_rgba8(fc.r, fc.g, fc.b, fc.a));
         fp.anti_alias = true;
-        pixmap.fill_path(&path, &fp, FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(&path, &fp, FillRule::Winding, rot_xf, None);
     }
     if shape.stroke_width_pt > 0.0 {
         let mut sp = Paint::default();
@@ -253,7 +275,7 @@ pub(crate) fn draw_shape_object(pixmap: &mut Pixmap, shape: &ShapeObject, xf: &P
             dash,
             ..Default::default()
         };
-        pixmap.stroke_path(&path, &sp, &st, Transform::identity(), None);
+        pixmap.stroke_path(&path, &sp, &st, rot_xf, None);
     }
 }
 
@@ -328,6 +350,7 @@ mod tests {
             fill_color: Some(ColorRgba::new(30, 60, 200, 64)),
             stroke_width_pt: 2.0,
             stroke_style: ShapeStrokeStyle::Solid,
+            ..Default::default()
         };
         draw_shape_object(&mut pixmap, &shape, &xf);
     }

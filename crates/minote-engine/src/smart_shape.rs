@@ -45,6 +45,7 @@ pub fn recognize_smart_shape(stroke: &Stroke) -> Option<ShapeObject> {
             stroke_width_pt: stroke.base_width_pt,
             fill_color: None,
             stroke_style: crate::document::ShapeStrokeStyle::Solid,
+            ..Default::default()
         });
     }
 
@@ -85,6 +86,7 @@ pub fn recognize_smart_shape(stroke: &Stroke) -> Option<ShapeObject> {
         stroke_width_pt: stroke.base_width_pt,
         fill_color: Some(ColorRgba::new(stroke.color.r, stroke.color.g, stroke.color.b, 24)),
         stroke_style: crate::document::ShapeStrokeStyle::Solid,
+        ..Default::default()
     })
 }
 

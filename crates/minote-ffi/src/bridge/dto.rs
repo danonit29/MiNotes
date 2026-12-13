@@ -70,6 +70,29 @@ pub(crate) struct SearchHitDto {
 }
 
 #[derive(Serialize)]
+pub(crate) struct EditingTextDto {
+    pub id: String,
+    pub page_index: usize,
+    pub rect_pt: [f32; 4],
+    pub screen_rect: [f32; 5],
+    pub is_new: bool,
+    pub text: String,
+    pub color_r: u8,
+    pub color_g: u8,
+    pub color_b: u8,
+    pub color_a: u8,
+    pub font_size_pt: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub align: String,
+    pub font_family: String,
+    pub bg_color: Option<[u8; 4]>,
+    pub border_color: Option<[u8; 4]>,
+    pub bullet_list: bool,
+    pub rotation_rad: f32,
+}
+
+#[derive(Serialize)]
 pub(crate) struct StateSnapshotDto {
     pub theme_mode: String,
     pub is_dark: bool,
@@ -117,6 +140,7 @@ pub(crate) struct StateSnapshotDto {
     pub live_pen_tilt_x: f32,
     pub live_pen_tilt_y: f32,
     pub live_pen_hover: bool,
+    pub editing_text: Option<EditingTextDto>,
     pub status_message: String,
 }
 
@@ -252,6 +276,62 @@ pub(crate) enum EngineCommand {
         #[serde(default)]
         bold: Option<bool>,
     },
+    OpenTextAt {
+        x: f32,
+        y: f32,
+        #[serde(default)]
+        only_existing: bool,
+    },
+    SetEditingTextBounds {
+        page_index: usize,
+        id: String,
+        rect_pt: [f32; 4],
+    },
+    CommitTextObject {
+        page_index: usize,
+        id: String,
+        rect_pt: [f32; 4],
+        text: String,
+        color_rgba: [u8; 4],
+        font_size_pt: f32,
+        bold: bool,
+        italic: bool,
+        align: String,
+        font_family: String,
+        #[serde(default)]
+        bg_color: Option<[u8; 4]>,
+        #[serde(default)]
+        border_color: Option<[u8; 4]>,
+        #[serde(default)]
+        bullet_list: bool,
+        #[serde(default)]
+        rotation_rad: f32,
+    },
+    DuplicateTextObject {
+        page_index: usize,
+        id: String,
+        rect_pt: [f32; 4],
+        text: String,
+        color_rgba: [u8; 4],
+        font_size_pt: f32,
+        bold: bool,
+        italic: bool,
+        align: String,
+        font_family: String,
+        #[serde(default)]
+        bg_color: Option<[u8; 4]>,
+        #[serde(default)]
+        border_color: Option<[u8; 4]>,
+        #[serde(default)]
+        bullet_list: bool,
+        #[serde(default)]
+        rotation_rad: f32,
+    },
+    DeleteTextObject {
+        page_index: usize,
+        id: String,
+    },
+    CancelEditingText,
     UpdateTextDocBody {
         body: String,
     },
@@ -303,4 +383,5 @@ pub(crate) struct HudSnapshotDto {
     pub live_pen_tilt_x: f32,
     pub live_pen_tilt_y: f32,
     pub live_pen_hover: bool,
+    pub editing_text_rect: Option<[f32; 5]>,
 }

@@ -49,6 +49,8 @@ pub struct CanvasRenderInput<'a> {
     pub pdf_epoch: u64,
     /// In-progress drag-to-size shape preview (page index + shape).
     pub live_shape: Option<(usize, ShapeObject)>,
+    /// Active text object currently edited by Flutter inline overlay (skip raster draw).
+    pub editing_text_id: Option<minote_core::ObjectId>,
 }
 
 /// Renders the complete 6-Layer Scene Graph into a premultiplied RGBA8 framebuffer.
@@ -135,6 +137,7 @@ pub fn render_canvas_cached_into(
                     input.lasso,
                     input.search_hits,
                     input.pdf_epoch,
+                    input.editing_text_id,
                 ),
             };
 
@@ -187,7 +190,7 @@ pub fn render_canvas_cached_into(
                     input.tile_cache,
                     input.search_hits,
                 );
-                draw_page_objects(&mut page_pm, page, &local_xf, input.lasso);
+                draw_page_objects(&mut page_pm, page, &local_xf, input.lasso, input.editing_text_id);
                 draw_strokes_layered(
                     &mut page_pm,
                     &page.strokes,
@@ -232,7 +235,7 @@ pub fn render_canvas_cached_into(
         if let Some(sb) = input.lasso.selected_bounds
             && p.page_index == input.lasso.page_index.unwrap_or(input.viewport.current_page)
         {
-            draw_selection_box(&mut pixmap, sb, &xf);
+            draw_selection_box(&mut pixmap, sb, input.lasso.preview_box, &xf);
         }
         if input.ruler.visible && p.page_index == input.viewport.current_page {
             draw_ruler(&mut pixmap, input.ruler, &xf);
@@ -349,7 +352,7 @@ pub fn render_viewport_cover_thumbnail(
                 tile_cache,
                 &[],
             );
-            draw_page_objects(&mut pixmap, page, &xf, &empty_lasso);
+            draw_page_objects(&mut pixmap, page, &xf, &empty_lasso, None);
             draw_strokes_layered(&mut pixmap, &page.strokes, &xf, &[], None);
         }
     }
@@ -399,7 +402,7 @@ fn render_thumbnail_inner(
     };
     pixmap.fill(Color::from_rgba8(245, 245, 248, 255));
     draw_page_background_and_pdf(&mut pixmap, page, &xf, doc_key, reading_preset, tile_cache, &[]);
-    draw_page_objects(&mut pixmap, page, &xf, &LassoState::default());
+    draw_page_objects(&mut pixmap, page, &xf, &LassoState::default(), None);
     draw_strokes_layered(&mut pixmap, &page.strokes, &xf, &[], None);
     pixmap.take()
 }
@@ -425,7 +428,7 @@ fn render_infinite_board_page(
         pixmap.fill(Color::WHITE);
     }
 
-    draw_page_objects(pixmap, page, xf, lasso);
+    draw_page_objects(pixmap, page, xf, lasso, None);
 
     // Spatial culling via R-Tree so infinite boards with thousands of strokes stay 60-144 FPS.
     let tl = xf.screen_to_page(ScreenPoint { x: 0.0, y: 0.0 });
@@ -675,6 +678,7 @@ mod tests {
             dpi_scale: 1.0,
             pdf_epoch: 0,
             live_shape: None,
+            editing_text_id: None,
         };
         let (w1, h1) = render_canvas_cached_into(&mut input, &mut page_cache, &mut out_rgba, true);
         assert_eq!((w1, h1), (900, 620));
@@ -697,6 +701,7 @@ mod tests {
             dpi_scale: 1.0,
             pdf_epoch: 0,
             live_shape: None,
+            editing_text_id: None,
         };
         let (w2, h2) = render_canvas_cached_into(&mut input2, &mut page_cache, &mut out_rgba, true);
         assert_eq!((w2, h2), (900, 620));
@@ -743,6 +748,7 @@ mod tests {
             dpi_scale: 1.0,
             pdf_epoch: 0,
             live_shape: None,
+            editing_text_id: None,
         };
         let (w3, h3) = render_canvas_cached_into(&mut input3, &mut page_cache, &mut out_rgba, true);
         assert_eq!((w3, h3), (900, 620));

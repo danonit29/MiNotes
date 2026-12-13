@@ -7,8 +7,8 @@ use minote_platform::detect_platform_capabilities;
 
 use crate::MiNoteEngineHandle;
 use crate::bridge::dto::{
-    DocCardDto, FolderDto, OutlineDto, PageMetaDto, SearchHitDto, StateSnapshotDto, TabDto,
-    TreeDocDto,
+    DocCardDto, EditingTextDto, FolderDto, OutlineDto, PageMetaDto, SearchHitDto, StateSnapshotDto,
+    TabDto, TreeDocDto,
 };
 use crate::input::shape_ops::shape_kind_to_str;
 
@@ -272,10 +272,103 @@ impl MiNoteEngineHandle {
             live_pen_tilt_x: self.last_pen_tilt_x,
             live_pen_tilt_y: self.last_pen_tilt_y,
             live_pen_hover: self.last_pen_hover,
+            editing_text: self.editing_text_dto(),
             status_message: self.status_message.clone(),
         };
 
         serde_json::to_string(&dto).unwrap_or_else(|_| "{}".to_string())
+    }
+    pub(crate) fn editing_text_screen_rect(&self) -> Option<[f32; 5]> {
+        let (page_idx, _, rect_pt) = self.editing_text?;
+        let s = self.active_doc_id.and_then(|id| self.sessions.get(&id))?;
+        let placed = s
+            .viewport
+            .visible_pages(&s.doc.pages)
+            .into_iter()
+            .find(|p| p.page_index == page_idx)?;
+        let p0 = placed
+            .xform
+            .page_to_screen(minote_core::PagePoint::new(rect_pt[0], rect_pt[1]));
+        let p1 = placed
+            .xform
+            .page_to_screen(minote_core::PagePoint::new(rect_pt[2], rect_pt[3]));
+        Some([
+            p0.x.min(p1.x),
+            p0.y.min(p1.y),
+            (p1.x - p0.x).abs().max(72.0),
+            (p1.y - p0.y).abs().max(30.0),
+            placed.xform.scale,
+        ])
+    }
+
+    fn editing_text_dto(&self) -> Option<EditingTextDto> {
+        let (page_idx, text_id, rect_pt) = self.editing_text?;
+        let screen_rect = self.editing_text_screen_rect()?;
+        let s = self.active_doc_id.and_then(|id| self.sessions.get(&id))?;
+        let page = s.doc.pages.get(page_idx)?;
+        if let Some(tx) = page.texts.iter().find(|t| t.id == text_id) {
+            Some(EditingTextDto {
+                id: tx.id.as_str_hyphenated(),
+                page_index: page_idx,
+                rect_pt,
+                screen_rect,
+                is_new: false,
+                text: tx.text.clone(),
+                color_r: tx.color.r,
+                color_g: tx.color.g,
+                color_b: tx.color.b,
+                color_a: tx.color.a,
+                font_size_pt: tx.font_size_pt,
+                bold: tx.bold,
+                italic: tx.italic,
+                align: text_align_to_str(tx.align).to_string(),
+                font_family: font_family_to_str(tx.font_family).to_string(),
+                bg_color: tx.bg_color.map(|c| [c.r, c.g, c.b, c.a]),
+                border_color: tx.border_color.map(|c| [c.r, c.g, c.b, c.a]),
+                bullet_list: tx.bullet_list,
+                rotation_rad: tx.rotation_rad,
+            })
+        } else {
+            let col = crate::PALETTE[self.active_color_index];
+            Some(EditingTextDto {
+                id: text_id.as_str_hyphenated(),
+                page_index: page_idx,
+                rect_pt,
+                screen_rect,
+                is_new: true,
+                text: String::new(),
+                color_r: col.r,
+                color_g: col.g,
+                color_b: col.b,
+                color_a: col.a,
+                font_size_pt: 16.0,
+                bold: false,
+                italic: false,
+                align: "left".to_string(),
+                font_family: "sans".to_string(),
+                bg_color: None,
+                border_color: None,
+                bullet_list: false,
+                rotation_rad: 0.0,
+            })
+        }
+    }
+}
+
+fn text_align_to_str(a: minote_engine::TextAlign) -> &'static str {
+    match a {
+        minote_engine::TextAlign::Left => "left",
+        minote_engine::TextAlign::Center => "center",
+        minote_engine::TextAlign::Right => "right",
+    }
+}
+
+fn font_family_to_str(f: minote_engine::TextFontFamily) -> &'static str {
+    match f {
+        minote_engine::TextFontFamily::Sans => "sans",
+        minote_engine::TextFontFamily::Handwriting => "handwriting",
+        minote_engine::TextFontFamily::Serif => "serif",
+        minote_engine::TextFontFamily::Mono => "mono",
     }
 }
 

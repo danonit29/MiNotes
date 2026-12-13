@@ -4,6 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 use tiny_skia::Pixmap;
 
+use minote_core::ObjectId;
 use minote_engine::{LassoState, Page, PageBackground, Stroke};
 use minote_pdf::SearchHit;
 
@@ -130,6 +131,7 @@ pub(crate) fn compute_base_content_hash(
     lasso: &LassoState,
     search_hits: &[SearchHit],
     pdf_epoch: u64,
+    editing_text_id: Option<ObjectId>,
 ) -> u64 {
     let mut h: u64 = 14_695_981_039_346_656_037;
     h = fnv1a_mix(h, lasso.selected_strokes.len() as u64);
@@ -142,14 +144,36 @@ pub(crate) fn compute_base_content_hash(
         h = fnv1a_mix(h, sh.kind as u64);
         h = fnv1a_mix(h, sh.stroke_style as u64);
         h = fnv1a_mix(h, u64::from(sh.stroke_width_pt.to_bits()));
+        h = fnv1a_mix(h, u64::from(sh.rotation_rad.to_bits()));
         for v in sh.rect_pt {
             h = fnv1a_mix(h, u64::from(v.to_bits()));
         }
     }
+    h = fnv1a_mix(h, editing_text_id.map_or(0, |id| id.0.as_u128() as u64));
     h = fnv1a_mix(h, page.texts.len() as u64);
     for tx in &page.texts {
         h = fnv1a_mix(h, tx.id.0.as_u128() as u64);
         h = fnv1a_mix(h, tx.text.len() as u64);
+        h = fnv1a_mix(h, u64::from(tx.font_size_pt.to_bits()));
+        h = fnv1a_mix(h, u64::from(tx.bold));
+        h = fnv1a_mix(h, u64::from(tx.italic));
+        h = fnv1a_mix(h, tx.align as u64);
+        h = fnv1a_mix(h, tx.font_family as u64);
+        h = fnv1a_mix(h, u64::from(tx.bullet_list));
+        h = fnv1a_mix(h, u64::from(tx.rotation_rad.to_bits()));
+        h = fnv1a_mix(
+            h,
+            u64::from(tx.color.r)
+                | (u64::from(tx.color.g) << 8)
+                | (u64::from(tx.color.b) << 16)
+                | (u64::from(tx.color.a) << 24),
+        );
+        if let Some(bg) = tx.bg_color {
+            h = fnv1a_mix(
+                h,
+                1 | (u64::from(bg.r) << 8) | (u64::from(bg.g) << 16) | (u64::from(bg.b) << 24),
+            );
+        }
         for v in tx.rect_pt {
             h = fnv1a_mix(h, u64::from(v.to_bits()));
         }

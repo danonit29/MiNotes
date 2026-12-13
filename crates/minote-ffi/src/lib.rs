@@ -90,6 +90,7 @@ pub struct MiNoteEngineHandle {
     pub(crate) laser_seq: u64,
     pub(crate) shape_drag: Option<(usize, PagePoint, PagePoint)>,
     pub(crate) lasso_transform: Option<ActiveLassoTransform>,
+    pub(crate) editing_text: Option<(usize, minote_core::ObjectId, [f32; 4])>,
 }
 
 impl MiNoteEngineHandle {
@@ -159,6 +160,7 @@ impl MiNoteEngineHandle {
             laser_seq: 0,
             shape_drag: None,
             lasso_transform: None,
+            editing_text: None,
         })
     }
 

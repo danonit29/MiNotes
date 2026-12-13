@@ -257,6 +257,7 @@ pub unsafe extern "C" fn minote_get_hud_json(handle: *mut MiNoteEngineHandle) ->
         live_pen_tilt_x: engine.last_pen_tilt_x,
         live_pen_tilt_y: engine.last_pen_tilt_y,
         live_pen_hover: engine.last_pen_hover,
+        editing_text_rect: engine.editing_text_screen_rect(),
     };
     let out = serde_json::to_string(&hud).unwrap_or_else(|_| "{}".to_string());
     CString::new(out)
@@ -322,6 +323,7 @@ pub unsafe extern "C" fn minote_render_frame(
         dpi_scale: engine.dpi_scale,
         pdf_epoch: engine.pdf_epoch,
         live_shape: engine.current_live_shape(),
+        editing_text_id: engine.editing_text.as_ref().map(|e| e.1),
     };
     let (frame_w, frame_h) =
         render_canvas_cached_into(&mut input, &mut engine.page_cache, &mut engine.frame_buffer, true);
@@ -665,6 +667,7 @@ pub unsafe extern "C" fn minote_request_render_async(handle: *mut MiNoteEngineHa
         dpi_scale: engine.dpi_scale,
         pdf_epoch: engine.pdf_epoch,
         live_shape: engine.current_live_shape(),
+        editing_text_id: engine.editing_text.as_ref().map(|e| e.1),
     };
     engine.render_worker.submit(job)
 }

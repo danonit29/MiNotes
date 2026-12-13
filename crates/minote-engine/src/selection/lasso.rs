@@ -1,4 +1,4 @@
-﻿//! Lasso polygon selection, shape hit-testing, and selection transform operations.
+//! Lasso polygon selection, shape hit-testing, and selection transform operations.
 
 use minote_core::{ColorRgba, ObjectId, PagePoint, StrokeId};
 
@@ -14,6 +14,7 @@ pub struct LassoState {
     pub selected_shapes: Vec<ObjectId>,
     pub selected_texts: Vec<ObjectId>,
     pub selected_bounds: Option<[f32; 4]>,
+    pub preview_box: Option<[f32; 5]>,
 }
 
 impl LassoState {
@@ -43,10 +44,10 @@ impl LassoState {
             grow(s.bbox);
         }
         for sh in shapes.iter().filter(|s| self.selected_shapes.contains(&s.id)) {
-            grow(normalized_rect(sh.rect_pt));
+            grow(rotated_rect_bounds(sh.rect_pt, sh.rotation_rad));
         }
         for t in texts.iter().filter(|t| self.selected_texts.contains(&t.id)) {
-            grow(normalized_rect(t.rect_pt));
+            grow(rotated_rect_bounds(t.rect_pt, t.rotation_rad));
         }
         self.selected_bounds = any.then_some(b);
     }
@@ -77,7 +78,7 @@ impl LassoState {
             };
             if let Some(sh) = shapes.iter().rev().find(|s| point_hits_shape(pt, s, 8.0)) {
                 self.selected_shapes.push(sh.id);
-            } else if let Some(tx) = texts.iter().rev().find(|t| point_in_rect(pt, t.rect_pt, 6.0)) {
+            } else if let Some(tx) = texts.iter().rev().find(|t| point_hits_text(pt, t, 6.0)) {
                 self.selected_texts.push(tx.id);
             } else {
                 let cands = index.query_rect(pt.x - 8.0, pt.y - 8.0, pt.x + 8.0, pt.y + 8.0);
@@ -182,6 +183,58 @@ pub fn normalized_rect(r: [f32; 4]) -> [f32; 4] {
     [r[0].min(r[2]), r[1].min(r[3]), r[0].max(r[2]), r[1].max(r[3])]
 }
 
+#[must_use]
+pub fn rotated_rect_bounds(rect_pt: [f32; 4], rotation_rad: f32) -> [f32; 4] {
+    let r = normalized_rect(rect_pt);
+    if rotation_rad.abs() <= 1e-4 {
+        return r;
+    }
+    let (cx, cy) = ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
+    let (ca, sa) = (rotation_rad.cos(), rotation_rad.sin());
+    let corners = [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])];
+    let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    for (x, y) in corners {
+        let dx = x - cx;
+        let dy = y - cy;
+        let rx = cx + dx * ca - dy * sa;
+        let ry = cy + dx * sa + dy * ca;
+        b[0] = b[0].min(rx);
+        b[1] = b[1].min(ry);
+        b[2] = b[2].max(rx);
+        b[3] = b[3].max(ry);
+    }
+    b
+}
+
+/// Returns `(handle_pos_pt, flipped_to_bottom)` in page coordinates for the Lasso rotation handle.
+#[must_use]
+pub fn lasso_rotate_handle_pos(sb: [f32; 4], scale: f32) -> (PagePoint, bool) {
+    let s = scale.max(0.25);
+    let offset = 24.0 / s;
+    let cx = (sb[0] + sb[2]) * 0.5;
+    if sb[1] - offset < 8.0 {
+        (PagePoint::new(cx, sb[3] + offset), true)
+    } else {
+        (PagePoint::new(cx, sb[1] - offset), false)
+    }
+}
+
+fn unrotate_point(pt: PagePoint, rect_pt: [f32; 4], rotation_rad: f32) -> PagePoint {
+    if rotation_rad.abs() <= 1e-4 {
+        return pt;
+    }
+    let (cx, cy) = ((rect_pt[0] + rect_pt[2]) * 0.5, (rect_pt[1] + rect_pt[3]) * 0.5);
+    let (ca, sa) = ((-rotation_rad).cos(), (-rotation_rad).sin());
+    let (dx, dy) = (pt.x - cx, pt.y - cy);
+    PagePoint::new(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca)
+}
+
+#[must_use]
+pub fn point_hits_text(pt: PagePoint, text: &TextObject, tol_pt: f32) -> bool {
+    let local = unrotate_point(pt, text.rect_pt, text.rotation_rad);
+    point_in_rect(local, text.rect_pt, tol_pt)
+}
+
 fn point_in_rect(pt: PagePoint, r: [f32; 4], pad: f32) -> bool {
     let r = normalized_rect(r);
     pt.x >= r[0] - pad && pt.x <= r[2] + pad && pt.y >= r[1] - pad && pt.y <= r[3] + pad
@@ -239,6 +292,7 @@ fn shape_sample_points(sh: &ShapeObject) -> Vec<PagePoint> {
 /// Hit test of a page point against a shape outline (or its filled area / grid block).
 #[must_use]
 pub fn point_hits_shape(pt: PagePoint, shape: &ShapeObject, tol_pt: f32) -> bool {
+    let pt = unrotate_point(pt, shape.rect_pt, shape.rotation_rad);
     let tol = tol_pt + shape.stroke_width_pt * 0.5;
     let r = normalized_rect(shape.rect_pt);
     let (x0, y0, x1, y1) = (r[0], r[1], r[2], r[3]);
@@ -415,6 +469,53 @@ pub fn scale_rotate_strokes(
             }
             s.recompute_bbox();
         }
+    }
+}
+
+pub fn rotate_shapes_around(shapes: &mut [ShapeObject], ids: &[ObjectId], pivot: PagePoint, angle_rad: f32) {
+    let (ca, sa) = (angle_rad.cos(), angle_rad.sin());
+    for s in shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
+        if matches!(s.kind, ShapeKind::Line | ShapeKind::Arrow) {
+            let (ax, ay) = (s.rect_pt[0] - pivot.x, s.rect_pt[1] - pivot.y);
+            let (bx, by) = (s.rect_pt[2] - pivot.x, s.rect_pt[3] - pivot.y);
+            s.rect_pt = [
+                pivot.x + ax * ca - ay * sa,
+                pivot.y + ax * sa + ay * ca,
+                pivot.x + bx * ca - by * sa,
+                pivot.y + bx * sa + by * ca,
+            ];
+        } else {
+            let cx = (s.rect_pt[0] + s.rect_pt[2]) * 0.5;
+            let cy = (s.rect_pt[1] + s.rect_pt[3]) * 0.5;
+            let (dx, dy) = (cx - pivot.x, cy - pivot.y);
+            let shift_x = (pivot.x + dx * ca - dy * sa) - cx;
+            let shift_y = (pivot.y + dx * sa + dy * ca) - cy;
+            s.rect_pt = [
+                s.rect_pt[0] + shift_x,
+                s.rect_pt[1] + shift_y,
+                s.rect_pt[2] + shift_x,
+                s.rect_pt[3] + shift_y,
+            ];
+            s.rotation_rad = (s.rotation_rad + angle_rad).rem_euclid(std::f32::consts::TAU);
+        }
+    }
+}
+
+pub fn rotate_texts_around(texts: &mut [TextObject], ids: &[ObjectId], pivot: PagePoint, angle_rad: f32) {
+    let (ca, sa) = (angle_rad.cos(), angle_rad.sin());
+    for t in texts.iter_mut().filter(|t| ids.contains(&t.id)) {
+        let cx = (t.rect_pt[0] + t.rect_pt[2]) * 0.5;
+        let cy = (t.rect_pt[1] + t.rect_pt[3]) * 0.5;
+        let (dx, dy) = (cx - pivot.x, cy - pivot.y);
+        let shift_x = (pivot.x + dx * ca - dy * sa) - cx;
+        let shift_y = (pivot.y + dx * sa + dy * ca) - cy;
+        t.rect_pt = [
+            t.rect_pt[0] + shift_x,
+            t.rect_pt[1] + shift_y,
+            t.rect_pt[2] + shift_x,
+            t.rect_pt[3] + shift_y,
+        ];
+        t.rotation_rad = (t.rotation_rad + angle_rad).rem_euclid(std::f32::consts::TAU);
     }
 }
 

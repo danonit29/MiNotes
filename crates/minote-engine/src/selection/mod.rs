@@ -6,9 +6,10 @@ mod spatial_index;
 
 pub use eraser::erase_partial_stroke;
 pub use lasso::{
-    LassoState, normalized_rect, point_hits_shape, point_in_polygon, recolor_strokes,
-    scale_shapes_in_box, scale_strokes_anisotropic, scale_rotate_strokes, scale_texts_in_box,
-    translate_shapes, translate_strokes, translate_texts,
+    LassoState, lasso_rotate_handle_pos, normalized_rect, point_hits_shape, point_hits_text,
+    point_in_polygon, recolor_strokes, rotate_shapes_around, rotate_texts_around,
+    rotated_rect_bounds, scale_shapes_in_box, scale_strokes_anisotropic, scale_rotate_strokes,
+    scale_texts_in_box, translate_shapes, translate_strokes, translate_texts,
 };
 pub use spatial_index::{IndexedStroke, StrokeSpatialIndex};
 #[cfg(test)]
@@ -55,6 +56,7 @@ mod tests {
             stroke_width_pt: 2.0,
             fill_color: None,
             stroke_style: crate::document::ShapeStrokeStyle::Solid,
+            ..Default::default()
         }
     }
 
