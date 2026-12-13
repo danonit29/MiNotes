@@ -281,6 +281,7 @@ mod tests {
                 color: ColorRgba::BLUE,
                 stroke_width_pt: 1.5,
                 fill_color: None,
+                stroke_style: crate::export::ExportShapeStyle::Solid,
             })
             .collect(),
         };
@@ -365,6 +366,7 @@ mod tests {
                     color: ColorRgba::CRIMSON,
                     stroke_width_pt: 1.5,
                     fill_color: None,
+                    stroke_style: crate::export::ExportShapeStyle::Solid,
                 }],
             }],
             &out_annotated,

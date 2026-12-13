@@ -6,7 +6,7 @@ use tiny_skia::{
 };
 
 use minote_core::{ColorRgba, PagePoint, PageTransform};
-use minote_engine::{LassoState, Page, ShapeKind, ShapeObject, TapeObject};
+use minote_engine::{LassoState, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, TapeObject};
 
 use super::overlay_draw::draw_object_highlight;
 use crate::text_draw::draw_text_block;
@@ -240,10 +240,17 @@ pub(crate) fn draw_shape_object(pixmap: &mut Pixmap, shape: &ShapeObject, xf: &P
             shape.color.a,
         ));
         sp.anti_alias = true;
+        let w = (shape.stroke_width_pt * xf.scale).max(1.0);
+        let dash = match shape.stroke_style {
+            ShapeStrokeStyle::Solid => None,
+            ShapeStrokeStyle::Dashed => StrokeDash::new(vec![(w * 3.2).max(4.0), (w * 2.2).max(3.0)], 0.0),
+            ShapeStrokeStyle::Dotted => StrokeDash::new(vec![0.5, (w * 2.1).max(3.0)], 0.0),
+        };
         let st = SkiaStroke {
-            width: (shape.stroke_width_pt * xf.scale).max(1.0),
+            width: w,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
+            dash,
             ..Default::default()
         };
         pixmap.stroke_path(&path, &sp, &st, Transform::identity(), None);
@@ -320,6 +327,7 @@ mod tests {
             color: ColorRgba::rgb(30, 60, 200),
             fill_color: Some(ColorRgba::new(30, 60, 200, 64)),
             stroke_width_pt: 2.0,
+            stroke_style: ShapeStrokeStyle::Solid,
         };
         draw_shape_object(&mut pixmap, &shape, &xf);
     }

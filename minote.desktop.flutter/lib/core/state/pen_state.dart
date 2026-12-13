@@ -5,18 +5,20 @@ class LivePreviewStroke {
   final Color color;
   final double width;
   final bool isHighlighter;
+  final Offset startPoint;
   Offset? _lastPoint;
   int pointCount = 0;
   Float32List? modeledPoints;
   ui.Vertices? cachedVertices;
   int? committedAtGen;
+  bool isStraightLocked = false;
 
   LivePreviewStroke({
     required Offset start,
     required this.color,
     required this.width,
     required this.isHighlighter,
-  }) {
+  }) : startPoint = start {
     path.moveTo(start.dx, start.dy);
     path.lineTo(start.dx + 0.1, start.dy + 0.1);
     _lastPoint = start;
@@ -24,12 +26,33 @@ class LivePreviewStroke {
   }
 
   void updateFromModeled(Float32List? pts) {
+    if (isStraightLocked) return;
     modeledPoints = pts;
     cachedVertices?.dispose();
     cachedVertices = null;
     if (pts != null && pts.length >= 3) {
       pointCount = pts.length ~/ 3;
     }
+  }
+
+  void snapLineTo(Offset end) {
+    isStraightLocked = true;
+    path.reset();
+    path.moveTo(startPoint.dx, startPoint.dy);
+    path.lineTo(end.dx, end.dy);
+    _lastPoint = end;
+    cachedVertices?.dispose();
+    cachedVertices = null;
+    const steps = 8;
+    final buf = Float32List((steps + 1) * 3);
+    for (var i = 0; i <= steps; i++) {
+      final t = i / steps;
+      buf[i * 3] = startPoint.dx + (end.dx - startPoint.dx) * t;
+      buf[i * 3 + 1] = startPoint.dy + (end.dy - startPoint.dy) * t;
+      buf[i * 3 + 2] = width;
+    }
+    modeledPoints = buf;
+    pointCount = steps + 1;
   }
 
   void dispose() {
@@ -39,6 +62,10 @@ class LivePreviewStroke {
 
   /// Appends a stylus point incrementally with sub-pixel jitter filtering and midpoint Bezier fallback.
   bool addPoint(Offset p) {
+    if (isStraightLocked) {
+      snapLineTo(p);
+      return true;
+    }
     final prev = _lastPoint;
     if (prev == null) {
       path.moveTo(p.dx, p.dy);
@@ -68,7 +95,40 @@ extension MiNotePenHandlers on MiNoteController {
     }
   }
 
+  void _armHoldSnapTimer() {
+    _holdSnapTimer?.cancel();
+    _holdSnapTimer = Timer(const Duration(milliseconds: 420), () {
+      if (_disposed || liveStroke == null || _straightSnapped) return;
+      final start = _strokeStartPos;
+      final end = _lastHoldCheckPos;
+      if (start == null || end == null) return;
+      if ((end - start).distance < 16.0) return;
+      _straightSnapped = true;
+      liveStroke!.snapLineTo(end);
+      _ffi.dispatch({'cmd': 'snap_live_stroke_to_line'});
+      _scheduleOverlayEmit();
+    });
+  }
+
   void handlePointer(int kindCode, PointerEvent event) {
+    if (readOnly) {
+      if (kindCode == 3) {
+        clearHoverCursor();
+        return;
+      }
+      if (kindCode == 0) {
+        _readOnlyPanPos = event.localPosition;
+      } else if (kindCode == 1 && _readOnlyPanPos != null && event.buttons != 0) {
+        final dx = event.localPosition.dx - _readOnlyPanPos!.dx;
+        final dy = event.localPosition.dy - _readOnlyPanPos!.dy;
+        _readOnlyPanPos = event.localPosition;
+        handleScroll(dx, dy, false, event.localPosition);
+      } else if (kindCode == 2) {
+        _readOnlyPanPos = null;
+      }
+      return;
+    }
+
     final pRange = (event.pressureMax - event.pressureMin).abs();
     final normPressure = event.kind == PointerDeviceKind.mouse
         ? 0.68
@@ -88,7 +148,7 @@ extension MiNotePenHandlers on MiNoteController {
     hoverIsEraser = eraser || (barrel && barrelAction == 'eraser');
     hoverIsLaser = activeTool == 'laser';
     hoverCursorRadius = hoverIsEraser
-        ? 12.0
+        ? (eraserRadiusPt * (zoomPercent / 100.0)).clamp(5.0, 48.0)
         : (strokeWidthPt * (zoomPercent / 100.0) * 0.65).clamp(3.0, 26.0);
 
     if (kindCode == 3) {
@@ -102,6 +162,7 @@ extension MiNotePenHandlers on MiNoteController {
     if (kindCode == 0) {
       if (_activePointerId != null && _activePointerId != event.pointer) {
         // Force-close previous unclosed stroke so multi-pointer / missed-up never bridges strokes
+        _holdSnapTimer?.cancel();
         if (liveStroke != null) {
           pendingCommittedStrokes.add(liveStroke!);
           liveStroke = null;
@@ -126,7 +187,11 @@ extension MiNotePenHandlers on MiNoteController {
       livePenTiltX = tiltX;
       livePenTiltY = tiltY;
       livePenHover = false;
+      _strokeStartPos = event.localPosition;
+      _lastHoldCheckPos = event.localPosition;
       final barrelOverridesInk = barrel && barrelAction != 'none';
+      final autoStraight = activeTool == 'highlighter' && straightHighlighter;
+      _straightSnapped = autoStraight;
       if (_isInkTool(activeTool) && !eraser && !barrelOverridesInk) {
         liveStroke = LivePreviewStroke(
           start: event.localPosition,
@@ -134,6 +199,11 @@ extension MiNotePenHandlers on MiNoteController {
           width: strokeWidthPt * (zoomPercent / 100.0) * (activeTool == 'highlighter' ? 4.2 : 1.0),
           isHighlighter: activeTool == 'highlighter',
         );
+        if (autoStraight) {
+          liveStroke!.snapLineTo(event.localPosition);
+        } else {
+          _armHoldSnapTimer();
+        }
         _scheduleOverlayEmit();
       }
     } else if (kindCode == 1) {
@@ -145,6 +215,14 @@ extension MiNotePenHandlers on MiNoteController {
       livePenTiltX = tiltX;
       livePenTiltY = tiltY;
       if (liveStroke != null) {
+        if (!_straightSnapped && _lastHoldCheckPos != null) {
+          if ((event.localPosition - _lastHoldCheckPos!).distance > 3.5) {
+            _lastHoldCheckPos = event.localPosition;
+            _armHoldSnapTimer();
+          }
+        } else if (_straightSnapped) {
+          _lastHoldCheckPos = event.localPosition;
+        }
         final moved = liveStroke!.addPoint(event.localPosition);
         if (!moved && !isPen && (normPressure - prevP).abs() < 0.01) {
           return;
@@ -155,6 +233,10 @@ extension MiNotePenHandlers on MiNoteController {
       if (_activePointerId != null && _activePointerId != event.pointer) {
         return;
       }
+      _holdSnapTimer?.cancel();
+      _straightSnapped = false;
+      _strokeStartPos = null;
+      _lastHoldCheckPos = null;
       _activePointerId = null;
       // Keep finished stroke in GPU overlay until the decoded canvasImage includes it.
       if (liveStroke != null) {

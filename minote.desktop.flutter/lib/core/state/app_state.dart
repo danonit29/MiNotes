@@ -80,7 +80,10 @@ class MiNoteController extends ChangeNotifier {
   double smoothingStrength = 0.55;
   String barrelAction = 'eraser';
   String activeShapeKind = 'rectangle';
+  String activeShapeStyle = 'solid';
   bool shapeFillEnabled = false;
+  double eraserRadiusPt = 13.0;
+  bool straightHighlighter = true;
   bool windowsInkAvailable = true;
 
   String get stabilizationLabel {
@@ -101,6 +104,10 @@ class MiNoteController extends ChangeNotifier {
   bool editorDrawerOpen = true;
   String editorSidebarTab = 'pages';
   bool focusMode = false;
+  bool readOnly = false;
+  bool subBarCollapsed = false;
+  double textFontSizePt = 16.0;
+  bool textBold = false;
   String libraryStatus = 'loading';
   String? libraryError;
 
@@ -115,6 +122,11 @@ class MiNoteController extends ChangeNotifier {
   LivePreviewStroke? liveStroke;
   final List<LivePreviewStroke> pendingCommittedStrokes = [];
   int? _activePointerId;
+  Timer? _holdSnapTimer;
+  Offset? _strokeStartPos;
+  Offset? _lastHoldCheckPos;
+  Offset? _readOnlyPanPos;
+  bool _straightSnapped = false;
   int overlayVersion = 0;
   bool _overlayNeedsLivePoints = false;
   Offset? hoverCursorPos;
@@ -264,9 +276,12 @@ class MiNoteController extends ChangeNotifier {
     strokePrediction = s['stroke_prediction'] as bool? ?? true;
     smoothingStrength = (s['smoothing_strength'] as num?)?.toDouble() ?? 0.55;
     barrelAction = s['barrel_action'] as String? ?? 'eraser';
-    activeShapeKind = s['active_shape_kind'] as String? ?? 'rectangle';
-    shapeFillEnabled = s['shape_fill_enabled'] as bool? ?? false;
-    windowsInkAvailable = s['windows_ink_available'] as bool? ?? true;
+      activeShapeKind = s['active_shape_kind'] as String? ?? 'rectangle';
+      activeShapeStyle = s['active_shape_style'] as String? ?? 'solid';
+      shapeFillEnabled = s['shape_fill_enabled'] as bool? ?? false;
+      eraserRadiusPt = (s['eraser_radius_pt'] as num?)?.toDouble() ?? 13.0;
+      straightHighlighter = s['straight_highlighter'] as bool? ?? true;
+      windowsInkAvailable = s['windows_ink_available'] as bool? ?? true;
     wintabDetected = s['wintab_detected'] as bool? ?? false;
     livePenPressure = (s['live_pen_pressure'] as num?)?.toDouble() ?? 0.0;
     livePenTiltX = (s['live_pen_tilt_x'] as num?)?.toDouble() ?? 0.0;
@@ -324,6 +339,9 @@ class MiNoteController extends ChangeNotifier {
     activeTool = h['active_tool'] as String? ?? activeTool;
     activeColorIndex = (h['active_color_index'] as num?)?.toInt() ?? activeColorIndex;
     strokeWidthPt = (h['stroke_width_pt'] as num?)?.toDouble() ?? strokeWidthPt;
+    eraserRadiusPt = (h['eraser_radius_pt'] as num?)?.toDouble() ?? eraserRadiusPt;
+    activeShapeStyle = h['active_shape_style'] as String? ?? activeShapeStyle;
+    straightHighlighter = h['straight_highlighter'] as bool? ?? straightHighlighter;
     livePenPressure = (h['live_pen_pressure'] as num?)?.toDouble() ?? livePenPressure;
     livePenTiltX = (h['live_pen_tilt_x'] as num?)?.toDouble() ?? livePenTiltX;
     livePenTiltY = (h['live_pen_tilt_y'] as num?)?.toDouble() ?? livePenTiltY;
@@ -362,6 +380,42 @@ class MiNoteController extends ChangeNotifier {
 
   void toggleFocusMode() {
     focusMode = !focusMode;
+    hudNotifier.emit();
+  }
+
+  void toggleReadOnly() {
+    readOnly = !readOnly;
+    if (readOnly) {
+      _holdSnapTimer?.cancel();
+      _activePointerId = null;
+      _readOnlyPanPos = null;
+      liveStroke?.dispose();
+      liveStroke = null;
+      hoverCursorPos = null;
+      updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
+      overlayNotifier.emit();
+    }
+    hudNotifier.emit();
+  }
+
+  void toggleSubBarCollapsed() {
+    subBarCollapsed = !subBarCollapsed;
+    hudNotifier.emit();
+  }
+
+  void setSubBarCollapsed(bool collapsed) {
+    if (subBarCollapsed == collapsed) return;
+    subBarCollapsed = collapsed;
+    hudNotifier.emit();
+  }
+
+  void setTextFontSize(double pt) {
+    textFontSizePt = pt.clamp(10.0, 48.0);
+    hudNotifier.emit();
+  }
+
+  void toggleTextBold() {
+    textBold = !textBold;
     hudNotifier.emit();
   }
 
@@ -550,6 +604,7 @@ class MiNoteController extends ChangeNotifier {
     _resizeDebounceTimer?.cancel();
     _thumbDelayTimer?.cancel();
     _thumbSingleTimer?.cancel();
+    _holdSnapTimer?.cancel();
     canvasImage?.dispose();
     liveStroke?.dispose();
     for (final s in pendingCommittedStrokes) {

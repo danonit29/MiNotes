@@ -12,8 +12,8 @@ pub use brush::{
     StrokeContour, StrokeSegment, TaperProfile, build_stroke_contour, build_stroke_segments, width_for_point,
 };
 pub use document::{
-    DocumentKind, ImageObject, NoteDocument, Page, PageBackground, ShapeKind, ShapeObject, TapeObject,
-    TextObject,
+    DocumentKind, ImageObject, NoteDocument, Page, PageBackground, ShapeKind, ShapeObject,
+    ShapeStrokeStyle, TapeObject, TextObject,
 };
 pub use ink::{
     LaserTrailPoint, LiveStrokeState, OneEuroFilter, Stroke, StrokeBuilder, StrokePoint, catmull_rom_resample,

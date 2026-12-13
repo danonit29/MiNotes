@@ -15,42 +15,88 @@ class _PrimaryPenButton extends StatelessWidget {
     final isPen = activeTool == 'fountain' ||
         activeTool == 'ballpoint' ||
         activeTool == 'pencil' ||
-        activeTool == 'brush';
+        activeTool == 'brush' ||
+        activeTool == 'highlighter';
     final icon = switch (activeTool) {
       'ballpoint' => MiIcon.ballpoint,
       'pencil' => MiIcon.pencil,
       'brush' => MiIcon.ballpoint,
+      'highlighter' => MiIcon.highlighter,
       _ => MiIcon.pen,
     };
     return Tooltip(
-      message: 'Pen (Fountain / Ballpoint / Pencil / Brush)',
+      message: 'Pen & Highlighter (Click again to toggle sub-bar)',
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
           onTap: onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
-              color: isPen ? tokens.accent : Colors.transparent,
+              color: isPen ? tokens.selection : Colors.transparent,
               borderRadius: BorderRadius.circular(10),
+              border: isPen ? Border.all(color: tokens.accent.withValues(alpha: 0.45)) : null,
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                LucideIcon(
-                  icon,
-                  size: 17,
-                  color: isPen ? Colors.white : tokens.textPrimary,
-                ),
-                const SizedBox(width: 2),
-                LucideIcon(
-                  MiIcon.chevronDown,
-                  size: 11,
-                  color: isPen ? Colors.white70 : tokens.textSecondary,
-                ),
-              ],
+            alignment: Alignment.center,
+            child: LucideIcon(
+              icon,
+              size: 22,
+              color: isPen ? tokens.accent : tokens.textPrimary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MoreCircleButton extends StatefulWidget {
+  final MiNoteTokens tokens;
+  final bool active;
+  final VoidCallback onTap;
+  const _MoreCircleButton({
+    required this.tokens,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  State<_MoreCircleButton> createState() => _MoreCircleButtonState();
+}
+
+class _MoreCircleButtonState extends State<_MoreCircleButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    return Tooltip(
+      message: 'Page Tools, Ruler, Duplicate & Layout',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: widget.active ? t.selection : (_hovered ? t.hover : Colors.transparent),
+              border: Border.all(
+                color: widget.active ? t.accent : t.border,
+                width: 1.3,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: LucideIcon(
+              MiIcon.moreHorizontal,
+              size: 20,
+              color: widget.active ? t.accent : t.textPrimary,
             ),
           ),
         ),
@@ -156,17 +202,18 @@ class _ExtraToolIconBtnState extends State<_ExtraToolIconBtn> {
           onTap: widget.onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
-            width: 32,
-            height: 32,
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
               color: widget.active
                   ? t.selection
                   : (_hovered ? t.hover : Colors.transparent),
               borderRadius: BorderRadius.circular(10),
+              border: widget.active ? Border.all(color: t.accent.withValues(alpha: 0.45)) : null,
             ),
             alignment: Alignment.center,
             child: CustomPaint(
-              size: const Size(18, 18),
+              size: const Size(21, 21),
               painter: _ExtraToolGlyphPainter(widget.glyph, fg),
             ),
           ),

@@ -4,10 +4,10 @@ use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use minote_core::{DocId, ToolKind};
-use minote_engine::{PageBackground, ShapeKind, build_stroke_segments};
+use minote_engine::{PageBackground, ShapeKind, ShapeStrokeStyle, build_stroke_segments};
 use minote_pdf::{
-    ExportCapsule, ExportPageOverlay, ExportShape, ExportShapeKind, ExportStroke, LopdfEditor,
-    PdfSource, RenderRequest,
+    ExportCapsule, ExportPageOverlay, ExportShape, ExportShapeKind, ExportShapeStyle,
+    ExportStroke, LopdfEditor, PdfSource, RenderRequest,
 };
 use minote_storage::{CachedTileKey, TileEntry};
 
@@ -95,6 +95,11 @@ impl MiNoteEngineHandle {
                         color: sh.color,
                         stroke_width_pt: sh.stroke_width_pt,
                         fill_color: sh.fill_color,
+                        stroke_style: match sh.stroke_style {
+                            ShapeStrokeStyle::Solid => ExportShapeStyle::Solid,
+                            ShapeStrokeStyle::Dashed => ExportShapeStyle::Dashed,
+                            ShapeStrokeStyle::Dotted => ExportShapeStyle::Dotted,
+                        },
                     })
                     .collect();
                 ExportPageOverlay {
@@ -272,8 +277,12 @@ impl MiNoteEngineHandle {
                 .map_or(0, |d| d.as_millis() as u64);
             let before = self.laser_trail.len();
             self.laser_trail
-                .retain(|p| now_ms.saturating_sub(p.created_ms) < 1200);
-            if self.laser_trail.len() != before {
+                .retain(|p| now_ms.saturating_sub(p.created_ms) < 2800);
+            let fading = self
+                .laser_trail
+                .iter()
+                .any(|p| now_ms.saturating_sub(p.created_ms) >= 1900);
+            if self.laser_trail.len() != before || fading {
                 changed = true;
             }
         }

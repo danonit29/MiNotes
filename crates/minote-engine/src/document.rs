@@ -61,6 +61,14 @@ pub enum ShapeKind {
     CurvedArrow,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ShapeStrokeStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ShapeObject {
     pub id: ObjectId,
@@ -69,6 +77,8 @@ pub struct ShapeObject {
     pub color: ColorRgba,
     pub stroke_width_pt: f32,
     pub fill_color: Option<ColorRgba>,
+    #[serde(default)]
+    pub stroke_style: ShapeStrokeStyle,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

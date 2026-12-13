@@ -1,5 +1,7 @@
 //! Rendering of interactive overlays: laser trail, lasso polygon, selection box, ruler, and cursor.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Rect, Stroke as SkiaStroke,
     StrokeDash, Transform,
@@ -9,6 +11,7 @@ use minote_core::{PagePoint, PageTransform, ToolKind};
 use minote_engine::{LaserTrailPoint, RulerState};
 
 use crate::compositor::OverlayCursor;
+
 pub(crate) fn draw_laser_trail(
     pixmap: &mut Pixmap,
     page_index: usize,
@@ -19,44 +22,72 @@ pub(crate) fn draw_laser_trail(
     if pts.len() < 2 {
         return;
     }
-    let mut pb = PathBuilder::new();
-    let p0 = xf.page_to_screen(pts[0].pos);
-    pb.move_to(p0.x, p0.y);
-    for p in pts.iter().skip(1) {
-        let sp = xf.page_to_screen(p.pos);
-        pb.line_to(sp.x, sp.y);
-    }
-    if let Some(path) = pb.finish() {
-        let mut glow = Paint::default();
-        glow.set_color(Color::from_rgba8(239, 68, 68, 95));
-        glow.anti_alias = true;
-        pixmap.stroke_path(
-            &path,
-            &glow,
-            &SkiaStroke {
-                width: 9.0,
-                line_cap: LineCap::Round,
-                line_join: LineJoin::Round,
-                ..Default::default()
-            },
-            Transform::identity(),
-            None,
-        );
-        let mut core = Paint::default();
-        core.set_color(Color::from_rgba8(255, 235, 235, 240));
-        core.anti_alias = true;
-        pixmap.stroke_path(
-            &path,
-            &core,
-            &SkiaStroke {
-                width: 3.0,
-                line_cap: LineCap::Round,
-                line_join: LineJoin::Round,
-                ..Default::default()
-            },
-            Transform::identity(),
-            None,
-        );
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+
+    // Draw each continuous laser stroke separately and fade out smoothly in the final 900ms of 2800ms.
+    let mut start = 0usize;
+    while start < pts.len() {
+        let seq = pts[start].stroke_seq;
+        let mut end = start + 1;
+        while end < pts.len() && pts[end].stroke_seq == seq {
+            end += 1;
+        }
+        let seg = &pts[start..end];
+        start = end;
+        if seg.len() < 2 {
+            continue;
+        }
+        let newest_ms = seg.last().map_or(now_ms, |p| p.created_ms);
+        let age_ms = now_ms.saturating_sub(newest_ms);
+        if age_ms >= 2800 {
+            continue;
+        }
+        let fade = if age_ms <= 1900 {
+            1.0_f32
+        } else {
+            (1.0 - (age_ms - 1900) as f32 / 900.0).clamp(0.0, 1.0)
+        };
+        let mut pb = PathBuilder::new();
+        let p0 = xf.page_to_screen(seg[0].pos);
+        pb.move_to(p0.x, p0.y);
+        for p in seg.iter().skip(1) {
+            let sp = xf.page_to_screen(p.pos);
+            pb.line_to(sp.x, sp.y);
+        }
+        if let Some(path) = pb.finish() {
+            let mut glow = Paint::default();
+            glow.set_color(Color::from_rgba8(239, 68, 68, (95.0 * fade).round() as u8));
+            glow.anti_alias = true;
+            pixmap.stroke_path(
+                &path,
+                &glow,
+                &SkiaStroke {
+                    width: 9.0,
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    ..Default::default()
+                },
+                Transform::identity(),
+                None,
+            );
+            let mut core = Paint::default();
+            core.set_color(Color::from_rgba8(255, 235, 235, (240.0 * fade).round() as u8));
+            core.anti_alias = true;
+            pixmap.stroke_path(
+                &path,
+                &core,
+                &SkiaStroke {
+                    width: 3.0,
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    ..Default::default()
+                },
+                Transform::identity(),
+                None,
+            );
+        }
     }
 }
 

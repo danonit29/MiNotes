@@ -9,8 +9,8 @@ use minote_core::{
     ColorRgba, DocId, PagePoint, PageTransform, ScreenPoint, ToolKind,
 };
 use minote_engine::{
-    LaserTrailPoint, LassoState, LibraryFilter, NoteDocument, RulerState, ShapeKind, StrokeBuilder,
-    ViewportEngine,
+    LaserTrailPoint, LassoState, LibraryFilter, NoteDocument, RulerState, ShapeKind,
+    ShapeStrokeStyle, StrokeBuilder, ViewportEngine,
 };
 use minote_graphics::{OverlayCursor, StaticPageCache};
 use minote_pdf::{AutoPdfBackend, OutlineItem, PdfHandle, PdfRenderPool, SearchHit};
@@ -83,7 +83,11 @@ pub struct MiNoteEngineHandle {
     pub(crate) active_pen_xform: Option<(usize, PageTransform)>,
     pub(crate) barrel_was_down: bool,
     pub(crate) active_shape_kind: ShapeKind,
+    pub(crate) active_shape_style: ShapeStrokeStyle,
     pub(crate) shape_fill_enabled: bool,
+    pub(crate) eraser_radius_pt: f32,
+    pub(crate) straight_highlighter: bool,
+    pub(crate) laser_seq: u64,
     pub(crate) shape_drag: Option<(usize, PagePoint, PagePoint)>,
     pub(crate) lasso_transform: Option<ActiveLassoTransform>,
 }
@@ -148,7 +152,11 @@ impl MiNoteEngineHandle {
             active_pen_xform: None,
             barrel_was_down: false,
             active_shape_kind: ShapeKind::Rectangle,
+            active_shape_style: ShapeStrokeStyle::Solid,
             shape_fill_enabled: false,
+            eraser_radius_pt: 13.0,
+            straight_highlighter: true,
+            laser_seq: 0,
             shape_drag: None,
             lasso_transform: None,
         })

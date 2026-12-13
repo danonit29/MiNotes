@@ -1,7 +1,7 @@
 //! JSON snapshot serialization and premultiplied pixel conversion helpers.
 
 use minote_core::{PenBackendMode, ThemeMode, ToolKind, pen::PenButtonAction};
-use minote_engine::{DocumentKind, LibraryFilter, PageBackground, PageLayoutMode};
+use minote_engine::{DocumentKind, LibraryFilter, PageBackground, PageLayoutMode, ShapeStrokeStyle};
 use minote_pdf::{OutlineItem, ReadingPreset};
 use minote_platform::detect_platform_capabilities;
 
@@ -262,7 +262,10 @@ impl MiNoteEngineHandle {
             }
             .to_string(),
             active_shape_kind: shape_kind_to_str(self.active_shape_kind).to_string(),
+            active_shape_style: shape_style_to_str(self.active_shape_style).to_string(),
             shape_fill_enabled: self.shape_fill_enabled,
+            eraser_radius_pt: self.eraser_radius_pt,
+            straight_highlighter: self.straight_highlighter,
             windows_ink_available: caps.windows_ink_available,
             wintab_detected: caps.wintab_driver_detected,
             live_pen_pressure: self.last_pen_pressure,
@@ -273,6 +276,14 @@ impl MiNoteEngineHandle {
         };
 
         serde_json::to_string(&dto).unwrap_or_else(|_| "{}".to_string())
+    }
+}
+
+pub(crate) fn shape_style_to_str(s: ShapeStrokeStyle) -> &'static str {
+    match s {
+        ShapeStrokeStyle::Solid => "solid",
+        ShapeStrokeStyle::Dashed => "dashed",
+        ShapeStrokeStyle::Dotted => "dotted",
     }
 }
 

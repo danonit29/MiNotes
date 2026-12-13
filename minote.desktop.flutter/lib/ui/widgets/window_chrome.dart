@@ -220,6 +220,7 @@ class AnimatedIconBtn extends StatefulWidget {
   final MiNoteTokens tokens;
   final VoidCallback? onTap;
   final double size;
+  final double iconSize;
 
   const AnimatedIconBtn({
     super.key,
@@ -231,6 +232,7 @@ class AnimatedIconBtn extends StatefulWidget {
     this.enabled = true,
     this.onTap,
     this.size = 32,
+    this.iconSize = 17,
   }) : assert(icon != null || lucideIcon != null);
 
   @override
@@ -268,8 +270,8 @@ class _AnimatedIconBtnState extends State<AnimatedIconBtn> {
           ),
           alignment: Alignment.center,
           child: widget.lucideIcon != null
-              ? LucideIcon(widget.lucideIcon!, size: 17, color: fg)
-              : Icon(widget.icon, size: 17, color: fg),
+              ? LucideIcon(widget.lucideIcon!, size: widget.iconSize, color: fg)
+              : Icon(widget.icon, size: widget.iconSize, color: fg),
         ),
       ),
     );

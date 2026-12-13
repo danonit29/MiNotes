@@ -140,6 +140,7 @@ pub(crate) fn compute_base_content_hash(
     for sh in &page.shapes {
         h = fnv1a_mix(h, sh.id.0.as_u128() as u64);
         h = fnv1a_mix(h, sh.kind as u64);
+        h = fnv1a_mix(h, sh.stroke_style as u64);
         h = fnv1a_mix(h, u64::from(sh.stroke_width_pt.to_bits()));
         for v in sh.rect_pt {
             h = fnv1a_mix(h, u64::from(v.to_bits()));

@@ -15,7 +15,7 @@ pub use edit::LopdfEditor;
 pub use edit::sample_pdf::generate_sample_physics_pdf;
 pub use export::pdf_export::{
     ExportAnnotationRect, ExportCapsule, ExportPageOverlay, ExportShape, ExportShapeKind,
-    ExportStroke,
+    ExportShapeStyle, ExportStroke,
 };
 pub use hayro_backend::{AutoPdfBackend, HayroPdfBackend};
 pub use pool::{PdfRenderJobResult, PdfRenderPool};

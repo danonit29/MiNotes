@@ -14,7 +14,7 @@ use minote_platform::{PenEvent, PenInputProvider};
 use minote_storage::CachedTileKey;
 
 use super::dto::{EngineCommand, HudSnapshotDto};
-use super::snapshot::{tool_to_str, unpremultiply_rgba_in_place};
+use super::snapshot::{shape_style_to_str, tool_to_str, unpremultiply_rgba_in_place};
 use super::worker::RenderJob;
 use crate::MiNoteEngineHandle;
 /// # Safety
@@ -247,6 +247,9 @@ pub unsafe extern "C" fn minote_get_hud_json(handle: *mut MiNoteEngineHandle) ->
         active_tool: tool_to_str(engine.active_tool).to_string(),
         active_color_index: engine.active_color_index,
         stroke_width_pt: engine.stroke_width_pt,
+        eraser_radius_pt: engine.eraser_radius_pt,
+        active_shape_style: shape_style_to_str(engine.active_shape_style).to_string(),
+        straight_highlighter: engine.straight_highlighter,
         live_pen_pressure: engine.last_pen_pressure,
         live_pen_tilt_x: engine.last_pen_tilt_x,
         live_pen_tilt_y: engine.last_pen_tilt_y,

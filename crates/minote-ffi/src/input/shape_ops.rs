@@ -2,9 +2,9 @@
 
 use minote_core::{ColorRgba, ObjectId, PagePoint};
 use minote_engine::{
-    LassoState, Page, ShapeKind, ShapeObject, Stroke, TextObject, normalized_rect, point_hits_shape,
-    scale_shapes_in_box, scale_strokes_anisotropic, scale_texts_in_box, translate_shapes, translate_strokes,
-    translate_texts,
+    LassoState, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, Stroke, TextObject, normalized_rect,
+    point_hits_shape, scale_shapes_in_box, scale_strokes_anisotropic, scale_texts_in_box,
+    translate_shapes, translate_strokes, translate_texts,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +65,7 @@ pub(crate) fn build_drag_shape(
     color: ColorRgba,
     stroke_width_pt: f32,
     fill_enabled: bool,
+    stroke_style: ShapeStrokeStyle,
 ) -> ShapeObject {
     let dist = ((p1.x - p0.x).powi(2) + (p1.y - p0.y).powi(2)).sqrt();
     let directional = matches!(
@@ -95,8 +96,9 @@ pub(crate) fn build_drag_shape(
         kind,
         rect_pt,
         color,
-        stroke_width_pt: stroke_width_pt.clamp(1.0, 4.0),
+        stroke_width_pt: stroke_width_pt.clamp(1.0, 8.0),
         fill_color: (fill_enabled && closed).then_some(ColorRgba::new(color.r, color.g, color.b, 56)),
+        stroke_style,
     }
 }
 
@@ -241,6 +243,7 @@ mod tests {
             ColorRgba::BLACK,
             2.0,
             false,
+            ShapeStrokeStyle::Solid,
         ));
         page
     }
@@ -254,6 +257,7 @@ mod tests {
             ColorRgba::BLACK,
             2.0,
             false,
+            ShapeStrokeStyle::Solid,
         );
         assert_eq!(tiny.rect_pt, [210.0, 230.0, 390.0, 370.0]);
         let drag = build_drag_shape(
@@ -263,6 +267,7 @@ mod tests {
             ColorRgba::BLACK,
             2.0,
             true,
+            ShapeStrokeStyle::Solid,
         );
         assert_eq!(drag.rect_pt, [100.0, 100.0, 200.0, 160.0]);
         assert!(drag.fill_color.is_some());
@@ -273,6 +278,7 @@ mod tests {
             ColorRgba::BLACK,
             2.0,
             true,
+            ShapeStrokeStyle::Solid,
         );
         assert_eq!(arrow.rect_pt, [200.0, 160.0, 100.0, 100.0]);
         assert!(arrow.fill_color.is_none());

@@ -4,7 +4,7 @@ use minote_core::{
     ColorRgba, FolderId, ObjectId, PaperColor, PaperSize, PaperTemplate, StrokeId, ToolKind,
 };
 
-use crate::document::{NoteDocument, Page, ShapeKind, ShapeObject, TextObject};
+use crate::document::{NoteDocument, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, TextObject};
 use crate::ink::{Stroke, StrokePoint};
 /// Builds a rich sample Notebook matching the user's "Calculus Notes" mockup.
 #[must_use]
@@ -31,6 +31,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [176.0, 26.0, 666.0, 68.0],
         color: ColorRgba::new(249, 223, 226, 0),
         stroke_width_pt: 0.0,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(249, 220, 226, 210)),
     });
     page.texts.push(TextObject {
@@ -49,6 +50,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [436.0, 92.0, 436.0, 560.0],
         color: ColorRgba::rgb(138, 152, 198),
         stroke_width_pt: 1.0,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: None,
     });
 
@@ -59,6 +61,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [52.0, 92.0, 272.0, 120.0],
         color: ColorRgba::TRANSPARENT,
         stroke_width_pt: 0.0,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(212, 229, 252, 215)),
     });
     page.texts.push(TextObject {
@@ -77,6 +80,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [54.0, 134.0, 408.0, 248.0],
         color: ColorRgba::new(220, 135, 148, 220),
         stroke_width_pt: 1.2,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(253, 240, 243, 195)),
     });
     page.texts.push(TextObject {
@@ -111,6 +115,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [52.0, 280.0, 144.0, 308.0],
         color: ColorRgba::TRANSPARENT,
         stroke_width_pt: 0.0,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(212, 229, 252, 215)),
     });
     page.texts.push(TextObject {
@@ -143,6 +148,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [216.0, 444.0, 244.0, 470.0],
         color: ColorRgba::TRANSPARENT,
         stroke_width_pt: 0.0,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(249, 216, 222, 220)),
     });
     page.texts.push(TextObject {
@@ -161,6 +167,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [454.0, 92.0, 608.0, 120.0],
         color: ColorRgba::TRANSPARENT,
         stroke_width_pt: 0.0,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(212, 229, 252, 215)),
     });
     page.texts.push(TextObject {
@@ -185,6 +192,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [484.0, 162.0, 672.0, 194.0],
         color: ColorRgba::TRANSPARENT,
         stroke_width_pt: 0.0,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(254, 243, 199, 220)),
     });
     page.texts.push(TextObject {
@@ -203,6 +211,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [454.0, 214.0, 694.0, 242.0],
         color: ColorRgba::TRANSPARENT,
         stroke_width_pt: 0.0,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(212, 229, 252, 215)),
     });
     page.texts.push(TextObject {
@@ -221,6 +230,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [488.0, 354.0, 774.0, 354.0],
         color: ColorRgba::rgb(35, 38, 44),
         stroke_width_pt: 1.5,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: None,
     });
     page.shapes.push(ShapeObject {
@@ -229,6 +239,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [626.0, 448.0, 626.0, 252.0],
         color: ColorRgba::rgb(35, 38, 44),
         stroke_width_pt: 1.5,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: None,
     });
     page.texts.push(TextObject {
@@ -279,6 +290,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [684.0, 258.0, 796.0, 286.0],
         color: ColorRgba::CRIMSON,
         stroke_width_pt: 1.2,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(253, 240, 243, 220)),
     });
     page.texts.push(TextObject {
@@ -295,6 +307,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [722.0, 286.0, 711.5, 326.2],
         color: ColorRgba::CRIMSON,
         stroke_width_pt: 1.2,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: None,
     });
 
@@ -306,7 +319,8 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
             rect_pt: [cx - 3.5, 354.0 - 3.5, cx + 3.5, 354.0 + 3.5],
             color: ColorRgba::CRIMSON,
             stroke_width_pt: 1.0,
-            fill_color: Some(ColorRgba::CRIMSON),
+            stroke_style: ShapeStrokeStyle::Solid,
+        fill_color: Some(ColorRgba::CRIMSON),
         });
     }
 
@@ -342,6 +356,7 @@ pub fn create_sample_calculus_notebook(folder_id: Option<FolderId>) -> NoteDocum
         rect_pt: [460.0, 472.0, 792.0, 538.0],
         color: ColorRgba::new(220, 135, 148, 220),
         stroke_width_pt: 1.2,
+        stroke_style: ShapeStrokeStyle::Solid,
         fill_color: Some(ColorRgba::new(253, 240, 243, 195)),
     });
     page.texts.push(TextObject {

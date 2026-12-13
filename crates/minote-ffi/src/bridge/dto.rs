@@ -107,7 +107,10 @@ pub(crate) struct StateSnapshotDto {
     pub smoothing_strength: f32,
     pub barrel_action: String,
     pub active_shape_kind: String,
+    pub active_shape_style: String,
     pub shape_fill_enabled: bool,
+    pub eraser_radius_pt: f32,
+    pub straight_highlighter: bool,
     pub windows_ink_available: bool,
     pub wintab_detected: bool,
     pub live_pen_pressure: f32,
@@ -229,6 +232,7 @@ pub(crate) enum EngineCommand {
     ToggleGaps,
     CycleReadingMode,
     InsertBlankPage,
+    DuplicatePage,
     RotateCurrentPage,
     GoToPage {
         index: usize,
@@ -243,6 +247,10 @@ pub(crate) enum EngineCommand {
         x: f32,
         y: f32,
         text: String,
+        #[serde(default)]
+        font_size_pt: Option<f32>,
+        #[serde(default)]
+        bold: Option<bool>,
     },
     UpdateTextDocBody {
         body: String,
@@ -260,7 +268,15 @@ pub(crate) enum EngineCommand {
     SelectShapeTool {
         kind: String,
     },
+    SetShapeStrokeStyle {
+        style: String,
+    },
     ToggleShapeFill,
+    SetEraserRadius {
+        radius_pt: f32,
+    },
+    ToggleStraightHighlighter,
+    SnapLiveStrokeToLine,
     DeleteSelection,
     InsertShape {
         kind: String,
@@ -280,6 +296,9 @@ pub(crate) struct HudSnapshotDto {
     pub active_tool: String,
     pub active_color_index: usize,
     pub stroke_width_pt: f32,
+    pub eraser_radius_pt: f32,
+    pub active_shape_style: String,
+    pub straight_highlighter: bool,
     pub live_pen_pressure: f32,
     pub live_pen_tilt_x: f32,
     pub live_pen_tilt_y: f32,

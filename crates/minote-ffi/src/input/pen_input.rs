@@ -33,6 +33,7 @@ impl MiNoteEngineHandle {
                 PALETTE[self.active_color_index],
                 self.stroke_width_pt,
                 self.shape_fill_enabled,
+                self.active_shape_style,
             ),
         ))
     }
@@ -288,6 +289,9 @@ impl MiNoteEngineHandle {
             }
             ToolKind::LaserPointer => {
                 if kind_code == 0 || kind_code == 1 {
+                    if kind_code == 0 {
+                        self.laser_seq = self.laser_seq.wrapping_add(1);
+                    }
                     let now_ms = SystemTime::now()
                         .duration_since(UNIX_EPOCH)
                         .map_or(0, |d| d.as_millis() as u64);
@@ -295,10 +299,8 @@ impl MiNoteEngineHandle {
                         page_index: page_idx,
                         pos: page_pt,
                         created_ms: now_ms,
+                        stroke_seq: self.laser_seq,
                     });
-                    needs_redraw = true;
-                } else if kind_code == 2 {
-                    self.laser_trail.clear();
                     needs_redraw = true;
                 }
             }
@@ -306,7 +308,7 @@ impl MiNoteEngineHandle {
                 if (kind_code == 0 || kind_code == 1)
                     && let Some(page) = session.doc.pages.get(page_idx)
                 {
-                    let radius = 12.0;
+                    let radius = self.eraser_radius_pt;
                     let candidates = page.spatial_index.query_rect(
                         page_pt.x - radius,
                         page_pt.y - radius,
@@ -398,6 +400,7 @@ impl MiNoteEngineHandle {
                             PALETTE[self.active_color_index],
                             self.stroke_width_pt,
                             self.shape_fill_enabled,
+                            self.active_shape_style,
                         );
                         session.history.execute(
                             DocumentCommand::AddShape {
@@ -478,6 +481,9 @@ impl MiNoteEngineHandle {
                             self.stroke_width_pt,
                             &self.settings.pen,
                         );
+                        if effective_tool == ToolKind::Highlighter && self.straight_highlighter {
+                            self.stroke_builder.straight_locked = true;
+                        }
                     }
                     1 => self.stroke_builder.push(page_pt, &sample, &self.settings.pen),
                     2 => {

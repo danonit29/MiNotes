@@ -1,77 +1,5 @@
 part of '../editor_screen.dart';
 
-class _PenFamilyFlyout extends StatelessWidget {
-  final MiNoteController controller;
-  final MiNoteTokens tokens;
-  final VoidCallback onPicked;
-  const _PenFamilyFlyout({
-    required this.controller,
-    required this.tokens,
-    required this.onPicked,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final t = tokens;
-    return _FlyoutCard(
-      tokens: t,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final item in [
-            ('fountain', 'Fountain Pen (Pressure)'),
-            ('ballpoint', 'Ballpoint Pen'),
-            ('pencil', 'Pencil (Tilt Texture)'),
-            ('brush', 'Brush Pen (Calligraphy)'),
-          ])
-            _FlyoutRow(
-              label: item.$2,
-              active: controller.activeTool == item.$1,
-              tokens: t,
-              onTap: () {
-                controller.dispatch({'cmd': 'select_tool', 'tool': item.$1});
-                onPicked();
-              },
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StrokeWidthFlyout extends StatelessWidget {
-  final MiNoteController controller;
-  final MiNoteTokens tokens;
-  final VoidCallback onPicked;
-  const _StrokeWidthFlyout({
-    required this.controller,
-    required this.tokens,
-    required this.onPicked,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return _FlyoutCard(
-      tokens: tokens,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final w in [1.5, 3.0, 5.5, 9.0, 12.0])
-            _FlyoutRow(
-              label: '${w.toStringAsFixed(1)} px',
-              active: (controller.strokeWidthPt - w).abs() < 0.2,
-              tokens: tokens,
-              onTap: () {
-                controller.dispatch({'cmd': 'set_stroke_width', 'width': w});
-                onPicked();
-              },
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 class _MoreToolsFlyout extends StatelessWidget {
   final MiNoteController controller;
   final MiNoteTokens tokens;
@@ -88,138 +16,62 @@ class _MoreToolsFlyout extends StatelessWidget {
     final t = tokens;
     return _FlyoutCard(
       tokens: t,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 460),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _FlyoutRow(
-                label: c.rulerVisible ? 'Hide Ruler' : 'Show Ruler',
-                active: c.rulerVisible,
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'select_tool', 'tool': 'ruler'});
-                  onClose();
-                },
-              ),
-              _FlyoutRow(
-                label: 'Tape Tool (Study Recall)',
-                active: c.activeTool == 'tape',
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'select_tool', 'tool': 'tape'});
-                  onClose();
-                },
-              ),
-              _FlyoutRow(
-                label: 'Laser Pointer',
-                active: c.activeTool == 'laser',
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'select_tool', 'tool': 'laser'});
-                  onClose();
-                },
-              ),
-              _FlyoutRow(
-                label: 'Whole Stroke Eraser',
-                active: c.activeTool == 'whole_eraser',
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'select_tool', 'tool': 'whole_eraser'});
-                  onClose();
-                },
-              ),
-              if (c.activeTool == 'lasso')
-                _FlyoutRow(
-                  label: 'Delete Selected (Del)',
-                  active: false,
-                  tokens: t,
-                  onTap: () {
-                    c.dispatch({'cmd': 'delete_selection'});
-                    onClose();
-                  },
-                ),
-              Divider(color: t.border, height: 8),
-              _FlyoutRow(
-                label: 'Draw 2D Axes (Drag)',
-                active: c.activeTool == 'shape' && c.activeShapeKind == 'coord_2d',
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'select_shape_tool', 'kind': 'coord_2d'});
-                  onClose();
-                },
-              ),
-              _FlyoutRow(
-                label: 'Draw Math Grid (Drag)',
-                active: c.activeTool == 'shape' && c.activeShapeKind == 'grid',
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'select_shape_tool', 'kind': 'grid'});
-                  onClose();
-                },
-              ),
-              for (final sh in const [
-                ('rectangle', 'Draw Rectangle (Drag)'),
-                ('rounded_rect', 'Draw Rounded Rect (Drag)'),
-                ('ellipse', 'Draw Ellipse (Drag)'),
-                ('triangle', 'Draw Triangle (Drag)'),
-                ('diamond', 'Draw Diamond (Drag)'),
-                ('elbow_arrow', 'Draw Elbow Connector (Drag)'),
-                ('curved_arrow', 'Draw Curved Connector (Drag)'),
-                ('line', 'Draw Line (Drag)'),
-                ('arrow', 'Draw Arrow (Drag)'),
-              ])
-                _FlyoutRow(
-                  label: sh.$2,
-                  active: c.activeTool == 'shape' && c.activeShapeKind == sh.$1,
-                  tokens: t,
-                  onTap: () {
-                    c.dispatch({'cmd': 'select_shape_tool', 'kind': sh.$1});
-                    onClose();
-                  },
-                ),
-              _FlyoutRow(
-                label: 'Auto Smart Shape',
-                active: c.activeTool == 'smart_shape',
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'select_tool', 'tool': 'smart_shape'});
-                  onClose();
-                },
-              ),
-              Divider(color: t.border, height: 8),
-              _FlyoutRow(
-                label: 'Layout: ${c.layoutMode}',
-                active: false,
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'cycle_layout'});
-                  onClose();
-                },
-              ),
-              _FlyoutRow(
-                label: c.showGaps ? 'Gaps: Shown (Click to Join)' : 'Gaps: Joined',
-                active: !c.showGaps,
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'toggle_gaps'});
-                  onClose();
-                },
-              ),
-              if (c.activeIsPdf)
-                _FlyoutRow(
-                  label: 'PDF Reading Mode: ${c.readingMode}',
-                  active: c.readingMode != 'original',
-                  tokens: t,
-                  onTap: () {
-                    c.dispatch({'cmd': 'cycle_reading_mode'});
-                    onClose();
-                  },
-                ),
-            ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _FlyoutRow(
+            icon: Icons.straighten_rounded,
+            label: c.rulerVisible ? 'Hide Ruler' : 'Show Ruler',
+            active: c.rulerVisible,
+            tokens: t,
+            onTap: () {
+              c.dispatch({'cmd': 'select_tool', 'tool': 'ruler'});
+              onClose();
+            },
           ),
-        ),
+          _FlyoutRow(
+            icon: Icons.content_copy_rounded,
+            label: 'Duplicate Page',
+            active: false,
+            tokens: t,
+            onTap: () {
+              c.dispatch({'cmd': 'duplicate_page'}, refreshThumbs: true);
+              onClose();
+            },
+          ),
+          if (c.activeTool == 'lasso')
+            _FlyoutRow(
+              icon: Icons.delete_outline_rounded,
+              label: 'Delete Selected (Del)',
+              active: false,
+              tokens: t,
+              onTap: () {
+                c.dispatch({'cmd': 'delete_selection'});
+                onClose();
+              },
+            ),
+          Divider(color: t.border, height: 8),
+          _FlyoutRow(
+            icon: Icons.view_agenda_outlined,
+            label: 'Layout: ${c.layoutMode}',
+            active: false,
+            tokens: t,
+            onTap: () {
+              c.dispatch({'cmd': 'cycle_layout'});
+              onClose();
+            },
+          ),
+          _FlyoutRow(
+            icon: Icons.view_day_outlined,
+            label: c.showGaps ? 'Gaps: Shown (Join)' : 'Gaps: Joined',
+            active: !c.showGaps,
+            tokens: t,
+            onTap: () {
+              c.dispatch({'cmd': 'toggle_gaps'});
+              onClose();
+            },
+          ),
+        ],
       ),
     );
   }
@@ -359,11 +211,13 @@ class _FlyoutCard extends StatelessWidget {
 }
 
 class _FlyoutRow extends StatelessWidget {
+  final IconData icon;
   final String label;
   final bool active;
   final MiNoteTokens tokens;
   final VoidCallback onTap;
   const _FlyoutRow({
+    required this.icon,
     required this.label,
     required this.active,
     required this.tokens,
@@ -372,6 +226,7 @@ class _FlyoutRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fg = active ? tokens.accent : tokens.textPrimary;
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: onTap,
@@ -382,13 +237,21 @@ class _FlyoutRow extends StatelessWidget {
           color: active ? tokens.selection : Colors.transparent,
           borderRadius: BorderRadius.circular(8),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? tokens.accent : tokens.textPrimary,
-            fontSize: 12.5,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-          ),
+        child: Row(
+          children: [
+            Icon(icon, size: 17, color: fg),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 12.5,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -4,12 +4,12 @@ mod doc_ops;
 mod export_ops;
 
 use minote_core::{
-    ColorRgba, DocId, FolderId, ObjectId, PaperColor, PaperSize, PaperTemplate, PenBackendMode,
-    ScreenPoint, ThemeMode, ToolKind, pen::PenButtonAction,
+    ColorRgba, DocId, FolderId, ObjectId, PageId, PaperColor, PaperSize, PaperTemplate,
+    PenBackendMode, ScreenPoint, ThemeMode, ToolKind, pen::PenButtonAction,
 };
 use minote_engine::{
     DocumentKind, FolderItem, LibraryFilter, Page, PageBackground, PageLayoutMode, ShapeKind,
-    TextObject, ZoomFit,
+    ShapeStrokeStyle, TextObject, ZoomFit,
 };
 use minote_pdf::{PdfBackend, ReadingPreset};
 use minote_storage::DocumentCommand;
@@ -385,6 +385,31 @@ impl MiNoteEngineHandle {
                     self.dirty_canvas = true;
                 }
             }
+            EngineCommand::DuplicatePage => {
+                if let Some(id) = self.active_doc_id
+                    && let Some(s) = self.sessions.get_mut(&id)
+                {
+                    let cur = s.viewport.current_page;
+                    if let Some(src) = s.doc.pages.get(cur) {
+                        let mut cloned = src.clone();
+                        cloned.id = PageId::new();
+                        cloned.rebuild_spatial_index();
+                        let insert_at = cur + 1;
+                        let jp = self.workspace.journal_path(id);
+                        s.history.execute(
+                            DocumentCommand::InsertPage {
+                                page_index: insert_at,
+                                page: cloned,
+                            },
+                            &mut s.doc,
+                            Some(&jp),
+                        );
+                        s.viewport.go_to_page(&s.doc.pages, insert_at, true);
+                        self.request_visible_pdf_tiles();
+                        self.dirty_canvas = true;
+                    }
+                }
+            }
             EngineCommand::RotateCurrentPage => {
                 if let Some(id) = self.active_doc_id
                     && let Some(s) = self.sessions.get_mut(&id)
@@ -445,7 +470,13 @@ impl MiNoteEngineHandle {
                     self.dirty_canvas = true;
                 }
             }
-            EngineCommand::AddTextAt { x, y, text } => {
+            EngineCommand::AddTextAt {
+                x,
+                y,
+                text,
+                font_size_pt,
+                bold,
+            } => {
                 let trimmed = text.trim();
                 if trimmed.is_empty() {
                     return;
@@ -464,8 +495,8 @@ impl MiNoteEngineHandle {
                                 rect_pt: [page_pt.x, page_pt.y, page_pt.x + 260.0, page_pt.y + 80.0],
                                 text: trimmed.to_string(),
                                 color: PALETTE[self.active_color_index],
-                                font_size_pt: 14.0,
-                                bold: false,
+                                font_size_pt: font_size_pt.unwrap_or(14.0).clamp(8.0, 72.0),
+                                bold: bold.unwrap_or(false),
                             },
                         },
                         &mut s.doc,
@@ -521,9 +552,28 @@ impl MiNoteEngineHandle {
                 self.active_tool = ToolKind::Shape;
                 self.dirty_canvas = true;
             }
+            EngineCommand::SetShapeStrokeStyle { style } => {
+                self.active_shape_style = match style.as_str() {
+                    "dashed" => ShapeStrokeStyle::Dashed,
+                    "dotted" => ShapeStrokeStyle::Dotted,
+                    _ => ShapeStrokeStyle::Solid,
+                };
+                self.dirty_canvas = true;
+            }
             EngineCommand::ToggleShapeFill => {
                 self.shape_fill_enabled = !self.shape_fill_enabled;
                 self.dirty_canvas = true;
+            }
+            EngineCommand::SetEraserRadius { radius_pt } => {
+                self.eraser_radius_pt = radius_pt.clamp(4.0, 48.0);
+            }
+            EngineCommand::ToggleStraightHighlighter => {
+                self.straight_highlighter = !self.straight_highlighter;
+            }
+            EngineCommand::SnapLiveStrokeToLine => {
+                if self.stroke_builder.lock_straight_line() {
+                    self.dirty_canvas = true;
+                }
             }
             EngineCommand::DeleteSelection => {
                 self.delete_lasso_selection();
@@ -547,6 +597,7 @@ impl MiNoteEngineHandle {
                             color: PALETTE[self.active_color_index],
                             stroke_width_pt: self.stroke_width_pt.clamp(1.0, 4.0),
                             fill_color: None,
+                            stroke_style: self.active_shape_style,
                         };
                         let jp = self.workspace.journal_path(id);
                         s.history.execute(

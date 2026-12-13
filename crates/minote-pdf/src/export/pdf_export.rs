@@ -42,6 +42,14 @@ pub enum ExportShapeKind {
     CurvedArrow,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ExportShapeStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
 #[derive(Clone, Debug)]
 pub struct ExportShape {
     pub kind: ExportShapeKind,
@@ -49,6 +57,7 @@ pub struct ExportShape {
     pub color: ColorRgba,
     pub stroke_width_pt: f32,
     pub fill_color: Option<ColorRgba>,
+    pub stroke_style: ExportShapeStyle,
 }
 
 #[derive(Clone, Debug)]
@@ -168,6 +177,23 @@ fn append_shape_ops(ops: &mut Vec<Operation>, shape: &ExportShape, h: f32) {
     ops.push(Operation::new("J", vec![Object::Integer(1)]));
     ops.push(Operation::new("j", vec![Object::Integer(1)]));
     ops.push(Operation::new("w", vec![real(shape.stroke_width_pt.max(0.5))]));
+    match shape.stroke_style {
+        ExportShapeStyle::Solid => {}
+        ExportShapeStyle::Dashed => {
+            let w = shape.stroke_width_pt.max(0.5);
+            ops.push(Operation::new(
+                "d",
+                vec![Object::Array(vec![real(w * 3.2), real(w * 2.2)]), real(0.0)],
+            ));
+        }
+        ExportShapeStyle::Dotted => {
+            let w = shape.stroke_width_pt.max(0.5);
+            ops.push(Operation::new(
+                "d",
+                vec![Object::Array(vec![real(0.5), real(w * 2.1)]), real(0.0)],
+            ));
+        }
+    }
     ops.push(color_op("RG", shape.color));
     let closed = matches!(
         shape.kind,

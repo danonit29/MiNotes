@@ -199,6 +199,7 @@ pub struct LaserTrailPoint {
     pub page_index: usize,
     pub pos: PagePoint,
     pub created_ms: u64,
+    pub stroke_seq: u64,
 }
 
 const MODELER_MIN_OUTPUT_RATE_HZ: f64 = 120.0;
@@ -235,6 +236,7 @@ pub struct StrokeBuilder {
     last_modeler_pressure: f64,
     sim_pressure: f64,
     last_tilt: (f32, f32),
+    pub straight_locked: bool,
     pub active: Option<LiveStrokeState>,
 }
 
@@ -255,7 +257,54 @@ impl StrokeBuilder {
             last_modeler_pressure: 0.0,
             sim_pressure: 0.5,
             last_tilt: (0.0, 0.0),
+            straight_locked: false,
             active: None,
+        }
+    }
+
+    /// Snaps the active stroke into a straight segment from start to the current tip.
+    pub fn lock_straight_line(&mut self) -> bool {
+        let Some(live) = self.active.as_mut() else {
+            return false;
+        };
+        let Some(first) = live.raw_points.first().copied() else {
+            return false;
+        };
+        let end_x = self.last_modeler_pos.0 as f32;
+        let end_y = self.last_modeler_pos.1 as f32;
+        let p = live
+            .raw_points
+            .iter()
+            .map(|pt| pt.pressure)
+            .sum::<f32>()
+            / (live.raw_points.len().max(1) as f32);
+        let end_dt = live.raw_points.last().map_or(1, |pt| pt.dt_ms.max(1));
+        Self::rebuild_straight_points(&mut live.raw_points, first, end_x, end_y, p.clamp(0.1, 1.0), end_dt);
+        live.predicted_tip = None;
+        self.straight_locked = true;
+        true
+    }
+
+    fn rebuild_straight_points(
+        pts: &mut Vec<StrokePoint>,
+        start: StrokePoint,
+        end_x: f32,
+        end_y: f32,
+        pressure: f32,
+        end_dt: u16,
+    ) {
+        const STEPS: usize = 12;
+        pts.clear();
+        for i in 0..=STEPS {
+            let t = i as f32 / STEPS as f32;
+            pts.push(StrokePoint {
+                x: start.x + (end_x - start.x) * t,
+                y: start.y + (end_y - start.y) * t,
+                pressure,
+                tilt_x: start.tilt_x,
+                tilt_y: start.tilt_y,
+                dt_ms: ((end_dt as f32) * t).round() as u16,
+            });
         }
     }
 
@@ -311,7 +360,9 @@ impl StrokeBuilder {
         } else {
             OneEuroFilter::new(2.6, 0.05)
         };
-        if self.use_modeler {
+        if self.straight_locked {
+            // Keep straight line intact without modeler curve distortion at stroke end.
+        } else if self.use_modeler {
             let params = modeler_params_for_smoothing(config.smoothing_strength);
             if self.modeler.reset_w_params(params).is_err() {
                 self.modeler.reset();
@@ -372,6 +423,7 @@ impl StrokeBuilder {
             }]
         };
 
+        self.straight_locked = false;
         self.active = Some(LiveStrokeState {
             page_index,
             tool,
@@ -419,6 +471,22 @@ impl StrokeBuilder {
         self.last_tilt = (sample.tilt_x, sample.tilt_y);
 
         let dt_ms = ((sample.timestamp_us.saturating_sub(self.start_ts_us)) / 1000).min(65535) as u16;
+        if self.straight_locked
+            && let Some(live) = self.active.as_mut()
+            && let Some(first) = live.raw_points.first().copied()
+        {
+            let avg_p = live.raw_points.last().map_or(pressure as f32, |pt| pt.pressure);
+            Self::rebuild_straight_points(
+                &mut live.raw_points,
+                first,
+                page_pt.x,
+                page_pt.y,
+                avg_p,
+                dt_ms.max(1),
+            );
+            live.predicted_tip = None;
+            return;
+        }
         if !self.use_modeler {
             let (fx, fy) = if self.filter_low_latency {
                 self.one_euro.filter(page_pt.x, page_pt.y, sample.timestamp_us)
@@ -493,7 +561,9 @@ impl StrokeBuilder {
         let mut live = self.active.take()?;
         live.predicted_tip = None;
 
-        if self.use_modeler {
+        if self.straight_locked {
+            // Keep straight line intact without modeler curve distortion at stroke end.
+        } else if self.use_modeler {
             self.modeler_time_s += 0.001;
             let up_input = ModelerInput {
                 event_type: ModelerInputEventType::Up,
@@ -529,7 +599,7 @@ impl StrokeBuilder {
                 ..p
             });
         }
-        let points = if self.use_modeler {
+        let points = if self.use_modeler || self.straight_locked {
             live.raw_points
         } else {
             catmull_rom_resample(&live.raw_points, 1.2)

@@ -54,6 +54,7 @@ mod tests {
             color: ColorRgba::BLACK,
             stroke_width_pt: 2.0,
             fill_color: None,
+            stroke_style: crate::document::ShapeStrokeStyle::Solid,
         }
     }
 
