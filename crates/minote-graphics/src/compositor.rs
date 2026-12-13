@@ -489,7 +489,7 @@ fn draw_page_background_and_pdf(
             let target_quant = (xf.scale * 100.0).round() as u32;
             let backdrop_scale = (BASE_BACKDROP_SIDE / page.width_pt.max(page.height_pt))
                 .min(xf.scale)
-                .max(0.6);
+                .max(0.3);
             let backdrop_quant = (backdrop_scale * 100.0).round() as u32;
             let pw_px = dw.ceil().max(1.0) as u32;
             let ph_px = dh.ceil().max(1.0) as u32;
@@ -509,13 +509,14 @@ fn draw_page_background_and_pdf(
                         tiny_skia::PixmapRef::from_bytes(&entry.rgba_premul, entry.width, entry.height)
                 {
                     let exact_px = entry.width == pw_px && entry.height == ph_px;
+                    let near_1to1 = entry.width.abs_diff(pw_px) <= 1 && entry.height.abs_diff(ph_px) <= 1;
                     let paint = PixmapPaint {
                         opacity: 1.0,
                         blend_mode: BlendMode::SourceOver,
-                        quality: if exact_px {
+                        quality: if exact_px || near_1to1 {
                             tiny_skia::FilterQuality::Nearest
                         } else {
-                            tiny_skia::FilterQuality::Bilinear
+                            tiny_skia::FilterQuality::Bicubic
                         },
                     };
                     if exact_px {
@@ -535,7 +536,8 @@ fn draw_page_background_and_pdf(
                             0,
                             tile_pm,
                             &paint,
-                            Transform::from_translate(xf.origin_x, xf.origin_y).pre_scale(sx, sy),
+                            Transform::from_translate(xf.origin_x.round(), xf.origin_y.round())
+                                .pre_scale(sx, sy),
                             None,
                         );
                     }

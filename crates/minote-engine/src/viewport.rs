@@ -691,10 +691,10 @@ impl ViewportEngine {
             let full_w = page.width_pt * target_scale;
             let full_h = page.height_pt * target_scale;
 
-            // Always request a crisp backdrop capped at BASE_BACKDROP_SIDE
+            // Always request a crisp backdrop matched to target_scale down to 0.3x, capped at BASE_BACKDROP_SIDE
             let backdrop_scale = (BASE_BACKDROP_SIDE / page.width_pt.max(page.height_pt))
                 .min(target_scale)
-                .max(0.6);
+                .max(0.3);
             specs.push(TileRequestSpec {
                 page_index: placed.page_index,
                 pdf_page_index,

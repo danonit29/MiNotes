@@ -20,7 +20,7 @@ class _CanvasScenePainter extends CustomPainter {
         image!,
         src,
         Offset.zero & size,
-        Paint()..filterQuality = exact1to1 ? FilterQuality.none : FilterQuality.low,
+        Paint()..filterQuality = exact1to1 ? FilterQuality.none : FilterQuality.medium,
       );
     }
   }
