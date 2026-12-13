@@ -164,4 +164,77 @@ mod tests {
             .expect("rotated ellipse recognized");
         assert_eq!(kind_ell, super::shape_classifier::QuickShapeKind::Ellipse);
     }
+
+    #[test]
+    fn hand_drawn_circle_with_wobble_and_hold_cluster_does_not_become_polygon() {
+        let mut pts = Vec::new();
+        for i in 0..=44 {
+            let t = (i as f32 / 44.0) * std::f32::consts::TAU;
+            let wobble = 1.0 + 0.03 * (3.0 * t).sin();
+            pts.push(pt(
+                180.0 + 62.0 * wobble * t.cos(),
+                180.0 + 57.0 * wobble * t.sin(),
+                (i * 10) as u16,
+            ));
+        }
+        // Simulate 20 jittery hold samples clustered at the endpoint
+        let end_pt = *pts.last().unwrap();
+        for k in 1..=20 {
+            pts.push(pt(
+                end_pt.x + ((k % 3) as f32) * 0.5,
+                end_pt.y - ((k % 2) as f32) * 0.4,
+                450 + k * 15,
+            ));
+        }
+        let (kind, out) = super::shape_classifier::classify_closed_stroke_points(&pts, 0.6)
+            .expect("imperfect circle should classify");
+        assert_eq!(kind, super::shape_classifier::QuickShapeKind::Circle);
+        assert!(out.len() >= 60);
+    }
+
+    #[test]
+    fn hand_drawn_triangle_from_mid_edge_with_bow_and_gap_stays_triangle() {
+        // Start mid-edge on right side, go to top -> bottom-left -> bottom-right -> stop with gap
+        let mid_right = (145.0_f32, 130.0_f32);
+        let top = (110.0_f32, 40.0_f32);
+        let bl = (35.0_f32, 200.0_f32);
+        let br = (175.0_f32, 185.0_f32);
+        let near_mid = (150.0_f32, 142.0_f32);
+
+        let mut pts = Vec::new();
+        let push_seg = |acc: &mut Vec<StrokePoint>, a: (f32, f32), b: (f32, f32), bow: f32| {
+            for s in 0..8 {
+                let t = s as f32 / 8.0;
+                let arc = (t * std::f32::consts::PI).sin() * bow;
+                acc.push(pt(a.0 + (b.0 - a.0) * t + arc, a.1 + (b.1 - a.1) * t, 0));
+            }
+        };
+        push_seg(&mut pts, mid_right, top, 0.0);
+        push_seg(&mut pts, top, bl, 1.5);
+        push_seg(&mut pts, bl, br, 0.0);
+        push_seg(&mut pts, br, near_mid, 3.5);
+        pts.push(pt(near_mid.0, near_mid.1, 300));
+
+        let (kind, out) = super::shape_classifier::classify_closed_stroke_points(&pts, 0.6)
+            .expect("triangle should classify");
+        assert_eq!(kind, super::shape_classifier::QuickShapeKind::Triangle);
+        // 3 edges * 6 samples + 1 = 19 points
+        assert_eq!(out.len(), 19);
+
+        // Ensure genuine 4-vertex trapezoid is NOT collapsed to Triangle
+        let mut trap = Vec::new();
+        let tv = [(70.0, 50.0), (160.0, 50.0), (200.0, 170.0), (40.0, 170.0)];
+        for i in 0..4 {
+            let a = tv[i];
+            let b = tv[(i + 1) % 4];
+            for s in 0..7 {
+                let t = s as f32 / 7.0;
+                trap.push(pt(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, 0));
+            }
+        }
+        trap.push(pt(tv[0].0, tv[0].1, 200));
+        let (kind_trap, _) = super::shape_classifier::classify_closed_stroke_points(&trap, 0.6)
+            .expect("trapezoid should classify");
+        assert_eq!(kind_trap, super::shape_classifier::QuickShapeKind::Polygon);
+    }
 }

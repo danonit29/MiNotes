@@ -222,15 +222,35 @@ pub fn fit_ellipse(pts: &[Pt2]) -> EllipseFit {
     }
 
     let mut angle_rad = dir_y.atan2(dir_x);
+    let (mut suu, mut suv, mut svv, mut ru, mut rv) = (0.0, 0.0, 0.0, 0.0, 0.0);
     let (mut sum_a, mut sum_b) = (0.0, 0.0);
     for &p in pts {
         let dx = p.x - c.x;
         let dy = p.y - c.y;
-        sum_a += (dx * dir_x + dy * dir_y).abs();
-        sum_b += (-dx * dir_y + dy * dir_x).abs();
+        let u = dx * dir_x + dy * dir_y;
+        let v = -dx * dir_y + dy * dir_x;
+        let u2 = u * u;
+        let v2 = v * v;
+        suu += u2 * u2;
+        suv += u2 * v2;
+        svv += v2 * v2;
+        ru += u2;
+        rv += v2;
+        sum_a += u.abs();
+        sum_b += v.abs();
     }
-    let mut semi_major = (sum_a / n) * FRAC_PI_2;
-    let mut semi_minor = (sum_b / n) * FRAC_PI_2;
+    let det_ab = suu * svv - suv * suv;
+    let (mut semi_major, mut semi_minor) = if det_ab.abs() > 1e-18 {
+        let a_inv2 = (ru * svv - rv * suv) / det_ab;
+        let b_inv2 = (suu * rv - suv * ru) / det_ab;
+        if a_inv2 > 1e-12 && b_inv2 > 1e-12 {
+            (a_inv2.sqrt().recip(), b_inv2.sqrt().recip())
+        } else {
+            ((sum_a / n) * FRAC_PI_2, (sum_b / n) * FRAC_PI_2)
+        }
+    } else {
+        ((sum_a / n) * FRAC_PI_2, (sum_b / n) * FRAC_PI_2)
+    };
     if semi_major < semi_minor {
         std::mem::swap(&mut semi_major, &mut semi_minor);
         angle_rad += FRAC_PI_2;
@@ -564,6 +584,147 @@ fn sample_crossed_star(fit: StarFit, samples_per_edge: usize) -> Vec<Pt2> {
     sample_polygon(&verts, samples_per_edge)
 }
 
+fn resample_open_uniform(pts: &[Pt2], target_count: usize) -> Vec<Pt2> {
+    if pts.len() < 2 || target_count < 2 {
+        return pts.to_vec();
+    }
+    let mut cum = Vec::with_capacity(pts.len());
+    cum.push(0.0_f64);
+    let mut total = 0.0_f64;
+    for i in 1..pts.len() {
+        total += pts[i - 1].dist(pts[i]);
+        cum.push(total);
+    }
+    if total < 1e-6 {
+        return vec![pts[0]];
+    }
+    let mut out = Vec::with_capacity(target_count);
+    let mut seg = 0usize;
+    let denom = (target_count - 1) as f64;
+    for k in 0..target_count {
+        let s = total * (k as f64) / denom;
+        while seg + 1 < cum.len() && cum[seg + 1] < s {
+            seg += 1;
+        }
+        let s0 = cum[seg];
+        let s1 = cum[(seg + 1).min(cum.len() - 1)];
+        let span = s1 - s0;
+        let t = if span > 1e-9 { ((s - s0) / span).clamp(0.0, 1.0) } else { 0.0 };
+        let a = pts[seg];
+        let b = pts[(seg + 1).min(pts.len() - 1)];
+        out.push(Pt2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+    }
+    out
+}
+
+fn reorder_loop_at_farthest_corner(pts: &[Pt2], center: Pt2) -> Vec<Pt2> {
+    let mut clean: Vec<Pt2> = Vec::with_capacity(pts.len());
+    for &p in pts {
+        if clean.last().is_none_or(|prev| prev.dist(p) > 1e-4) {
+            clean.push(p);
+        }
+    }
+    if clean.len() >= 2 && clean[0].dist(clean[clean.len() - 1]) < 1e-4 {
+        clean.pop();
+    }
+    if clean.is_empty() {
+        return pts.to_vec();
+    }
+    let mut far_idx = 0usize;
+    let mut far_d = -1.0_f64;
+    for (i, &p) in clean.iter().enumerate() {
+        let d = p.dist(center);
+        if d > far_d {
+            far_d = d;
+            far_idx = i;
+        }
+    }
+    let n = clean.len();
+    let mut loop_pts = Vec::with_capacity(n + 1);
+    for off in 0..n {
+        loop_pts.push(clean[(far_idx + off) % n]);
+    }
+    loop_pts.push(clean[far_idx]);
+    loop_pts
+}
+
+fn vertex_chord_deviation(verts: &[Pt2], idx: usize) -> (f64, f64) {
+    let n = verts.len();
+    let prev = verts[(idx + n - 1) % n];
+    let curr = verts[idx];
+    let next = verts[(idx + 1) % n];
+    let dev = point_to_segment_distance(curr, prev, next);
+    let turn = angle_between(
+        Pt2::new(curr.x - prev.x, curr.y - prev.y),
+        Pt2::new(next.x - curr.x, next.y - curr.y),
+    );
+    (dev, turn)
+}
+
+fn prune_closed_polygon_vertices(verts: &mut Vec<Pt2>, diag: f64, eps: f64) {
+    let min_edge = (diag * 0.045).max(eps);
+    while verts.len() > 3 {
+        let n = verts.len();
+        let mut best_edge = None;
+        let mut best_len = min_edge;
+        for i in 0..n {
+            let d = verts[i].dist(verts[(i + 1) % n]);
+            if d < best_len {
+                best_len = d;
+                best_edge = Some(i);
+            }
+        }
+        let Some(i) = best_edge else {
+            break;
+        };
+        let j = (i + 1) % n;
+        let (_, turn_i) = vertex_chord_deviation(verts, i);
+        let (_, turn_j) = vertex_chord_deviation(verts, j);
+        let drop = if turn_i <= turn_j { i } else { j };
+        verts.remove(drop);
+    }
+
+    let flat_turn_rad = 28.0_f64.to_radians();
+    while verts.len() > 3 {
+        let mut weakest_idx = 0usize;
+        let mut weakest_dev = f64::MAX;
+        let mut weakest_turn = f64::MAX;
+        for i in 0..verts.len() {
+            let (dev, turn) = vertex_chord_deviation(verts, i);
+            let norm_dev = dev / diag;
+            if norm_dev < weakest_dev {
+                weakest_dev = norm_dev;
+                weakest_turn = turn;
+                weakest_idx = i;
+            }
+        }
+        if (weakest_dev < 0.045 && weakest_turn < flat_turn_rad) || weakest_dev < 0.022 {
+            verts.remove(weakest_idx);
+        } else {
+            break;
+        }
+    }
+}
+
+fn best_triangle_from_quad(verts: &[Pt2], pts: &[Pt2]) -> Option<(Vec<Pt2>, f64)> {
+    if verts.len() != 4 {
+        return None;
+    }
+    let mut best: Option<(Vec<Pt2>, f64)> = None;
+    for skip in 0..4 {
+        let cand: Vec<Pt2> = verts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &v)| (i != skip).then_some(v))
+            .collect();
+        let res = mean_distance_to_segments(pts, &cand, true);
+        if best.as_ref().is_none_or(|(_, r)| res < *r) {
+            best = Some((cand, res));
+        }
+    }
+    best
+}
+
 /// Competitive shape classification ported from `krita-quickshape` + 5-stroke crossed-star support.
 #[must_use]
 pub fn classify_closed_shape(pts: &[Pt2], confidence_threshold: f64) -> Option<ClassifyResult> {
@@ -575,7 +736,20 @@ pub fn classify_closed_shape(pts: &[Pt2], confidence_threshold: f64) -> Option<C
         return None;
     }
 
-    let score = |residual: f64| -> f64 { (1.0 - (residual / diag) * 20.0).max(0.0) };
+    // Resample uniformly along arc length so hold-endpoint clusters do not bias fits.
+    let resampled = resample_open_uniform(pts, 80);
+    let eval_pts = if resampled.len() >= 2
+        && resampled[0].dist(resampled[resampled.len() - 1]) < 1e-3
+    {
+        &resampled[..resampled.len() - 1]
+    } else {
+        &resampled[..]
+    };
+    if eval_pts.len() < 5 {
+        return None;
+    }
+
+    let score = |residual: f64| -> f64 { (1.0 - (residual / diag) * 16.0).max(0.0) };
     let mut best = ClassifyResult {
         kind: QuickShapeKind::None,
         confidence: 0.0,
@@ -583,33 +757,33 @@ pub fn classify_closed_shape(pts: &[Pt2], confidence_threshold: f64) -> Option<C
     };
 
     // 1. Circle (Kåsa)
-    let cf = fit_circle(pts);
+    let cf = fit_circle(eval_pts);
     if cf.radius > 1e-4 {
         let conf = score(cf.residual);
         if conf > best.confidence {
             best = ClassifyResult {
                 kind: QuickShapeKind::Circle,
                 confidence: conf,
-                points: sample_circle(cf, 56),
+                points: sample_circle(cf, 64),
             };
         }
     }
 
-    // 2. Rotated Ellipse (beats Circle if aspect < 0.94)
-    let ef = fit_ellipse(pts);
-    if ef.semi_major > 1e-4 && ef.semi_minor > 1e-4 && (ef.semi_minor / ef.semi_major) < 0.94 {
+    // 2. Rotated Ellipse (beats Circle only for noticeably non-circular aspect < 0.88)
+    let ef = fit_ellipse(eval_pts);
+    if ef.semi_major > 1e-4 && ef.semi_minor > 1e-4 && (ef.semi_minor / ef.semi_major) < 0.88 {
         let conf = score(ef.residual);
         if conf > best.confidence {
             best = ClassifyResult {
                 kind: QuickShapeKind::Ellipse,
                 confidence: conf,
-                points: sample_ellipse(ef, 56),
+                points: sample_ellipse(ef, 64),
             };
         }
     }
 
     // 3. 10-vertex outline Star (polar extrema)
-    let sf = fit_star_outline(pts);
+    let sf = fit_star_outline(&resampled);
     if sf.residual < f64::MAX {
         let conf = score(sf.residual);
         if conf > best.confidence {
@@ -623,19 +797,24 @@ pub fn classify_closed_shape(pts: &[Pt2], confidence_threshold: f64) -> Option<C
 
     // 4. Polygon (Triangle, Rectangle, 10-vertex Star, 5-stroke Crossed Star, arbitrary Polygon)
     let epsilon = diag * 0.025;
-    let mut verts = rdp_simplify_pt2(pts, epsilon);
-    if verts.len() >= 3 && verts[0].dist(verts[verts.len() - 1]) < epsilon * 2.5 {
+    let loop_center = centroid(eval_pts);
+    let ordered = reorder_loop_at_farthest_corner(pts, loop_center);
+    let mut verts = rdp_simplify_pt2(&ordered, epsilon);
+    if verts.len() >= 2 && verts[0].dist(verts[verts.len() - 1]) < 1e-3 {
         verts.pop();
     }
+    prune_closed_polygon_vertices(&mut verts, diag, epsilon);
     let nv = verts.len();
     if nv >= 3 {
-        let poly_res = mean_distance_to_segments(pts, &verts, true);
+        let poly_res = mean_distance_to_segments(eval_pts, &verts, true);
         let poly_conf = score(poly_res);
         if nv == 5
-            && let Some(cs) = fit_crossed_star_from_vertices(pts, &verts)
+            && let Some(cs) = fit_crossed_star_from_vertices(eval_pts, &verts)
         {
             let star_conf = score(cs.residual);
-            if star_conf >= poly_conf.max(best.confidence) - 0.05 && star_conf >= confidence_threshold {
+            if star_conf >= poly_conf.max(best.confidence) - 0.05
+                && star_conf >= confidence_threshold
+            {
                 best = ClassifyResult {
                     kind: QuickShapeKind::Star,
                     confidence: star_conf.max(poly_conf),
@@ -643,47 +822,67 @@ pub fn classify_closed_shape(pts: &[Pt2], confidence_threshold: f64) -> Option<C
                 };
             }
         }
-        if poly_conf > best.confidence {
-            let rect_tol_rad = 15.0_f64.to_radians();
-            if nv == 3 {
+
+        let rect_tol_rad = 15.0_f64.to_radians();
+        if nv == 3 {
+            if poly_conf > best.confidence {
                 best = ClassifyResult {
                     kind: QuickShapeKind::Triangle,
                     confidence: poly_conf,
                     points: sample_polygon(&verts, 6),
                 };
-            } else if nv == 4
-                && let Some(rect_verts) = fit_rectangle_from_quad(&verts, rect_tol_rad)
-            {
-                let rect_res = mean_distance_to_segments(pts, &rect_verts, true);
-                let rect_conf = score(rect_res);
-                if rect_conf >= confidence_threshold - 0.04 {
+            }
+        } else if nv == 4 {
+            let rect_candidate = fit_rectangle_from_quad(&verts, rect_tol_rad).and_then(|rv| {
+                let r_conf = score(mean_distance_to_segments(eval_pts, &rv, true));
+                (r_conf >= confidence_threshold - 0.04).then_some((rv, r_conf))
+            });
+            if let Some((rect_verts, rect_conf)) = rect_candidate {
+                if rect_conf > best.confidence {
                     best = ClassifyResult {
                         kind: QuickShapeKind::Rectangle,
                         confidence: rect_conf,
                         points: sample_polygon(&rect_verts, 6),
                     };
-                } else {
+                }
+            } else {
+                let adj_quad_conf = (poly_conf - 0.04).max(0.0);
+                let tri_candidate = best_triangle_from_quad(&verts, eval_pts)
+                    .map(|(tv, tr)| (tv, score(tr)));
+                if let Some((tri_verts, tri_conf)) = tri_candidate
+                    && tri_conf >= confidence_threshold
+                    && tri_conf >= adj_quad_conf
+                {
+                    if tri_conf > best.confidence {
+                        best = ClassifyResult {
+                            kind: QuickShapeKind::Triangle,
+                            confidence: tri_conf,
+                            points: sample_polygon(&tri_verts, 6),
+                        };
+                    }
+                } else if adj_poly_beats_best(adj_quad_conf, nv, &best, confidence_threshold) {
                     best = ClassifyResult {
                         kind: QuickShapeKind::Polygon,
-                        confidence: poly_conf,
+                        confidence: adj_quad_conf,
                         points: sample_polygon(&verts, 6),
                     };
                 }
-            } else if nv == 10 && is_alternating_star_polygon(&verts, centroid(pts)) {
-                let c = centroid(pts);
+            }
+        } else if nv == 10 && is_alternating_star_polygon(&verts, loop_center) {
+            if poly_conf > best.confidence {
                 let (mut outer_s, mut inner_s) = (0.0, 0.0);
                 for (i, &v) in verts.iter().enumerate() {
                     if i % 2 == 0 {
-                        outer_s += v.dist(c);
+                        outer_s += v.dist(loop_center);
                     } else {
-                        inner_s += v.dist(c);
+                        inner_s += v.dist(loop_center);
                     }
                 }
                 let star_fit = StarFit {
-                    center: c,
+                    center: loop_center,
                     outer_radius: outer_s / 5.0,
                     inner_radius: inner_s / 5.0,
-                    rotation_rad: (verts[0].y - c.y).atan2(verts[0].x - c.x),
+                    rotation_rad: (verts[0].y - loop_center.y).atan2(verts[0].x - loop_center.x),
                     crossed: false,
                     residual: poly_res,
                 };
@@ -692,10 +891,19 @@ pub fn classify_closed_shape(pts: &[Pt2], confidence_threshold: f64) -> Option<C
                     confidence: poly_conf,
                     points: sample_outline_star(star_fit, 6),
                 };
-            } else {
+            }
+        } else {
+            let penalty = match nv {
+                5 => 0.08,
+                6 => 0.12,
+                7 => 0.18,
+                _ => 0.25 + 0.04 * ((nv.saturating_sub(8)) as f64),
+            };
+            let adj_poly_conf = (poly_conf - penalty).max(0.0);
+            if adj_poly_beats_best(adj_poly_conf, nv, &best, confidence_threshold) {
                 best = ClassifyResult {
                     kind: QuickShapeKind::Polygon,
-                    confidence: poly_conf,
+                    confidence: adj_poly_conf,
                     points: sample_polygon(&verts, 6),
                 };
             }
@@ -703,6 +911,24 @@ pub fn classify_closed_shape(pts: &[Pt2], confidence_threshold: f64) -> Option<C
     }
 
     (best.kind != QuickShapeKind::None && best.confidence >= confidence_threshold).then_some(best)
+}
+
+fn adj_poly_beats_best(
+    adj_conf: f64,
+    nv: usize,
+    best: &ClassifyResult,
+    confidence_threshold: f64,
+) -> bool {
+    if nv >= 8 {
+        return false;
+    }
+    if nv >= 7
+        && matches!(best.kind, QuickShapeKind::Circle | QuickShapeKind::Ellipse)
+        && best.confidence >= confidence_threshold
+    {
+        return false;
+    }
+    adj_conf > best.confidence
 }
 
 fn is_alternating_star_polygon(verts: &[Pt2], c: Pt2) -> bool {
