@@ -161,6 +161,22 @@ extension MiNotePenHandlers on MiNoteController {
       livePenTiltX = tiltX;
       livePenTiltY = tiltY;
       _scheduleOverlayEmit();
+      if (activeTool == 'lasso' &&
+          _ffi.penInput(
+            kindCode: 3,
+            x: event.localPosition.dx,
+            y: event.localPosition.dy,
+            pressure: normPressure,
+            tiltX: tiltX,
+            tiltY: tiltY,
+            hover: true,
+            barrel: barrel,
+            eraser: eraser,
+            pointerKind: ptrKind,
+            timestampUs: event.timeStamp.inMicroseconds,
+          )) {
+        requestCanvasRender();
+      }
       return;
     }
 

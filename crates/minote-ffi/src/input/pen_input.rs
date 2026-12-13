@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use minote_core::{ObjectId, PenSample, PointerKind, ToolKind, pen::PenButtonAction};
+use minote_core::{ObjectId, PenSample, PointerKind, ScreenPoint, ToolKind, pen::PenButtonAction};
 use minote_engine::{LaserTrailPoint, ShapeObject, TapeObject, erase_partial_stroke, recognize_smart_shape};
 use minote_storage::DocumentCommand;
 
@@ -79,6 +79,10 @@ impl MiNoteEngineHandle {
         let Some(tf) = self.lasso_transform.take() else {
             return;
         };
+        if tf.mode == super::shape_ops::LassoDragMode::Rotate {
+            self.lasso.rotate_side =
+                minote_engine::rotate_handle_side_by_angle(self.lasso.rotate_side, tf.last_delta_rad);
+        }
         if !tf.changed {
             return;
         }
@@ -131,14 +135,98 @@ impl MiNoteEngineHandle {
         self.dirty_canvas = true;
     }
 
+    fn update_lasso_hover_side(&mut self, screen_pos: ScreenPoint) -> bool {
+        let Some(sb) = self.lasso.selected_bounds else {
+            return false;
+        };
+        let Some(sel_page) = self.lasso.page_index else {
+            return false;
+        };
+        let Some(doc_id) = self.active_doc_id else {
+            return false;
+        };
+        let Some(session) = self.sessions.get(&doc_id) else {
+            return false;
+        };
+        let Some(placed) = session
+            .viewport
+            .visible_pages(&session.doc.pages)
+            .into_iter()
+            .find(|p| p.page_index == sel_page)
+        else {
+            return false;
+        };
+        let xf = placed.xform;
+        let pt = xf.screen_to_page(screen_pos);
+        if pt.x >= sb[0] && pt.x <= sb[2] && pt.y >= sb[1] && pt.y <= sb[3] {
+            return false;
+        }
+        let (vw, vh) = (session.viewport.viewport_w, session.viewport.viewport_h);
+        let (cur_side, _, cur_handle_pt) =
+            minote_engine::resolve_lasso_rotate_handle(sb, self.lasso.rotate_side, &xf, vw, vh, 1.0);
+        let cur_handle_px = xf.page_to_screen(cur_handle_pt);
+        let cur_dist = ((screen_pos.x - cur_handle_px.x).powi(2)
+            + (screen_pos.y - cur_handle_px.y).powi(2))
+        .sqrt();
+        if cur_dist <= 28.0 {
+            return false;
+        }
+
+        let offset_pt = 24.0 / xf.scale.max(0.25);
+        let mut best_side = None;
+        let mut best_dist = f32::MAX;
+        for cand in [
+            minote_engine::RotateHandleSide::Top,
+            minote_engine::RotateHandleSide::Right,
+            minote_engine::RotateHandleSide::Bottom,
+            minote_engine::RotateHandleSide::Left,
+        ] {
+            let (resolved, _, h_pt) =
+                minote_engine::resolve_lasso_rotate_handle(sb, cand, &xf, vw, vh, 1.0);
+            if resolved != cand {
+                continue;
+            }
+            let (_, raw_h) = minote_engine::side_midpoint_and_handle(sb, cand, offset_pt);
+            if raw_h.distance_to(h_pt) > 1.0 {
+                continue;
+            }
+            let h_px = xf.page_to_screen(h_pt);
+            let d = ((screen_pos.x - h_px.x).powi(2) + (screen_pos.y - h_px.y).powi(2)).sqrt();
+            if d < best_dist {
+                best_dist = d;
+                best_side = Some(cand);
+            }
+        }
+        if let Some(next_side) = best_side
+            && next_side != cur_side
+            && best_dist <= 68.0
+            && best_dist + 16.0 < cur_dist
+        {
+            self.lasso.rotate_side = next_side;
+            self.dirty_canvas = true;
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn handle_pen(&mut self, kind_code: i32, sample: PenSample) -> bool {
         self.last_pen_pressure = sample.pressure;
         self.last_pen_tilt_x = sample.tilt_x;
         self.last_pen_tilt_y = sample.tilt_y;
         self.last_pen_hover = sample.hover;
 
-        // 3 = hover, 4 = leave: rendered as zero-cost GPU overlay in Flutter, no CPU canvas redraw.
-        if kind_code == 3 || kind_code == 4 {
+        // 3 = hover, 4 = leave: zero-cost GPU overlay unless Lasso hover switches rotate handle side.
+        if kind_code == 3 {
+            if self.active_tool == ToolKind::Lasso
+                && self.lasso.has_selection()
+                && self.lasso_transform.is_none()
+                && !self.lasso.drawing
+            {
+                return self.update_lasso_hover_side(sample.pos);
+            }
+            return false;
+        }
+        if kind_code == 4 {
             return false;
         }
 
@@ -432,14 +520,13 @@ impl MiNoteEngineHandle {
             },
             ToolKind::Lasso => match kind_code {
                 0 => {
-                    let xf_scale = self
-                        .active_pen_xform
-                        .map_or(1.0, |(_, xf)| xf.scale);
-                    let started = session
-                        .doc
-                        .pages
-                        .get(page_idx)
-                        .and_then(|page| begin_lasso_transform(&self.lasso, page, page_idx, page_pt, xf_scale));
+                    let xf = self.active_pen_xform.map(|(_, xf)| xf);
+                    let (vw, vh) = (session.viewport.viewport_w, session.viewport.viewport_h);
+                    let started = xf.and_then(|xform| {
+                        session.doc.pages.get(page_idx).and_then(|page| {
+                            begin_lasso_transform(&mut self.lasso, page, page_idx, page_pt, &xform, vw, vh)
+                        })
+                    });
                     if let Some(tf) = started {
                         self.lasso_transform = Some(tf);
                     } else {

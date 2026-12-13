@@ -1,10 +1,19 @@
 //! Lasso polygon selection, shape hit-testing, and selection transform operations.
 
-use minote_core::{ColorRgba, ObjectId, PagePoint, StrokeId};
+use minote_core::{ColorRgba, ObjectId, PagePoint, PageTransform, StrokeId};
 
 use super::spatial_index::StrokeSpatialIndex;
 use crate::document::{ShapeKind, ShapeObject, TextObject};
 use crate::ink::Stroke;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RotateHandleSide {
+    #[default]
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct LassoState {
     pub page_index: Option<usize>,
@@ -14,7 +23,9 @@ pub struct LassoState {
     pub selected_shapes: Vec<ObjectId>,
     pub selected_texts: Vec<ObjectId>,
     pub selected_bounds: Option<[f32; 4]>,
+    /// Oriented preview box `[cx, cy, half_w, half_h, angle_rad]` while rotating.
     pub preview_box: Option<[f32; 5]>,
+    pub rotate_side: RotateHandleSide,
 }
 
 impl LassoState {
@@ -111,6 +122,13 @@ impl LassoState {
             }
         }
         self.recompute_bounds(strokes, shapes, texts);
+        self.rotate_side = RotateHandleSide::Top;
+        if path_len >= 6.0
+            && let Some(last) = self.polygon.last().copied()
+            && let Some(sb) = self.selected_bounds
+        {
+            self.rotate_side = nearest_side_to_point(sb, last);
+        }
         self.page_index = self.has_selection().then_some(page_index);
     }
 
@@ -204,6 +222,113 @@ pub fn rotated_rect_bounds(rect_pt: [f32; 4], rotation_rad: f32) -> [f32; 4] {
         b[3] = b[3].max(ry);
     }
     b
+}
+
+#[must_use]
+pub fn side_midpoint_and_handle(sb: [f32; 4], side: RotateHandleSide, offset_pt: f32) -> (PagePoint, PagePoint) {
+    let cx = (sb[0] + sb[2]) * 0.5;
+    let cy = (sb[1] + sb[3]) * 0.5;
+    match side {
+        RotateHandleSide::Top => (PagePoint::new(cx, sb[1]), PagePoint::new(cx, sb[1] - offset_pt)),
+        RotateHandleSide::Right => (PagePoint::new(sb[2], cy), PagePoint::new(sb[2] + offset_pt, cy)),
+        RotateHandleSide::Bottom => (PagePoint::new(cx, sb[3]), PagePoint::new(cx, sb[3] + offset_pt)),
+        RotateHandleSide::Left => (PagePoint::new(sb[0], cy), PagePoint::new(sb[0] - offset_pt, cy)),
+    }
+}
+
+#[must_use]
+pub fn nearest_side_to_point(sb: [f32; 4], pt: PagePoint) -> RotateHandleSide {
+    let sides = [
+        RotateHandleSide::Top,
+        RotateHandleSide::Right,
+        RotateHandleSide::Bottom,
+        RotateHandleSide::Left,
+    ];
+    sides
+        .into_iter()
+        .min_by(|&a, &b| {
+            let (ma, _) = side_midpoint_and_handle(sb, a, 0.0);
+            let (mb, _) = side_midpoint_and_handle(sb, b, 0.0);
+            ma.distance_to(pt).total_cmp(&mb.distance_to(pt))
+        })
+        .unwrap_or(RotateHandleSide::Top)
+}
+
+/// Resolves the best visible `(side, stem_anchor_pt, handle_pos_pt)` avoiding toolbar & viewport edges.
+#[must_use]
+pub fn resolve_lasso_rotate_handle(
+    sb: [f32; 4],
+    preferred: RotateHandleSide,
+    xf: &PageTransform,
+    viewport_w: f32,
+    viewport_h: f32,
+    dpi_scale: f32,
+) -> (RotateHandleSide, PagePoint, PagePoint) {
+    let s = xf.scale.max(0.25);
+    let offset_pt = (24.0 * dpi_scale) / s;
+    let edge_pad = 16.0 * dpi_scale;
+    let top_pad = 54.0 * dpi_scale;
+    let fits = |pt: PagePoint| -> bool {
+        let sp = xf.page_to_screen(pt);
+        sp.x >= edge_pad
+            && sp.x <= (viewport_w - edge_pad).max(edge_pad + 1.0)
+            && sp.y >= top_pad
+            && sp.y <= (viewport_h - edge_pad).max(top_pad + 1.0)
+    };
+    let candidates = [
+        preferred,
+        RotateHandleSide::Top,
+        RotateHandleSide::Bottom,
+        RotateHandleSide::Right,
+        RotateHandleSide::Left,
+    ];
+    for side in candidates {
+        let (anchor, handle) = side_midpoint_and_handle(sb, side, offset_pt);
+        if fits(handle) {
+            return (side, anchor, handle);
+        }
+    }
+    let (anchor, handle) = side_midpoint_and_handle(sb, preferred, offset_pt);
+    let sp = xf.page_to_screen(handle);
+    let clamped = minote_core::ScreenPoint {
+        x: sp.x.clamp(edge_pad, (viewport_w - edge_pad).max(edge_pad + 1.0)),
+        y: sp.y.clamp(top_pad, (viewport_h - edge_pad).max(top_pad + 1.0)),
+    };
+    (preferred, anchor, xf.screen_to_page(clamped))
+}
+
+#[must_use]
+pub fn is_outer_corner_rotate_hit(sb: [f32; 4], pt: PagePoint, xf_scale: f32) -> bool {
+    let inside_box = pt.x >= sb[0] && pt.x <= sb[2] && pt.y >= sb[1] && pt.y <= sb[3];
+    if inside_box {
+        return false;
+    }
+    let r = 22.0 / xf_scale.max(0.25);
+    let corners = [(sb[0], sb[1]), (sb[2], sb[1]), (sb[0], sb[3])];
+    corners
+        .into_iter()
+        .any(|(cx, cy)| ((pt.x - cx).powi(2) + (pt.y - cy).powi(2)).sqrt() <= r)
+}
+
+#[must_use]
+pub fn rotate_handle_side_by_angle(side: RotateHandleSide, delta_rad: f32) -> RotateHandleSide {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let base = match side {
+        RotateHandleSide::Top => -FRAC_PI_2,
+        RotateHandleSide::Right => 0.0,
+        RotateHandleSide::Bottom => FRAC_PI_2,
+        RotateHandleSide::Left => PI,
+    };
+    let ang = (base + delta_rad).rem_euclid(std::f32::consts::TAU);
+    if ang < std::f32::consts::FRAC_PI_4 || ang >= 7.0 * std::f32::consts::FRAC_PI_4 {
+        RotateHandleSide::Right
+    } else if ang < 3.0 * std::f32::consts::FRAC_PI_4 {
+        RotateHandleSide::Bottom
+    } else if ang < 5.0 * std::f32::consts::FRAC_PI_4 {
+        RotateHandleSide::Left
+    } else {
+        RotateHandleSide::Top
+    }
 }
 
 /// Returns `(handle_pos_pt, flipped_to_bottom)` in page coordinates for the Lasso rotation handle.

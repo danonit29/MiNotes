@@ -1,11 +1,12 @@
 //! Pure helpers for drag-to-size shapes and lasso move / resize / delete on strokes, shapes and texts.
 
-use minote_core::{ColorRgba, ObjectId, PagePoint};
+use minote_core::{ColorRgba, ObjectId, PagePoint, PageTransform};
 use minote_engine::{
     LassoState, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, Stroke, TextObject,
-    lasso_rotate_handle_pos, normalized_rect, point_hits_shape, rotate_shapes_around,
-    rotate_texts_around, scale_rotate_strokes, scale_shapes_in_box, scale_strokes_anisotropic,
-    scale_texts_in_box, translate_shapes, translate_strokes, translate_texts,
+    is_outer_corner_rotate_hit, normalized_rect, point_hits_shape, resolve_lasso_rotate_handle,
+    rotate_shapes_around, rotate_texts_around, scale_rotate_strokes, scale_shapes_in_box,
+    scale_strokes_anisotropic, scale_texts_in_box, translate_shapes, translate_strokes,
+    translate_texts,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +22,7 @@ pub(crate) struct ActiveLassoTransform {
     pub page_index: usize,
     pub start_pt: PagePoint,
     pub start_angle_rad: f32,
+    pub last_delta_rad: f32,
     pub initial_bounds: [f32; 4],
     pub before_strokes: Vec<Stroke>,
     pub before_shapes: Vec<ShapeObject>,
@@ -120,29 +122,38 @@ pub(crate) fn eraser_hits_shape(pt: PagePoint, shape: &ShapeObject, radius: f32)
     point_hits_shape(pt, shape, radius)
 }
 
-/// Starts a move (inside box), resize (bottom-right handle), or rotate (top/bottom stem handle) drag.
+/// Starts a move (inside box), resize (bottom-right handle), or rotate (flexible handle / outer corner) drag.
 pub(crate) fn begin_lasso_transform(
-    lasso: &LassoState,
+    lasso: &mut LassoState,
     page: &Page,
     page_index: usize,
     pt: PagePoint,
-    xf_scale: f32,
+    xf: &PageTransform,
+    viewport_w: f32,
+    viewport_h: f32,
 ) -> Option<ActiveLassoTransform> {
     if !lasso.has_selection() || lasso.page_index != Some(page_index) {
         return None;
     }
     let sb = lasso.selected_bounds?;
-    let hit_tol = 14.0 / xf_scale.max(0.25);
-    let (rot_pos, _) = lasso_rotate_handle_pos(sb, xf_scale);
+    let hit_tol = 15.0 / xf.scale.max(0.25);
+    let (resolved_side, _, rot_pos) =
+        resolve_lasso_rotate_handle(sb, lasso.rotate_side, xf, viewport_w, viewport_h, 1.0);
     let on_rotate = ((pt.x - rot_pos.x).powi(2) + (pt.y - rot_pos.y).powi(2)).sqrt() <= hit_tol;
     let on_resize = ((pt.x - sb[2]).powi(2) + (pt.y - sb[3]).powi(2)).sqrt() <= hit_tol;
-    let pad = 6.0 / xf_scale.max(0.25);
+    let on_corner_rot = !on_resize && is_outer_corner_rotate_hit(sb, pt, xf.scale);
+    let pad = 6.0 / xf.scale.max(0.25);
     let inside = pt.x >= sb[0] - pad && pt.x <= sb[2] + pad && pt.y >= sb[1] - pad && pt.y <= sb[3] + pad;
-    if !on_rotate && !on_resize && !inside {
+    if !on_rotate && !on_corner_rot && !on_resize && !inside {
         return None;
     }
+    if on_rotate {
+        lasso.rotate_side = resolved_side;
+    } else if on_corner_rot {
+        lasso.rotate_side = minote_engine::nearest_side_to_point(sb, pt);
+    }
     let pivot = PagePoint::new((sb[0] + sb[2]) * 0.5, (sb[1] + sb[3]) * 0.5);
-    let mode = if on_rotate {
+    let mode = if on_rotate || on_corner_rot {
         LassoDragMode::Rotate
     } else if on_resize {
         LassoDragMode::Resize
@@ -154,6 +165,7 @@ pub(crate) fn begin_lasso_transform(
         page_index,
         start_pt: pt,
         start_angle_rad: (pt.y - pivot.y).atan2(pt.x - pivot.x),
+        last_delta_rad: 0.0,
         initial_bounds: sb,
         before_strokes: page.strokes.clone(),
         before_shapes: page.shapes.clone(),
@@ -211,6 +223,7 @@ pub(crate) fn apply_lasso_transform(
                 delta += std::f32::consts::TAU;
             }
             let snapped = snap_rotation_angle(delta);
+            tf.last_delta_rad = snapped;
             scale_rotate_strokes(&mut page.strokes, &lasso.selected_strokes, pivot, 1.0, snapped);
             rotate_shapes_around(&mut page.shapes, &lasso.selected_shapes, pivot, snapped);
             rotate_texts_around(&mut page.texts, &lasso.selected_texts, pivot, snapped);
@@ -339,20 +352,30 @@ mod tests {
         lasso.selected_shapes.push(page.shapes[0].id);
         lasso.page_index = Some(0);
         lasso.recompute_bounds(&page.strokes, &page.shapes, &page.texts);
-        let mut tf =
-            begin_lasso_transform(&lasso, &page, 0, PagePoint::new(150.0, 130.0), 1.0).expect("inside selection");
+        let xf = PageTransform {
+            origin_x: 0.0,
+            origin_y: 0.0,
+            scale: 1.0,
+            width_pt: 595.0,
+            height_pt: 842.0,
+            rotation_deg: 0,
+        };
+        let mut tf = begin_lasso_transform(&mut lasso, &page, 0, PagePoint::new(150.0, 130.0), &xf, 1024.0, 720.0)
+            .expect("inside selection");
         assert_eq!(tf.mode, LassoDragMode::Move);
 
         apply_lasso_transform(&mut tf, &mut lasso, &mut page, PagePoint::new(170.0, 140.0));
         apply_lasso_transform(&mut tf, &mut lasso, &mut page, PagePoint::new(160.0, 150.0));
         assert_eq!(page.shapes[0].rect_pt, [110.0, 120.0, 210.0, 180.0]);
 
-        let handle =
-            begin_lasso_transform(&lasso, &page, 0, PagePoint::new(210.0, 180.0), 1.0).expect("handle hit");
+        let handle = begin_lasso_transform(&mut lasso, &page, 0, PagePoint::new(210.0, 180.0), &xf, 1024.0, 720.0)
+            .expect("handle hit");
         assert_eq!(handle.mode, LassoDragMode::Resize);
 
-        let (rot_pt, _) = lasso_rotate_handle_pos(lasso.selected_bounds.unwrap(), 1.0);
-        let mut rot_tf = begin_lasso_transform(&lasso, &page, 0, rot_pt, 1.0).expect("rotate handle hit");
+        let (_, _, rot_pt) =
+            resolve_lasso_rotate_handle(lasso.selected_bounds.unwrap(), lasso.rotate_side, &xf, 1024.0, 720.0, 1.0);
+        let mut rot_tf = begin_lasso_transform(&mut lasso, &page, 0, rot_pt, &xf, 1024.0, 720.0)
+            .expect("rotate handle hit");
         assert_eq!(rot_tf.mode, LassoDragMode::Rotate);
         // Drag 90 deg clockwise (top -> right of pivot)
         let pivot_y = (lasso.selected_bounds.unwrap()[1] + lasso.selected_bounds.unwrap()[3]) * 0.5;
@@ -360,8 +383,33 @@ mod tests {
         apply_lasso_transform(&mut rot_tf, &mut lasso, &mut page, PagePoint::new(pivot_x + 40.0, pivot_y));
         assert!((page.shapes[0].rotation_rad - std::f32::consts::FRAC_PI_2).abs() < 0.05);
 
-        assert!(begin_lasso_transform(&lasso, &page, 0, PagePoint::new(600.0, 600.0), 1.0).is_none());
-        assert!(begin_lasso_transform(&lasso, &page, 1, PagePoint::new(150.0, 150.0), 1.0).is_none());
+        // Outer top-left corner outside current bounds also triggers Rotate
+        let cur_sb = lasso.selected_bounds.unwrap();
+        let corner_tf = begin_lasso_transform(
+            &mut lasso,
+            &page,
+            0,
+            PagePoint::new(cur_sb[0] - 8.0, cur_sb[1] - 8.0),
+            &xf,
+            1024.0,
+            720.0,
+        )
+        .expect("outer corner rotate hit");
+        assert_eq!(corner_tf.mode, LassoDragMode::Rotate);
+
+        // Near top edge of viewport (<54px): handle auto-flips to Bottom so toolbar never covers it
+        let (resolved_near_top, _, _) = resolve_lasso_rotate_handle(
+            [100.0, 20.0, 200.0, 90.0],
+            minote_engine::RotateHandleSide::Top,
+            &xf,
+            1024.0,
+            720.0,
+            1.0,
+        );
+        assert_eq!(resolved_near_top, minote_engine::RotateHandleSide::Bottom);
+
+        assert!(begin_lasso_transform(&mut lasso, &page, 0, PagePoint::new(600.0, 600.0), &xf, 1024.0, 720.0).is_none());
+        assert!(begin_lasso_transform(&mut lasso, &page, 1, PagePoint::new(150.0, 150.0), &xf, 1024.0, 720.0).is_none());
 
         let (_, shapes, _) = content_without_selection(&lasso, &page);
         assert!(shapes.is_empty());

@@ -235,7 +235,16 @@ pub fn render_canvas_cached_into(
         if let Some(sb) = input.lasso.selected_bounds
             && p.page_index == input.lasso.page_index.unwrap_or(input.viewport.current_page)
         {
-            draw_selection_box(&mut pixmap, sb, input.lasso.preview_box, &xf);
+            draw_selection_box(
+                &mut pixmap,
+                sb,
+                input.lasso.preview_box,
+                input.lasso.rotate_side,
+                w as f32,
+                h as f32,
+                input.dpi_scale,
+                &xf,
+            );
         }
         if input.ruler.visible && p.page_index == input.viewport.current_page {
             draw_ruler(&mut pixmap, input.ruler, &xf);

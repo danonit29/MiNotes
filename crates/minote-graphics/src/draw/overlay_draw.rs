@@ -135,6 +135,10 @@ pub(crate) fn draw_selection_box(
     pixmap: &mut Pixmap,
     sb: [f32; 4],
     preview_box: Option<[f32; 5]>,
+    rotate_side: minote_engine::RotateHandleSide,
+    frame_w: f32,
+    frame_h: f32,
+    dpi_scale: f32,
     xf: &PageTransform,
 ) {
     let accent = Color::from_rgba8(211, 50, 64, 235);
@@ -165,10 +169,16 @@ pub(crate) fn draw_selection_box(
             };
             pixmap.stroke_path(&path, &sp, &st, Transform::identity(), None);
         }
-        let stem_offset = hh_pt + 24.0 / xf.scale.max(0.25);
-        let top_mid = rot(0.0, -hh_pt);
-        let handle_px = rot(0.0, -stem_offset);
-        draw_rotate_stem_and_handle(pixmap, top_mid, handle_px, accent, center_px);
+        let ext = (24.0 * dpi_scale) / xf.scale.max(0.25);
+        let (anchor_local, handle_local) = match rotate_side {
+            minote_engine::RotateHandleSide::Top => ((0.0, -hh_pt), (0.0, -(hh_pt + ext))),
+            minote_engine::RotateHandleSide::Right => ((hw_pt, 0.0), (hw_pt + ext, 0.0)),
+            minote_engine::RotateHandleSide::Bottom => ((0.0, hh_pt), (0.0, hh_pt + ext)),
+            minote_engine::RotateHandleSide::Left => ((-hw_pt, 0.0), (-(hw_pt + ext), 0.0)),
+        };
+        let edge_mid = rot(anchor_local.0, anchor_local.1);
+        let handle_px = rot(handle_local.0, handle_local.1);
+        draw_rotate_stem_and_handle(pixmap, edge_mid, handle_px, accent, center_px);
         let mut deg = angle_rad.to_degrees().rem_euclid(360.0);
         if deg > 180.0 {
             deg -= 360.0;
@@ -231,12 +241,33 @@ pub(crate) fn draw_selection_box(
             }
         }
     }
-    let (handle_pt, flipped) = minote_engine::lasso_rotate_handle_pos(sb, xf.scale);
+    // Subtle outer corner rotate dots (Top-Left, Top-Right, Bottom-Left) showing corner rotate zones
+    for (cx, cy, ox, oy) in [
+        (x, y, -7.5_f32, -7.5_f32),
+        (x + w, y, 7.5_f32, -7.5_f32),
+        (x, y + h, -7.5_f32, 7.5_f32),
+    ] {
+        if let Some(dot) = Rect::from_xywh(cx + ox - 2.2, cy + oy - 2.2, 4.4, 4.4) {
+            let mut pb = PathBuilder::new();
+            pb.push_oval(dot);
+            if let Some(path) = pb.finish() {
+                let mut dp = Paint::default();
+                dp.set_color(Color::from_rgba8(211, 50, 64, 150));
+                dp.anti_alias = true;
+                pixmap.fill_path(&path, &dp, FillRule::Winding, Transform::identity(), None);
+            }
+        }
+    }
+    let (_, anchor_pt, handle_pt) = minote_engine::resolve_lasso_rotate_handle(
+        sb,
+        rotate_side,
+        xf,
+        frame_w,
+        frame_h,
+        dpi_scale,
+    );
+    let edge_mid = xf.page_to_screen(anchor_pt);
     let handle_px = xf.page_to_screen(handle_pt);
-    let edge_mid = minote_core::ScreenPoint {
-        x: x + w * 0.5,
-        y: if flipped { y + h } else { y },
-    };
     draw_rotate_stem_and_handle(
         pixmap,
         edge_mid,
