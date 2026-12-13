@@ -1,8 +1,7 @@
-use minote_core::{ColorRgba, PagePoint, ToolKind};
+use minote_core::PagePoint;
 
-use crate::document::ShapeKind;
-use crate::ink::{Stroke, StrokePoint};
-use crate::smart_shape::recognize_smart_shape;
+use crate::ink::StrokePoint;
+use crate::smart_stroke::shape_classifier::classify_closed_stroke_points;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LinearityMetrics {
@@ -133,104 +132,9 @@ pub fn build_straight_stroke_points(
     pts
 }
 
-fn push_edge_points(
-    out: &mut Vec<StrokePoint>,
-    a: PagePoint,
-    b: PagePoint,
-    pressure: f32,
-    steps: usize,
-    start_idx: usize,
-) {
-    for i in start_idx..=steps {
-        let t = i as f32 / steps as f32;
-        out.push(StrokePoint {
-            x: a.x + (b.x - a.x) * t,
-            y: a.y + (b.y - a.y) * t,
-            pressure,
-            tilt_x: 0.0,
-            tilt_y: 0.0,
-            dt_ms: (out.len() as u16).saturating_mul(8),
-        });
-    }
-}
-
-/// Converts a closed freehand loop into canonical shape points (`Ellipse`, `Rectangle`, `Triangle`)
-/// when Draw & Hold triggers on a closed or nearly closed gesture.
+/// Converts a closed freehand loop into canonical shape points (`Circle`, `Ellipse`, `Star`,
+/// `Triangle`, `Rectangle`, `Polygon`) using competitive residual classification.
 #[must_use]
 pub fn snap_closed_shape_points(raw: &[StrokePoint], pressure: f32) -> Option<Vec<StrokePoint>> {
-    if raw.len() < 6 {
-        return None;
-    }
-    let first = raw[0].pos();
-    let last = raw[raw.len() - 1].pos();
-    let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
-    let (mut max_x, mut max_y) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
-    for pt in raw {
-        min_x = min_x.min(pt.x);
-        min_y = min_y.min(pt.y);
-        max_x = max_x.max(pt.x);
-        max_y = max_y.max(pt.y);
-    }
-    let diag = ((max_x - min_x).powi(2) + (max_y - min_y).powi(2)).sqrt();
-    if diag < 16.0 || first.distance_to(last) >= diag * 0.35 {
-        return None;
-    }
-
-    let temp = Stroke::new(
-        minote_core::StrokeId::new(),
-        ToolKind::FountainPen,
-        ColorRgba::BLACK,
-        2.0,
-        raw.to_vec(),
-    );
-    let shape = recognize_smart_shape(&temp)?;
-    let [x0, y0, x1, y1] = shape.rect_pt;
-    let p = pressure.clamp(0.1, 1.0);
-    let mut out = Vec::new();
-
-    match shape.kind {
-        ShapeKind::Ellipse => {
-            let cx = (x0 + x1) * 0.5;
-            let cy = (y0 + y1) * 0.5;
-            let rx = ((x1 - x0) * 0.5).max(4.0);
-            let ry = ((y1 - y0) * 0.5).max(4.0);
-            const SEGMENTS: usize = 48;
-            for i in 0..=SEGMENTS {
-                let theta = (i as f32 / SEGMENTS as f32) * std::f32::consts::TAU;
-                out.push(StrokePoint {
-                    x: cx + rx * theta.cos(),
-                    y: cy + ry * theta.sin(),
-                    pressure: p,
-                    tilt_x: 0.0,
-                    tilt_y: 0.0,
-                    dt_ms: (i as u16).saturating_mul(6),
-                });
-            }
-            Some(out)
-        }
-        ShapeKind::Rectangle => {
-            let corners = [
-                PagePoint::new(x0, y0),
-                PagePoint::new(x1, y0),
-                PagePoint::new(x1, y1),
-                PagePoint::new(x0, y1),
-            ];
-            for i in 0..4 {
-                push_edge_points(&mut out, corners[i], corners[(i + 1) % 4], p, 6, usize::from(i > 0));
-            }
-            Some(out)
-        }
-        ShapeKind::Triangle => {
-            let verts = [
-                PagePoint::new((x0 + x1) * 0.5, y0),
-                PagePoint::new(x1, y1),
-                PagePoint::new(x0, y1),
-            ];
-            for i in 0..3 {
-                push_edge_points(&mut out, verts[i], verts[(i + 1) % 3], p, 6, usize::from(i > 0));
-            }
-            Some(out)
-        }
-        _ => None,
-    }
+    classify_closed_stroke_points(raw, pressure).map(|(_, pts)| pts)
 }

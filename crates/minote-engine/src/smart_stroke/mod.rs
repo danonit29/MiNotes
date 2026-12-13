@@ -1,4 +1,5 @@
 pub mod highlighter;
+pub mod shape_classifier;
 pub mod straightener;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -86,5 +87,81 @@ mod tests {
             .expect("circle should snap");
         assert!(snapped.len() >= 40);
         assert!((snapped.first().unwrap().x - snapped.last().unwrap().x).abs() < 0.1);
+    }
+
+    #[test]
+    fn outline_and_crossed_stars_are_classified_as_star_not_rectangle() {
+        // 1. 10-vertex outline star (outer=50, inner=22)
+        let mut outline_pts = Vec::new();
+        for edge in 0..10 {
+            let a0 = (edge as f32) * std::f32::consts::TAU / 10.0;
+            let a1 = ((edge + 1) as f32) * std::f32::consts::TAU / 10.0;
+            let r0 = if edge % 2 == 0 { 50.0 } else { 22.0 };
+            let r1 = if (edge + 1) % 2 == 0 { 50.0 } else { 22.0 };
+            for s in 0..6 {
+                let t = s as f32 / 6.0;
+                let x0 = 120.0 + r0 * a0.cos();
+                let y0 = 120.0 + r0 * a0.sin();
+                let x1 = 120.0 + r1 * a1.cos();
+                let y1 = 120.0 + r1 * a1.sin();
+                outline_pts.push(pt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0));
+            }
+        }
+        outline_pts.push(outline_pts[0]);
+        let (kind1, _) = super::shape_classifier::classify_closed_stroke_points(&outline_pts, 0.6)
+            .expect("outline star recognized");
+        assert_eq!(kind1, super::shape_classifier::QuickShapeKind::Star);
+
+        // 2. 5-stroke crossed star ({5/2} pentagram)
+        let mut crossed_pts = Vec::new();
+        for edge in 0..5 {
+            let a0 = -std::f32::consts::FRAC_PI_2 + (edge as f32) * 2.0 * std::f32::consts::TAU / 5.0;
+            let a1 = -std::f32::consts::FRAC_PI_2 + ((edge + 1) as f32) * 2.0 * std::f32::consts::TAU / 5.0;
+            let (x0, y0) = (120.0 + 55.0 * a0.cos(), 120.0 + 55.0 * a0.sin());
+            let (x1, y1) = (120.0 + 55.0 * a1.cos(), 120.0 + 55.0 * a1.sin());
+            for s in 0..8 {
+                let t = s as f32 / 8.0;
+                crossed_pts.push(pt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0));
+            }
+        }
+        crossed_pts.push(crossed_pts[0]);
+        let (kind2, _) = super::shape_classifier::classify_closed_stroke_points(&crossed_pts, 0.6)
+            .expect("crossed star recognized");
+        assert_eq!(kind2, super::shape_classifier::QuickShapeKind::Star);
+    }
+
+    #[test]
+    fn hexagon_and_rotated_ellipse_keep_exact_geometry() {
+        let mut hex = Vec::new();
+        for edge in 0..6 {
+            let a0 = (edge as f32) * std::f32::consts::TAU / 6.0;
+            let a1 = ((edge + 1) as f32) * std::f32::consts::TAU / 6.0;
+            let (x0, y0) = (100.0 + 50.0 * a0.cos(), 100.0 + 50.0 * a0.sin());
+            let (x1, y1) = (100.0 + 50.0 * a1.cos(), 100.0 + 50.0 * a1.sin());
+            for s in 0..7 {
+                let t = s as f32 / 7.0;
+                hex.push(pt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0));
+            }
+        }
+        hex.push(hex[0]);
+        let (kind_hex, _) = super::shape_classifier::classify_closed_stroke_points(&hex, 0.6)
+            .expect("hexagon recognized");
+        assert_eq!(kind_hex, super::shape_classifier::QuickShapeKind::Polygon);
+
+        let mut ell = Vec::new();
+        let rot = 0.6_f32;
+        for i in 0..=36 {
+            let t = (i as f32 / 36.0) * std::f32::consts::TAU;
+            let u = 60.0 * t.cos();
+            let v = 25.0 * t.sin();
+            ell.push(pt(
+                150.0 + u * rot.cos() - v * rot.sin(),
+                150.0 + u * rot.sin() + v * rot.cos(),
+                0,
+            ));
+        }
+        let (kind_ell, _) = super::shape_classifier::classify_closed_stroke_points(&ell, 0.6)
+            .expect("rotated ellipse recognized");
+        assert_eq!(kind_ell, super::shape_classifier::QuickShapeKind::Ellipse);
     }
 }
