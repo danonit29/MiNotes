@@ -372,15 +372,16 @@ mod tests {
             .expect("handle hit");
         assert_eq!(handle.mode, LassoDragMode::Resize);
 
+        assert_eq!(lasso.rotate_side, minote_engine::RotateHandleSide::Right);
         let (_, _, rot_pt) =
             resolve_lasso_rotate_handle(lasso.selected_bounds.unwrap(), lasso.rotate_side, &xf, 1024.0, 720.0, 1.0);
         let mut rot_tf = begin_lasso_transform(&mut lasso, &page, 0, rot_pt, &xf, 1024.0, 720.0)
             .expect("rotate handle hit");
         assert_eq!(rot_tf.mode, LassoDragMode::Rotate);
-        // Drag 90 deg clockwise (top -> right of pivot)
+        // Drag 90 deg clockwise (right -> bottom of pivot)
         let pivot_y = (lasso.selected_bounds.unwrap()[1] + lasso.selected_bounds.unwrap()[3]) * 0.5;
         let pivot_x = (lasso.selected_bounds.unwrap()[0] + lasso.selected_bounds.unwrap()[2]) * 0.5;
-        apply_lasso_transform(&mut rot_tf, &mut lasso, &mut page, PagePoint::new(pivot_x + 40.0, pivot_y));
+        apply_lasso_transform(&mut rot_tf, &mut lasso, &mut page, PagePoint::new(pivot_x, pivot_y + 40.0));
         assert!((page.shapes[0].rotation_rad - std::f32::consts::FRAC_PI_2).abs() < 0.05);
 
         // Outer top-left corner outside current bounds also triggers Rotate
@@ -397,7 +398,7 @@ mod tests {
         .expect("outer corner rotate hit");
         assert_eq!(corner_tf.mode, LassoDragMode::Rotate);
 
-        // Near top edge of viewport (<54px): handle auto-flips to Bottom so toolbar never covers it
+        // Near top edge (<54px): Top handle avoids toolbar by falling back to Right; near right edge: Right flips to Left
         let (resolved_near_top, _, _) = resolve_lasso_rotate_handle(
             [100.0, 20.0, 200.0, 90.0],
             minote_engine::RotateHandleSide::Top,
@@ -406,7 +407,16 @@ mod tests {
             720.0,
             1.0,
         );
-        assert_eq!(resolved_near_top, minote_engine::RotateHandleSide::Bottom);
+        assert_eq!(resolved_near_top, minote_engine::RotateHandleSide::Right);
+        let (resolved_near_right, _, _) = resolve_lasso_rotate_handle(
+            [920.0, 100.0, 1015.0, 200.0],
+            minote_engine::RotateHandleSide::Right,
+            &xf,
+            1024.0,
+            720.0,
+            1.0,
+        );
+        assert_eq!(resolved_near_right, minote_engine::RotateHandleSide::Left);
 
         assert!(begin_lasso_transform(&mut lasso, &page, 0, PagePoint::new(600.0, 600.0), &xf, 1024.0, 720.0).is_none());
         assert!(begin_lasso_transform(&mut lasso, &page, 1, PagePoint::new(150.0, 150.0), &xf, 1024.0, 720.0).is_none());

@@ -8,7 +8,7 @@ use minote_platform::detect_platform_capabilities;
 use crate::MiNoteEngineHandle;
 use crate::bridge::dto::{
     DocCardDto, EditingTextDto, FolderDto, OutlineDto, PageMetaDto, SearchHitDto, StateSnapshotDto,
-    TabDto, TreeDocDto,
+    TabDto, TextRunDto, TreeDocDto,
 };
 use crate::input::shape_ops::shape_kind_to_str;
 
@@ -273,6 +273,7 @@ impl MiNoteEngineHandle {
             live_pen_tilt_y: self.last_pen_tilt_y,
             live_pen_hover: self.last_pen_hover,
             editing_text: self.editing_text_dto(),
+            selected_text_box: self.selected_lasso_text_dto(),
             status_message: self.status_message.clone(),
         };
 
@@ -327,6 +328,7 @@ impl MiNoteEngineHandle {
                 border_color: tx.border_color.map(|c| [c.r, c.g, c.b, c.a]),
                 bullet_list: tx.bullet_list,
                 rotation_rad: tx.rotation_rad,
+                spans: tx.spans.iter().map(text_run_to_dto).collect(),
             })
         } else {
             let col = crate::PALETTE[self.active_color_index];
@@ -350,8 +352,51 @@ impl MiNoteEngineHandle {
                 border_color: None,
                 bullet_list: false,
                 rotation_rad: 0.0,
+                spans: Vec::new(),
             })
         }
+    }
+
+    fn selected_lasso_text_dto(&self) -> Option<EditingTextDto> {
+        let page_idx = self.lasso.page_index?;
+        let text_id = *self.lasso.selected_texts.first()?;
+        let s = self.active_doc_id.and_then(|id| self.sessions.get(&id))?;
+        let page = s.doc.pages.get(page_idx)?;
+        let tx = page.texts.iter().find(|t| t.id == text_id)?;
+        Some(EditingTextDto {
+            id: tx.id.as_str_hyphenated(),
+            page_index: page_idx,
+            rect_pt: tx.rect_pt,
+            screen_rect: [0.0, 0.0, (tx.rect_pt[2] - tx.rect_pt[0]).abs().max(72.0), (tx.rect_pt[3] - tx.rect_pt[1]).abs().max(30.0), 1.0],
+            is_new: false,
+            text: tx.text.clone(),
+            color_r: tx.color.r,
+            color_g: tx.color.g,
+            color_b: tx.color.b,
+            color_a: tx.color.a,
+            font_size_pt: tx.font_size_pt,
+            bold: tx.bold,
+            italic: tx.italic,
+            align: text_align_to_str(tx.align).to_string(),
+            font_family: font_family_to_str(tx.font_family).to_string(),
+            bg_color: tx.bg_color.map(|c| [c.r, c.g, c.b, c.a]),
+            border_color: tx.border_color.map(|c| [c.r, c.g, c.b, c.a]),
+            bullet_list: tx.bullet_list,
+            rotation_rad: tx.rotation_rad,
+            spans: tx.spans.iter().map(text_run_to_dto).collect(),
+        })
+    }
+}
+
+fn text_run_to_dto(r: &minote_engine::TextRun) -> TextRunDto {
+    TextRunDto {
+        start: r.start,
+        end: r.end,
+        color: r.color.map(|c| [c.r, c.g, c.b, c.a]),
+        font_size_pt: r.font_size_pt,
+        bold: r.bold,
+        italic: r.italic,
+        font_family: r.font_family.map(|f| font_family_to_str(f).to_string()),
     }
 }
 

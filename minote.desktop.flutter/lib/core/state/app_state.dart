@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../bridge/minote_ffi.dart';
@@ -108,6 +109,9 @@ class MiNoteController extends ChangeNotifier {
   bool readOnly = false;
   bool subBarCollapsed = false;
   EditingTextModel? editingText;
+  EditingTextModel? selectedLassoText;
+  EditingTextModel? copiedTextBox;
+  int _pasteCascadeSteps = 0;
   String libraryStatus = 'loading';
   String? libraryError;
 
@@ -290,6 +294,9 @@ class MiNoteController extends ChangeNotifier {
     livePenHover = s['live_pen_hover'] as bool? ?? false;
     final rawEdit = s['editing_text'];
     editingText = rawEdit is Map<String, dynamic> ? EditingTextModel.fromJson(rawEdit) : null;
+    final rawLassoTx = s['selected_text_box'];
+    selectedLassoText =
+        rawLassoTx is Map<String, dynamic> ? EditingTextModel.fromJson(rawLassoTx) : null;
     textEditorNotifier.emit();
     statusMessage = s['status_message'] as String? ?? 'Ready';
 
@@ -421,9 +428,51 @@ class MiNoteController extends ChangeNotifier {
     hudNotifier.emit();
   }
 
+  /// Synchronously renders the updated Rust canvas and swaps `canvasImage` + `editingText` on the
+  /// exact same frame so editing existing text boxes never ghosts or flickers.
+  void _dispatchWithAtomicFrameSwap(Map<String, dynamic> cmd, {bool refreshThumbs = false}) {
+    if (_disposed) return;
+    final snap = _ffi.dispatch(cmd);
+    if (!inEditor || activeIsTextDoc) {
+      _applySnapshot(snap);
+      notifyListeners();
+      return;
+    }
+    final buf = _ffi.renderFrame();
+    if (buf == null) {
+      _applySnapshot(snap);
+      requestCanvasRender();
+      hudNotifier.emit();
+      notifyListeners();
+      return;
+    }
+    ui.decodeImageFromPixels(
+      buf.rgba,
+      buf.width,
+      buf.height,
+      ui.PixelFormat.rgba8888,
+      (img) {
+        if (_disposed) {
+          img.dispose();
+          return;
+        }
+        final old = canvasImage;
+        canvasImage = img;
+        old?.dispose();
+        _applySnapshot(snap);
+        canvasNotifier.emit();
+        hudNotifier.emit();
+        if (refreshThumbs) {
+          _scheduleThumbnails(immediate: false);
+        }
+        notifyListeners();
+      },
+    );
+  }
+
   void openTextAt(Offset localPos, {bool onlyExisting = false}) {
     if (readOnly || !inEditor || activeIsTextDoc) return;
-    dispatch({
+    _dispatchWithAtomicFrameSwap({
       'cmd': 'open_text_at',
       'x': localPos.dx,
       'y': localPos.dy,
@@ -467,39 +516,114 @@ class MiNoteController extends ChangeNotifier {
         'border_color': e.borderColor == null ? null : _rgbaList(e.borderColor!),
         'bullet_list': e.bulletList,
         'rotation_rad': e.rotationRad,
+        'spans': e.spans.map((s) => s.toJson()).toList(),
       };
 
   void commitEditingText() {
     final e = editingText;
     if (e == null) return;
-    editingText = null;
-    textEditorNotifier.emit();
-    dispatch(_textPayload('commit_text_object', e));
+    _dispatchWithAtomicFrameSwap(_textPayload('commit_text_object', e), refreshThumbs: true);
   }
 
   void duplicateEditingText() {
     final e = editingText;
     if (e == null) return;
-    dispatch(_textPayload('duplicate_text_object', e));
+    _dispatchWithAtomicFrameSwap(_textPayload('duplicate_text_object', e), refreshThumbs: true);
   }
 
   void deleteEditingText() {
     final e = editingText;
     if (e == null) return;
-    editingText = null;
-    textEditorNotifier.emit();
-    dispatch({
-      'cmd': 'delete_text_object',
-      'page_index': e.pageIndex,
-      'id': e.id,
-    });
+    _dispatchWithAtomicFrameSwap(
+      {
+        'cmd': 'delete_text_object',
+        'page_index': e.pageIndex,
+        'id': e.id,
+      },
+      refreshThumbs: true,
+    );
   }
 
   void cancelEditingText() {
     if (editingText == null) return;
-    editingText = null;
-    textEditorNotifier.emit();
-    dispatch({'cmd': 'cancel_editing_text'});
+    _dispatchWithAtomicFrameSwap({'cmd': 'cancel_editing_text'});
+  }
+
+  Future<void> copyActiveTextBox() async {
+    final src = editingText ?? selectedLassoText;
+    if (src == null || src.text.trim().isEmpty) return;
+    copiedTextBox = src;
+    _pasteCascadeSteps = 0;
+    await Clipboard.setData(ClipboardData(text: src.text));
+    statusMessage = 'Copied text box';
+    hudNotifier.emit();
+  }
+
+  Future<void> pasteTextBox() async {
+    if (readOnly || !inEditor || activeIsTextDoc) return;
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    final clipText = clip?.text ?? '';
+    final cached = copiedTextBox;
+
+    if (editingText != null) {
+      _ffi.dispatch(_textPayload('commit_text_object', editingText!));
+    }
+
+    _pasteCascadeSteps = (_pasteCascadeSteps + 1) % 8;
+    final cascade = _pasteCascadeSteps * 18.0;
+    final cursor = hoverCursorPos;
+
+    if (cached != null && (clipText.isEmpty || clipText == cached.text)) {
+      final wPt = (cached.rectPt[2] - cached.rectPt[0]).abs().clamp(72.0, 900.0);
+      final hPt = (cached.rectPt[3] - cached.rectPt[1]).abs().clamp(28.0, 900.0);
+      _dispatchWithAtomicFrameSwap(
+        {
+          'cmd': 'paste_text_object',
+          'width_pt': wPt,
+          'height_pt': hPt,
+          'text': cached.text,
+          'color_rgba': _rgbaList(cached.color),
+          'font_size_pt': cached.fontSizePt,
+          'bold': cached.bold,
+          'italic': cached.italic,
+          'align': cached.align,
+          'font_family': cached.fontFamily,
+          'bg_color': cached.bgColor == null ? null : _rgbaList(cached.bgColor!),
+          'border_color': cached.borderColor == null ? null : _rgbaList(cached.borderColor!),
+          'bullet_list': cached.bulletList,
+          'rotation_rad': cached.rotationRad,
+          'spans': cached.spans.map((s) => s.toJson()).toList(),
+          'x': cursor != null ? cursor.dx : (cached.screenRect[0] + cascade),
+          'y': cursor != null ? cursor.dy : (cached.screenRect[1] + cascade),
+        },
+        refreshThumbs: true,
+      );
+      return;
+    }
+
+    if (clipText.trim().isNotEmpty) {
+      final col = kInkPalette[activeColorIndex.clamp(0, kInkPalette.length - 1)];
+      _dispatchWithAtomicFrameSwap(
+        {
+          'cmd': 'paste_text_object',
+          'width_pt': 260.0,
+          'height_pt': 44.0,
+          'text': clipText,
+          'color_rgba': _rgbaList(col),
+          'font_size_pt': 16.0,
+          'bold': false,
+          'italic': false,
+          'align': 'left',
+          'font_family': 'sans',
+          'bullet_list': false,
+          'rotation_rad': 0.0,
+          'spans': const [],
+          'x': cursor?.dx,
+          'y': cursor?.dy,
+        },
+        refreshThumbs: true,
+      );
+    }
   }
 
   double _lastDpiScale = 1.0;

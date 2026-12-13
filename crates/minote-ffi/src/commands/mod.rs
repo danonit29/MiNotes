@@ -509,6 +509,7 @@ impl MiNoteEngineHandle {
                 border_color,
                 bullet_list,
                 rotation_rad,
+                spans,
             } => {
                 self.commit_text_object(
                     text_ops::TextUpsertArgs {
@@ -526,6 +527,7 @@ impl MiNoteEngineHandle {
                         border_color,
                         bullet_list,
                         rotation_rad,
+                        spans,
                     },
                     true,
                 );
@@ -545,6 +547,7 @@ impl MiNoteEngineHandle {
                 border_color,
                 bullet_list,
                 rotation_rad,
+                spans,
             } => {
                 self.duplicate_text_object(text_ops::TextUpsertArgs {
                     page_index,
@@ -561,7 +564,50 @@ impl MiNoteEngineHandle {
                     border_color,
                     bullet_list,
                     rotation_rad,
+                    spans,
                 });
+            }
+            EngineCommand::PasteTextObject {
+                width_pt,
+                height_pt,
+                text,
+                color_rgba,
+                font_size_pt,
+                bold,
+                italic,
+                align,
+                font_family,
+                bg_color,
+                border_color,
+                bullet_list,
+                rotation_rad,
+                spans,
+                x,
+                y,
+            } => {
+                self.paste_text_object(
+                    width_pt,
+                    height_pt,
+                    text_ops::TextUpsertArgs {
+                        page_index: 0,
+                        id: String::new(),
+                        rect_pt: [0.0, 0.0, width_pt, height_pt],
+                        text,
+                        color_rgba,
+                        font_size_pt,
+                        bold,
+                        italic,
+                        align,
+                        font_family,
+                        bg_color,
+                        border_color,
+                        bullet_list,
+                        rotation_rad,
+                        spans,
+                    },
+                    x,
+                    y,
+                );
             }
             EngineCommand::DeleteTextObject { page_index, id } => {
                 self.delete_text_object(page_index, &id);

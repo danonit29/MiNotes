@@ -245,12 +245,17 @@ class _AnimatedIconBtnState extends State<AnimatedIconBtn> {
   @override
   Widget build(BuildContext context) {
     final t = widget.tokens;
+    final lightRedHover = t.isDark
+        ? t.accent.withValues(alpha: 0.22)
+        : t.accent.withValues(alpha: 0.14);
     final bg = widget.active
-        ? t.selection
-        : (_hovered && widget.enabled ? t.hover : Colors.transparent);
+        ? t.accent
+        : (_hovered && widget.enabled ? lightRedHover : Colors.transparent);
     final fg = !widget.enabled
         ? t.textSecondary.withValues(alpha: 0.45)
-        : (widget.active ? t.accent : t.textPrimary);
+        : (widget.active
+            ? Colors.white
+            : (_hovered ? t.accent : t.textPrimary));
 
     final child = MouseRegion(
       cursor: widget.enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
@@ -266,7 +271,7 @@ class _AnimatedIconBtnState extends State<AnimatedIconBtn> {
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(8),
-            border: widget.active ? Border.all(color: t.accent.withValues(alpha: 0.45)) : null,
+            border: widget.active ? Border.all(color: t.accent) : null,
           ),
           alignment: Alignment.center,
           child: widget.lucideIcon != null

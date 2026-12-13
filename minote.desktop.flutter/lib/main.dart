@@ -153,6 +153,24 @@ class _MiNoteAppState extends State<MiNoteApp> {
                   _controller.dispatch({'cmd': 'delete_selection'});
                 }
               },
+              const SingleActivator(LogicalKeyboardKey.keyC, control: true):
+                  () {
+                if (_controller.inEditor &&
+                    !_controller.activeIsTextDoc &&
+                    FocusManager.instance.primaryFocus?.context?.widget
+                        is! EditableText) {
+                  _controller.copyActiveTextBox();
+                }
+              },
+              const SingleActivator(LogicalKeyboardKey.keyV, control: true):
+                  () {
+                if (_controller.inEditor &&
+                    !_controller.activeIsTextDoc &&
+                    FocusManager.instance.primaryFocus?.context?.widget
+                        is! EditableText) {
+                  _controller.pasteTextBox();
+                }
+              },
             },
             child: Focus(
               autofocus: true,

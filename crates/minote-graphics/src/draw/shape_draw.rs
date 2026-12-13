@@ -44,6 +44,9 @@ pub(crate) fn draw_page_objects(
             bullet_list: text.bullet_list,
             rotation_rad: text.rotation_rad,
             box_h_px: h,
+            scale_px_per_pt: xf.scale,
+            use_box_padding: true,
+            spans: &text.spans,
         };
         draw_styled_text_block(
             pixmap,

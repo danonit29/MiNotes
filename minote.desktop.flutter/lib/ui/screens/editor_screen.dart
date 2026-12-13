@@ -264,43 +264,24 @@ class _EditorScreenState extends State<EditorScreen> {
                                 onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'image'}),
                               ),
                               const SizedBox(width: 4),
-                              Tooltip(
-                                message: 'Shapes & Connectors (Click again to toggle sub-bar)',
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () {
-                                    setState(() {
-                                      _showMoreTools = false;
-                                      _showColorFlyout = false;
+                              _ShapesToolButton(
+                                active: c.activeTool == 'shape',
+                                tokens: t,
+                                onTap: () {
+                                  setState(() {
+                                    _showMoreTools = false;
+                                    _showColorFlyout = false;
+                                  });
+                                  if (c.activeTool != 'shape') {
+                                    c.setSubBarCollapsed(false);
+                                    c.dispatch({
+                                      'cmd': 'select_shape_tool',
+                                      'kind': c.activeShapeKind,
                                     });
-                                    if (c.activeTool != 'shape') {
-                                      c.setSubBarCollapsed(false);
-                                      c.dispatch({
-                                        'cmd': 'select_shape_tool',
-                                        'kind': c.activeShapeKind,
-                                      });
-                                    } else {
-                                      c.toggleSubBarCollapsed();
-                                    }
-                                  },
-                                  child: Container(
-                                    width: 38,
-                                    height: 38,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: c.activeTool == 'shape'
-                                          ? t.selection
-                                          : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: c.activeTool == 'shape'
-                                          ? Border.all(color: t.accent.withValues(alpha: 0.45))
-                                          : null,
-                                    ),
-                                    child: ShapesToolbarIcon(
-                                      color: c.activeTool == 'shape' ? t.accent : t.textPrimary,
-                                    ),
-                                  ),
-                                ),
+                                  } else {
+                                    c.toggleSubBarCollapsed();
+                                  }
+                                },
                               ),
                               const SizedBox(width: 4),
                               _ExtraToolIconBtn(

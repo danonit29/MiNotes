@@ -69,6 +69,22 @@ pub(crate) struct SearchHitDto {
     pub snippet: String,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct TextRunDto {
+    pub start: usize,
+    pub end: usize,
+    #[serde(default)]
+    pub color: Option<[u8; 4]>,
+    #[serde(default)]
+    pub font_size_pt: Option<f32>,
+    #[serde(default)]
+    pub bold: Option<bool>,
+    #[serde(default)]
+    pub italic: Option<bool>,
+    #[serde(default)]
+    pub font_family: Option<String>,
+}
+
 #[derive(Serialize)]
 pub(crate) struct EditingTextDto {
     pub id: String,
@@ -90,6 +106,7 @@ pub(crate) struct EditingTextDto {
     pub border_color: Option<[u8; 4]>,
     pub bullet_list: bool,
     pub rotation_rad: f32,
+    pub spans: Vec<TextRunDto>,
 }
 
 #[derive(Serialize)]
@@ -141,6 +158,7 @@ pub(crate) struct StateSnapshotDto {
     pub live_pen_tilt_y: f32,
     pub live_pen_hover: bool,
     pub editing_text: Option<EditingTextDto>,
+    pub selected_text_box: Option<EditingTextDto>,
     pub status_message: String,
 }
 
@@ -306,6 +324,8 @@ pub(crate) enum EngineCommand {
         bullet_list: bool,
         #[serde(default)]
         rotation_rad: f32,
+        #[serde(default)]
+        spans: Vec<TextRunDto>,
     },
     DuplicateTextObject {
         page_index: usize,
@@ -326,6 +346,33 @@ pub(crate) enum EngineCommand {
         bullet_list: bool,
         #[serde(default)]
         rotation_rad: f32,
+        #[serde(default)]
+        spans: Vec<TextRunDto>,
+    },
+    PasteTextObject {
+        width_pt: f32,
+        height_pt: f32,
+        text: String,
+        color_rgba: [u8; 4],
+        font_size_pt: f32,
+        bold: bool,
+        italic: bool,
+        align: String,
+        font_family: String,
+        #[serde(default)]
+        bg_color: Option<[u8; 4]>,
+        #[serde(default)]
+        border_color: Option<[u8; 4]>,
+        #[serde(default)]
+        bullet_list: bool,
+        #[serde(default)]
+        rotation_rad: f32,
+        #[serde(default)]
+        spans: Vec<TextRunDto>,
+        #[serde(default)]
+        x: Option<f32>,
+        #[serde(default)]
+        y: Option<f32>,
     },
     DeleteTextObject {
         page_index: usize,

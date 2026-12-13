@@ -1,9 +1,10 @@
-//! Contextual inline Text Box commands (open, resize/move, commit, duplicate, delete).
+//! Contextual inline Text Box commands (open, resize/move, commit, duplicate, paste, delete).
 
 use minote_core::{ColorRgba, ObjectId, ScreenPoint};
-use minote_engine::{TextAlign, TextFontFamily, TextObject, point_hits_text};
+use minote_engine::{TextAlign, TextFontFamily, TextObject, TextRun, point_hits_text};
 use minote_storage::DocumentCommand;
 
+use crate::bridge::dto::TextRunDto;
 use crate::{MiNoteEngineHandle, PALETTE};
 
 pub(crate) struct TextUpsertArgs {
@@ -21,6 +22,7 @@ pub(crate) struct TextUpsertArgs {
     pub border_color: Option<[u8; 4]>,
     pub bullet_list: bool,
     pub rotation_rad: f32,
+    pub spans: Vec<TextRunDto>,
 }
 
 fn parse_align(s: &str) -> TextAlign {
@@ -44,16 +46,38 @@ fn opt_rgba(c: Option<[u8; 4]>) -> Option<ColorRgba> {
     c.map(|[r, g, b, a]| ColorRgba::new(r, g, b, a))
 }
 
+fn parse_spans(dtos: &[TextRunDto], max_utf16_len: usize) -> Vec<TextRun> {
+    dtos.iter()
+        .filter_map(|d| {
+            let start = d.start.min(max_utf16_len);
+            let end = d.end.min(max_utf16_len);
+            (end > start).then(|| TextRun {
+                start,
+                end,
+                color: opt_rgba(d.color),
+                font_size_pt: d.font_size_pt.map(|pt| pt.clamp(8.0, 96.0)),
+                bold: d.bold,
+                italic: d.italic,
+                font_family: d.font_family.as_deref().map(parse_font_family),
+            })
+        })
+        .collect()
+}
+
 fn build_text_object(id: ObjectId, args: &TextUpsertArgs) -> TextObject {
     let r = args.rect_pt;
     let x0 = r[0].min(r[2]);
     let y0 = r[1].min(r[3]);
     let x1 = (x0 + (r[2] - r[0]).abs().max(72.0)).max(x0 + 72.0);
-    let y1 = (y0 + (r[3] - r[1]).abs().max(28.0)).max(y0 + 28.0);
+    let clean_text = args.text.trim_end().to_string();
+    let line_cnt = clean_text.split('\n').count().max(1) as f32;
+    let min_h = (args.font_size_pt * 1.35 * line_cnt + 8.0).max(28.0);
+    let y1 = (y0 + (r[3] - r[1]).abs().max(min_h)).max(y0 + 28.0);
+    let utf16_len = clean_text.encode_utf16().count();
     TextObject {
         id,
         rect_pt: [x0, y0, x1, y1],
-        text: args.text.trim_end().to_string(),
+        text: clean_text,
         color: ColorRgba::new(
             args.color_rgba[0],
             args.color_rgba[1],
@@ -69,6 +93,7 @@ fn build_text_object(id: ObjectId, args: &TextUpsertArgs) -> TextObject {
         border_color: opt_rgba(args.border_color),
         bullet_list: args.bullet_list,
         rotation_rad: args.rotation_rad,
+        spans: parse_spans(&args.spans, utf16_len),
     }
 }
 
@@ -90,7 +115,7 @@ impl MiNoteEngineHandle {
             return;
         };
 
-        if let Some(existing) = page.texts.iter().rev().find(|t| point_hits_text(page_pt, t, 8.0)) {
+        if let Some(existing) = page.texts.iter().rev().find(|t| point_hits_text(page_pt, t, 12.0)) {
             self.editing_text = Some((page_idx, existing.id, existing.rect_pt));
             self.dirty_canvas = true;
             return;
@@ -243,6 +268,76 @@ impl MiNoteEngineHandle {
         );
         s.doc.modified_at = chrono::Utc::now();
         self.editing_text = Some((page_index, dup_id, dup_rect));
+        self.dirty_canvas = true;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paste_text_object(
+        &mut self,
+        width_pt: f32,
+        height_pt: f32,
+        mut args: TextUpsertArgs,
+        screen_x: Option<f32>,
+        screen_y: Option<f32>,
+    ) {
+        if args.text.trim().is_empty() {
+            return;
+        }
+        let Some(doc_id) = self.active_doc_id else {
+            return;
+        };
+        let jp = self.workspace.journal_path(doc_id);
+        let Some(s) = self.sessions.get_mut(&doc_id) else {
+            return;
+        };
+        let target = screen_x
+            .zip(screen_y)
+            .and_then(|(sx, sy)| s.viewport.hit_test_page(&s.doc.pages, ScreenPoint { x: sx, y: sy }));
+        let (page_idx, anchor_pt) = if let Some((idx, pt)) = target {
+            (idx, pt)
+        } else {
+            let idx = s.viewport.current_page.min(s.doc.pages.len().saturating_sub(1));
+            let center = ScreenPoint {
+                x: self.last_canvas_w * 0.42,
+                y: self.last_canvas_h * 0.38,
+            };
+            let pt = s
+                .viewport
+                .hit_test_page(&s.doc.pages, center)
+                .map_or(minote_core::PagePoint::new(80.0, 80.0), |(_, p)| p);
+            (idx, pt)
+        };
+        let Some(page) = s.doc.pages.get(page_idx) else {
+            return;
+        };
+        let w = width_pt.clamp(72.0, (page.width_pt - 16.0).max(120.0));
+        let h = height_pt.clamp(28.0, (page.height_pt - 16.0).max(80.0));
+        let x0 = if s.viewport.layout == minote_engine::PageLayoutMode::Infinite {
+            anchor_pt.x
+        } else {
+            anchor_pt.x.clamp(12.0, (page.width_pt - w - 12.0).max(12.0))
+        };
+        let y0 = if s.viewport.layout == minote_engine::PageLayoutMode::Infinite {
+            anchor_pt.y
+        } else {
+            anchor_pt.y.clamp(12.0, (page.height_pt - h - 12.0).max(12.0))
+        };
+        args.page_index = page_idx;
+        args.rect_pt = [x0, y0, x0 + w, y0 + h];
+        let new_id = ObjectId::new();
+        let obj = build_text_object(new_id, &args);
+        let final_rect = obj.rect_pt;
+        s.history.execute(
+            DocumentCommand::AddText {
+                page_index: page_idx,
+                text: obj,
+            },
+            &mut s.doc,
+            Some(&jp),
+        );
+        s.doc.modified_at = chrono::Utc::now();
+        self.lasso.clear();
+        self.editing_text = Some((page_idx, new_id, final_rect));
         self.dirty_canvas = true;
     }
 

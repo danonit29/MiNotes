@@ -14,7 +14,7 @@ pub use brush::{
 };
 pub use document::{
     DocumentKind, ImageObject, NoteDocument, Page, PageBackground, ShapeKind, ShapeObject,
-    ShapeStrokeStyle, TapeObject, TextAlign, TextFontFamily, TextObject,
+    ShapeStrokeStyle, TapeObject, TextAlign, TextFontFamily, TextObject, TextRun,
 };
 pub use ink::{
     LaserTrailPoint, LiveStrokeState, OneEuroFilter, Stroke, StrokeBuilder, StrokePoint, catmull_rom_resample,

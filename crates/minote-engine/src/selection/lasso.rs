@@ -7,8 +7,8 @@ use crate::document::{ShapeKind, ShapeObject, TextObject};
 use crate::ink::Stroke;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RotateHandleSide {
-    #[default]
     Top,
+    #[default]
     Right,
     Bottom,
     Left,
@@ -122,13 +122,7 @@ impl LassoState {
             }
         }
         self.recompute_bounds(strokes, shapes, texts);
-        self.rotate_side = RotateHandleSide::Top;
-        if path_len >= 6.0
-            && let Some(last) = self.polygon.last().copied()
-            && let Some(sb) = self.selected_bounds
-        {
-            self.rotate_side = nearest_side_to_point(sb, last);
-        }
+        self.rotate_side = RotateHandleSide::Right;
         self.page_index = self.has_selection().then_some(page_index);
     }
 
@@ -251,7 +245,7 @@ pub fn nearest_side_to_point(sb: [f32; 4], pt: PagePoint) -> RotateHandleSide {
             let (mb, _) = side_midpoint_and_handle(sb, b, 0.0);
             ma.distance_to(pt).total_cmp(&mb.distance_to(pt))
         })
-        .unwrap_or(RotateHandleSide::Top)
+        .unwrap_or(RotateHandleSide::Right)
 }
 
 /// Resolves the best visible `(side, stem_anchor_pt, handle_pos_pt)` avoiding toolbar & viewport edges.
@@ -277,10 +271,10 @@ pub fn resolve_lasso_rotate_handle(
     };
     let candidates = [
         preferred,
-        RotateHandleSide::Top,
-        RotateHandleSide::Bottom,
         RotateHandleSide::Right,
         RotateHandleSide::Left,
+        RotateHandleSide::Bottom,
+        RotateHandleSide::Top,
     ];
     for side in candidates {
         let (anchor, handle) = side_midpoint_and_handle(sb, side, offset_pt);

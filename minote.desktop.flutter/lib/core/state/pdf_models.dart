@@ -163,6 +163,80 @@ class SearchHitModel {
       );
 }
 
+class TextRunModel {
+  final int start;
+  final int end;
+  final Color? color;
+  final double? fontSizePt;
+  final bool? bold;
+  final bool? italic;
+  final String? fontFamily;
+
+  const TextRunModel({
+    required this.start,
+    required this.end,
+    this.color,
+    this.fontSizePt,
+    this.bold,
+    this.italic,
+    this.fontFamily,
+  });
+
+  factory TextRunModel.fromJson(Map<String, dynamic> j) => TextRunModel(
+        start: (j['start'] as num?)?.toInt() ?? 0,
+        end: (j['end'] as num?)?.toInt() ?? 0,
+        color: EditingTextModel._optColor(j['color'] as List?),
+        fontSizePt: (j['font_size_pt'] as num?)?.toDouble(),
+        bold: j['bold'] as bool?,
+        italic: j['italic'] as bool?,
+        fontFamily: j['font_family'] as String?,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'start': start,
+        'end': end,
+        'color': color == null
+            ? null
+            : [
+                (color!.r * 255).round().clamp(0, 255),
+                (color!.g * 255).round().clamp(0, 255),
+                (color!.b * 255).round().clamp(0, 255),
+                (color!.a * 255).round().clamp(0, 255),
+              ],
+        'font_size_pt': fontSizePt,
+        'bold': bold,
+        'italic': italic,
+        'font_family': fontFamily,
+      };
+
+  bool get isEmptyStyle =>
+      color == null && fontSizePt == null && bold == null && italic == null && fontFamily == null;
+
+  TextRunModel copyWith({
+    int? start,
+    int? end,
+    Color? color,
+    bool clearColor = false,
+    double? fontSizePt,
+    bool clearFontSizePt = false,
+    bool? bold,
+    bool clearBold = false,
+    bool? italic,
+    bool clearItalic = false,
+    String? fontFamily,
+    bool clearFontFamily = false,
+  }) =>
+      TextRunModel(
+        start: start ?? this.start,
+        end: end ?? this.end,
+        color: clearColor ? null : (color ?? this.color),
+        fontSizePt: clearFontSizePt ? null : (fontSizePt ?? this.fontSizePt),
+        bold: clearBold ? null : (bold ?? this.bold),
+        italic: clearItalic ? null : (italic ?? this.italic),
+        fontFamily: clearFontFamily ? null : (fontFamily ?? this.fontFamily),
+      );
+}
+
 class EditingTextModel {
   final String id;
   final int pageIndex;
@@ -180,6 +254,7 @@ class EditingTextModel {
   final Color? borderColor;
   final bool bulletList;
   final double rotationRad;
+  final List<TextRunModel> spans;
 
   const EditingTextModel({
     required this.id,
@@ -198,6 +273,7 @@ class EditingTextModel {
     required this.borderColor,
     required this.bulletList,
     required this.rotationRad,
+    this.spans = const [],
   });
 
   static Color? _optColor(List<dynamic>? raw) {
@@ -236,6 +312,9 @@ class EditingTextModel {
         borderColor: _optColor(j['border_color'] as List?),
         bulletList: j['bullet_list'] as bool? ?? false,
         rotationRad: (j['rotation_rad'] as num?)?.toDouble() ?? 0.0,
+        spans: ((j['spans'] as List?) ?? const [])
+            .map((e) => TextRunModel.fromJson(e as Map<String, dynamic>))
+            .toList(),
       );
 
   EditingTextModel copyWith({
@@ -254,6 +333,7 @@ class EditingTextModel {
     bool clearBorderColor = false,
     bool? bulletList,
     double? rotationRad,
+    List<TextRunModel>? spans,
   }) =>
       EditingTextModel(
         id: id,
@@ -272,5 +352,6 @@ class EditingTextModel {
         borderColor: clearBorderColor ? null : (borderColor ?? this.borderColor),
         bulletList: bulletList ?? this.bulletList,
         rotationRad: rotationRad ?? this.rotationRad,
+        spans: spans ?? this.spans,
       );
 }

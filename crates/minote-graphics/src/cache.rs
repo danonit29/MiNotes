@@ -177,6 +177,32 @@ pub(crate) fn compute_base_content_hash(
         for v in tx.rect_pt {
             h = fnv1a_mix(h, u64::from(v.to_bits()));
         }
+        h = fnv1a_mix(h, tx.spans.len() as u64);
+        for sp in &tx.spans {
+            h = fnv1a_mix(h, sp.start as u64);
+            h = fnv1a_mix(h, sp.end as u64);
+            if let Some(c) = sp.color {
+                h = fnv1a_mix(
+                    h,
+                    u64::from(c.r)
+                        | (u64::from(c.g) << 8)
+                        | (u64::from(c.b) << 16)
+                        | (u64::from(c.a) << 24),
+                );
+            }
+            if let Some(pt) = sp.font_size_pt {
+                h = fnv1a_mix(h, u64::from(pt.to_bits()));
+            }
+            if let Some(b) = sp.bold {
+                h = fnv1a_mix(h, 2 + u64::from(b));
+            }
+            if let Some(it) = sp.italic {
+                h = fnv1a_mix(h, 4 + u64::from(it));
+            }
+            if let Some(f) = sp.font_family {
+                h = fnv1a_mix(h, 8 + (f as u64));
+            }
+        }
     }
     h = fnv1a_mix(h, lasso.selected_shapes.len() as u64);
     for id in &lasso.selected_shapes {

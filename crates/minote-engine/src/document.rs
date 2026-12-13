@@ -116,6 +116,24 @@ pub enum TextFontFamily {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextRun {
+    /// Inclusive UTF-16 code-unit start index within `TextObject.text`.
+    pub start: usize,
+    /// Exclusive UTF-16 code-unit end index within `TextObject.text`.
+    pub end: usize,
+    #[serde(default)]
+    pub color: Option<ColorRgba>,
+    #[serde(default)]
+    pub font_size_pt: Option<f32>,
+    #[serde(default)]
+    pub bold: Option<bool>,
+    #[serde(default)]
+    pub italic: Option<bool>,
+    #[serde(default)]
+    pub font_family: Option<TextFontFamily>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TextObject {
     pub id: ObjectId,
     pub rect_pt: [f32; 4],
@@ -137,6 +155,8 @@ pub struct TextObject {
     pub bullet_list: bool,
     #[serde(default)]
     pub rotation_rad: f32,
+    #[serde(default)]
+    pub spans: Vec<TextRun>,
 }
 
 impl Default for TextObject {
@@ -155,6 +175,7 @@ impl Default for TextObject {
             border_color: None,
             bullet_list: false,
             rotation_rad: 0.0,
+            spans: Vec::new(),
         }
     }
 }

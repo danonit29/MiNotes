@@ -113,7 +113,7 @@ pub fn render_canvas_cached_into(
         let oy_i = xf.origin_y.round() as i32;
 
         if input.viewport.layout == PageLayoutMode::Infinite {
-            render_infinite_board_page(&mut pixmap, page, &xf, input.lasso, w, h);
+            render_infinite_board_page(&mut pixmap, page, &xf, input.lasso, input.editing_text_id, w, h);
         } else {
             // Subtle drop shadow when gaps are visible
             if input.viewport.show_gaps
@@ -350,7 +350,7 @@ pub fn render_viewport_cover_thumbnail(
         xf.scale *= ratio;
 
         if viewport.layout == PageLayoutMode::Infinite {
-            render_infinite_board_page(&mut pixmap, page, &xf, &empty_lasso, tw, th);
+            render_infinite_board_page(&mut pixmap, page, &xf, &empty_lasso, None, tw, th);
         } else {
             draw_page_background_and_pdf(
                 &mut pixmap,
@@ -421,6 +421,7 @@ fn render_infinite_board_page(
     page: &Page,
     xf: &PageTransform,
     lasso: &LassoState,
+    editing_text_id: Option<minote_core::ObjectId>,
     frame_w: u32,
     frame_h: u32,
 ) {
@@ -437,7 +438,7 @@ fn render_infinite_board_page(
         pixmap.fill(Color::WHITE);
     }
 
-    draw_page_objects(pixmap, page, xf, lasso, None);
+    draw_page_objects(pixmap, page, xf, lasso, editing_text_id);
 
     // Spatial culling via R-Tree so infinite boards with thousands of strokes stay 60-144 FPS.
     let tl = xf.screen_to_page(ScreenPoint { x: 0.0, y: 0.0 });

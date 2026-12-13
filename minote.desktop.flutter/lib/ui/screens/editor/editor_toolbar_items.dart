@@ -1,6 +1,6 @@
 part of '../editor_screen.dart';
 
-class _PrimaryPenButton extends StatelessWidget {
+class _PrimaryPenButton extends StatefulWidget {
   final String activeTool;
   final MiNoteTokens tokens;
   final VoidCallback onTap;
@@ -11,7 +11,16 @@ class _PrimaryPenButton extends StatelessWidget {
   });
 
   @override
+  State<_PrimaryPenButton> createState() => _PrimaryPenButtonState();
+}
+
+class _PrimaryPenButtonState extends State<_PrimaryPenButton> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
+    final t = widget.tokens;
+    final activeTool = widget.activeTool;
     final isPen = activeTool == 'fountain' ||
         activeTool == 'ballpoint' ||
         activeTool == 'pencil' ||
@@ -24,27 +33,78 @@ class _PrimaryPenButton extends StatelessWidget {
       'highlighter' => MiIcon.highlighter,
       _ => MiIcon.pen,
     };
+    final hoverBg = t.isDark ? t.accent.withValues(alpha: 0.22) : t.accent.withValues(alpha: 0.14);
     return Tooltip(
       message: 'Pen & Highlighter (Click again to toggle sub-bar)',
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
         child: GestureDetector(
-          onTap: onTap,
+          onTap: widget.onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
             width: 38,
             height: 38,
             decoration: BoxDecoration(
-              color: isPen ? tokens.selection : Colors.transparent,
+              color: isPen ? t.accent : (_hovered ? hoverBg : Colors.transparent),
               borderRadius: BorderRadius.circular(10),
-              border: isPen ? Border.all(color: tokens.accent.withValues(alpha: 0.45)) : null,
+              border: isPen ? Border.all(color: t.accent) : null,
             ),
             alignment: Alignment.center,
             child: LucideIcon(
               icon,
               size: 22,
-              color: isPen ? tokens.accent : tokens.textPrimary,
+              color: isPen ? Colors.white : (_hovered ? t.accent : t.textPrimary),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShapesToolButton extends StatefulWidget {
+  final bool active;
+  final MiNoteTokens tokens;
+  final VoidCallback onTap;
+  const _ShapesToolButton({
+    required this.active,
+    required this.tokens,
+    required this.onTap,
+  });
+
+  @override
+  State<_ShapesToolButton> createState() => _ShapesToolButtonState();
+}
+
+class _ShapesToolButtonState extends State<_ShapesToolButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    final hoverBg = t.isDark ? t.accent.withValues(alpha: 0.22) : t.accent.withValues(alpha: 0.14);
+    final fg = widget.active ? Colors.white : (_hovered ? t.accent : t.textPrimary);
+    return Tooltip(
+      message: 'Shapes & Connectors (Click again to toggle sub-bar)',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            width: 38,
+            height: 38,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: widget.active ? t.accent : (_hovered ? hoverBg : Colors.transparent),
+              borderRadius: BorderRadius.circular(10),
+              border: widget.active ? Border.all(color: t.accent) : null,
+            ),
+            child: ShapesToolbarIcon(color: fg),
           ),
         ),
       ),
@@ -72,6 +132,7 @@ class _MoreCircleButtonState extends State<_MoreCircleButton> {
   @override
   Widget build(BuildContext context) {
     final t = widget.tokens;
+    final hoverBg = t.isDark ? t.accent.withValues(alpha: 0.22) : t.accent.withValues(alpha: 0.14);
     return Tooltip(
       message: 'Page Tools, Ruler, Duplicate & Layout',
       child: MouseRegion(
@@ -86,9 +147,9 @@ class _MoreCircleButtonState extends State<_MoreCircleButton> {
             height: 36,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: widget.active ? t.selection : (_hovered ? t.hover : Colors.transparent),
+              color: widget.active ? t.accent : (_hovered ? hoverBg : Colors.transparent),
               border: Border.all(
-                color: widget.active ? t.accent : t.border,
+                color: widget.active || _hovered ? t.accent : t.border,
                 width: 1.3,
               ),
             ),
@@ -96,7 +157,7 @@ class _MoreCircleButtonState extends State<_MoreCircleButton> {
             child: LucideIcon(
               MiIcon.moreHorizontal,
               size: 20,
-              color: widget.active ? t.accent : t.textPrimary,
+              color: widget.active ? Colors.white : (_hovered ? t.accent : t.textPrimary),
             ),
           ),
         ),
@@ -191,7 +252,8 @@ class _ExtraToolIconBtnState extends State<_ExtraToolIconBtn> {
   @override
   Widget build(BuildContext context) {
     final t = widget.tokens;
-    final fg = widget.active ? t.accent : t.textPrimary;
+    final hoverBg = t.isDark ? t.accent.withValues(alpha: 0.22) : t.accent.withValues(alpha: 0.14);
+    final fg = widget.active ? Colors.white : (_hovered ? t.accent : t.textPrimary);
     return Tooltip(
       message: widget.tooltip,
       child: MouseRegion(
@@ -206,10 +268,10 @@ class _ExtraToolIconBtnState extends State<_ExtraToolIconBtn> {
             height: 38,
             decoration: BoxDecoration(
               color: widget.active
-                  ? t.selection
-                  : (_hovered ? t.hover : Colors.transparent),
+                  ? t.accent
+                  : (_hovered ? hoverBg : Colors.transparent),
               borderRadius: BorderRadius.circular(10),
-              border: widget.active ? Border.all(color: t.accent.withValues(alpha: 0.45)) : null,
+              border: widget.active ? Border.all(color: t.accent) : null,
             ),
             alignment: Alignment.center,
             child: CustomPaint(
