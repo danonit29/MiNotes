@@ -569,6 +569,7 @@ impl MiNoteEngineHandle {
             }
             EngineCommand::ToggleStraightHighlighter => {
                 self.straight_highlighter = !self.straight_highlighter;
+                self.stroke_builder.smart_highlighter = self.straight_highlighter;
             }
             EngineCommand::SnapLiveStrokeToLine => {
                 if self.stroke_builder.lock_straight_line() {

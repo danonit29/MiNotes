@@ -237,6 +237,10 @@ pub struct StrokeBuilder {
     sim_pressure: f64,
     last_tilt: (f32, f32),
     pub straight_locked: bool,
+    pub smart_highlighter: bool,
+    hold_anchor_pos: (f32, f32),
+    hold_anchor_ts_us: u64,
+    total_travel_pt: f32,
     pub active: Option<LiveStrokeState>,
 }
 
@@ -258,11 +262,15 @@ impl StrokeBuilder {
             sim_pressure: 0.5,
             last_tilt: (0.0, 0.0),
             straight_locked: false,
+            smart_highlighter: true,
+            hold_anchor_pos: (0.0, 0.0),
+            hold_anchor_ts_us: 0,
+            total_travel_pt: 0.0,
             active: None,
         }
     }
 
-    /// Snaps the active stroke into a straight segment from start to the current tip.
+    /// Snaps the active stroke into a straight segment from start to the current tip (with angle snap).
     pub fn lock_straight_line(&mut self) -> bool {
         let Some(live) = self.active.as_mut() else {
             return false;
@@ -270,8 +278,15 @@ impl StrokeBuilder {
         let Some(first) = live.raw_points.first().copied() else {
             return false;
         };
-        let end_x = self.last_modeler_pos.0 as f32;
-        let end_y = self.last_modeler_pos.1 as f32;
+        let end_raw = PagePoint::new(
+            self.last_modeler_pos.0 as f32,
+            self.last_modeler_pos.1 as f32,
+        );
+        if first.pos().distance_to(end_raw) < 10.0 {
+            return false;
+        }
+        let snapped_end =
+            crate::smart_stroke::straightener::snap_endpoint_angle(first.pos(), end_raw, 4.5);
         let p = live
             .raw_points
             .iter()
@@ -279,33 +294,16 @@ impl StrokeBuilder {
             .sum::<f32>()
             / (live.raw_points.len().max(1) as f32);
         let end_dt = live.raw_points.last().map_or(1, |pt| pt.dt_ms.max(1));
-        Self::rebuild_straight_points(&mut live.raw_points, first, end_x, end_y, p.clamp(0.1, 1.0), end_dt);
+        live.raw_points = crate::smart_stroke::straightener::build_straight_stroke_points(
+            first,
+            snapped_end,
+            p.clamp(0.1, 1.0),
+            end_dt,
+            12,
+        );
         live.predicted_tip = None;
         self.straight_locked = true;
         true
-    }
-
-    fn rebuild_straight_points(
-        pts: &mut Vec<StrokePoint>,
-        start: StrokePoint,
-        end_x: f32,
-        end_y: f32,
-        pressure: f32,
-        end_dt: u16,
-    ) {
-        const STEPS: usize = 12;
-        pts.clear();
-        for i in 0..=STEPS {
-            let t = i as f32 / STEPS as f32;
-            pts.push(StrokePoint {
-                x: start.x + (end_x - start.x) * t,
-                y: start.y + (end_y - start.y) * t,
-                pressure,
-                tilt_x: start.tilt_x,
-                tilt_y: start.tilt_y,
-                dt_ms: ((end_dt as f32) * t).round() as u16,
-            });
-        }
     }
 
     fn result_to_stroke_point(&self, res: &ModelerResult, fallback_dt_ms: u16) -> StrokePoint {
@@ -424,6 +422,9 @@ impl StrokeBuilder {
         };
 
         self.straight_locked = false;
+        self.hold_anchor_pos = (page_pt.x, page_pt.y);
+        self.hold_anchor_ts_us = sample.timestamp_us;
+        self.total_travel_pt = 0.0;
         self.active = Some(LiveStrokeState {
             page_index,
             tool,
@@ -466,6 +467,10 @@ impl StrokeBuilder {
 
         self.modeler_time_s += step_dt_s;
         self.last_ts_us = sample.timestamp_us.max(self.last_ts_us);
+        let step_dist = ((page_pt.x - self.last_modeler_pos.0 as f32).powi(2)
+            + (page_pt.y - self.last_modeler_pos.1 as f32).powi(2))
+        .sqrt();
+        self.total_travel_pt += step_dist;
         self.last_modeler_pos = pos;
         self.last_modeler_pressure = pressure;
         self.last_tilt = (sample.tilt_x, sample.tilt_y);
@@ -476,15 +481,28 @@ impl StrokeBuilder {
             && let Some(first) = live.raw_points.first().copied()
         {
             let avg_p = live.raw_points.last().map_or(pressure as f32, |pt| pt.pressure);
-            Self::rebuild_straight_points(
-                &mut live.raw_points,
+            let snapped_end =
+                crate::smart_stroke::straightener::snap_endpoint_angle(first.pos(), page_pt, 4.5);
+            live.raw_points = crate::smart_stroke::straightener::build_straight_stroke_points(
                 first,
-                page_pt.x,
-                page_pt.y,
+                snapped_end,
                 avg_p,
                 dt_ms.max(1),
+                12,
             );
             live.predicted_tip = None;
+            return;
+        }
+        let anchor_dist = ((page_pt.x - self.hold_anchor_pos.0).powi(2)
+            + (page_pt.y - self.hold_anchor_pos.1).powi(2))
+        .sqrt();
+        if anchor_dist > 2.4 {
+            self.hold_anchor_pos = (page_pt.x, page_pt.y);
+            self.hold_anchor_ts_us = sample.timestamp_us;
+        } else if sample.timestamp_us.saturating_sub(self.hold_anchor_ts_us) >= 420_000
+            && self.total_travel_pt >= 16.0
+            && self.lock_straight_line()
+        {
             return;
         }
         if !self.use_modeler {
@@ -599,7 +617,13 @@ impl StrokeBuilder {
                 ..p
             });
         }
-        let points = if self.use_modeler || self.straight_locked {
+        let points = if live.tool == minote_core::ToolKind::Highlighter {
+            crate::smart_stroke::highlighter::finalize_highlighter_points(
+                &live.raw_points,
+                self.smart_highlighter,
+                self.straight_locked,
+            )
+        } else if self.use_modeler || self.straight_locked {
             live.raw_points
         } else {
             catmull_rom_resample(&live.raw_points, 1.2)

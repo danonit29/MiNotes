@@ -472,6 +472,7 @@ impl MiNoteEngineHandle {
                         if self.stroke_builder.active.is_some() {
                             self.finish_stroke();
                         }
+                        self.stroke_builder.smart_highlighter = self.straight_highlighter;
                         self.stroke_builder.begin(
                             page_idx,
                             page_pt,
@@ -481,9 +482,6 @@ impl MiNoteEngineHandle {
                             self.stroke_width_pt,
                             &self.settings.pen,
                         );
-                        if effective_tool == ToolKind::Highlighter && self.straight_highlighter {
-                            self.stroke_builder.straight_locked = true;
-                        }
                     }
                     1 => self.stroke_builder.push(page_pt, &sample, &self.settings.pen),
                     2 => {

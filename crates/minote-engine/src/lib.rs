@@ -6,6 +6,7 @@ pub mod ruler;
 pub mod sample_doc;
 pub mod selection;
 pub mod smart_shape;
+pub mod smart_stroke;
 pub mod viewport;
 
 pub use brush::{
@@ -28,4 +29,5 @@ pub use selection::{
     translate_texts,
 };
 pub use smart_shape::recognize_smart_shape;
+pub use smart_stroke::SmartStrokeMode;
 pub use viewport::{PageLayoutMode, PlacedPage, TileRequestSpec, ViewportEngine, ZoomFit};

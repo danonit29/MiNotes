@@ -3,12 +3,150 @@
 use std::collections::HashSet;
 
 use tiny_skia::{
-    BlendMode, Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Rect,
-    Stroke as SkiaStroke, Transform,
+    BlendMode, Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, PixmapPaint,
+    Rect, Stroke as SkiaStroke, Transform,
 };
 
 use minote_core::{PageTransform, StrokeId, ToolKind};
 use minote_engine::{LiveStrokeState, Stroke, build_stroke_segments};
+
+fn build_smooth_polyline_path(
+    stroke: &Stroke,
+    xf: &PageTransform,
+    offset_x: f32,
+    offset_y: f32,
+) -> Option<Path> {
+    if stroke.points.len() < 2 {
+        return None;
+    }
+    let mut pb = PathBuilder::new();
+    let s0 = xf.page_to_screen(stroke.points[0].pos());
+    pb.move_to(s0.x - offset_x, s0.y - offset_y);
+    if stroke.points.len() == 2 {
+        let s1 = xf.page_to_screen(stroke.points[1].pos());
+        pb.line_to(s1.x - offset_x, s1.y - offset_y);
+    } else {
+        let mut prev_x = s0.x - offset_x;
+        let mut prev_y = s0.y - offset_y;
+        for p in stroke.points.iter().skip(1) {
+            let sp = xf.page_to_screen(p.pos());
+            let sx = sp.x - offset_x;
+            let sy = sp.y - offset_y;
+            pb.quad_to(prev_x, prev_y, (prev_x + sx) * 0.5, (prev_y + sy) * 0.5);
+            prev_x = sx;
+            prev_y = sy;
+        }
+        pb.line_to(prev_x, prev_y);
+    }
+    pb.finish()
+}
+
+fn draw_highlighter_selection_glow(pixmap: &mut Pixmap, stroke: &Stroke, xf: &PageTransform) {
+    if let Some(path) = build_smooth_polyline_path(stroke, xf, 0.0, 0.0) {
+        let mut glow = Paint::default();
+        glow.set_color(Color::from_rgba8(211, 50, 64, 90));
+        glow.anti_alias = true;
+        let st = SkiaStroke {
+            width: (stroke.base_width_pt * 4.2 * xf.scale + 7.0).max(6.0),
+            line_cap: LineCap::Butt,
+            line_join: LineJoin::Round,
+            ..Default::default()
+        };
+        pixmap.stroke_path(&path, &glow, &st, Transform::identity(), None);
+    }
+}
+
+struct HlColorGroup<'a> {
+    rgb: (u8, u8, u8),
+    strokes: Vec<&'a Stroke>,
+}
+
+fn draw_highlighters_non_accumulating(
+    pixmap: &mut Pixmap,
+    strokes: &[&Stroke],
+    xf: &PageTransform,
+    selected_strokes: &[StrokeId],
+) {
+    let mut groups: Vec<HlColorGroup<'_>> = Vec::new();
+    for &st in strokes {
+        let key = (st.color.r, st.color.g, st.color.b);
+        if let Some(grp) = groups.iter_mut().find(|g| g.rgb == key) {
+            grp.strokes.push(st);
+        } else {
+            groups.push(HlColorGroup {
+                rgb: key,
+                strokes: vec![st],
+            });
+        }
+    }
+
+    for grp in groups {
+        let (r, g, b) = grp.rgb;
+        let group = grp.strokes;
+        if group.len() == 1 {
+            let st = group[0];
+            draw_vector_stroke(pixmap, st, xf, selected_strokes.contains(&st.id));
+            continue;
+        }
+        let mut min_x = f32::MAX;
+        let mut min_y = f32::MAX;
+        let mut max_x = f32::MIN;
+        let mut max_y = f32::MIN;
+        let mut max_w = 0.0_f32;
+        for &st in &group {
+            max_w = max_w.max(st.base_width_pt * 4.2 * xf.scale);
+            for pt in &st.points {
+                let sp = xf.page_to_screen(pt.pos());
+                min_x = min_x.min(sp.x);
+                min_y = min_y.min(sp.y);
+                max_x = max_x.max(sp.x);
+                max_y = max_y.max(sp.y);
+            }
+        }
+        let pad = (max_w * 0.6 + 4.0).ceil();
+        let x0 = ((min_x - pad).floor() as i32).clamp(0, pixmap.width() as i32);
+        let y0 = ((min_y - pad).floor() as i32).clamp(0, pixmap.height() as i32);
+        let x1 = ((max_x + pad).ceil() as i32).clamp(0, pixmap.width() as i32);
+        let y1 = ((max_y + pad).ceil() as i32).clamp(0, pixmap.height() as i32);
+        let bw = (x1 - x0) as u32;
+        let bh = (y1 - y0) as u32;
+        if bw == 0 || bh == 0 {
+            continue;
+        }
+        let Some(mut layer_pm) = Pixmap::new(bw, bh) else {
+            for &st in &group {
+                draw_vector_stroke(pixmap, st, xf, selected_strokes.contains(&st.id));
+            }
+            continue;
+        };
+
+        let mut opaque_paint = Paint::default();
+        opaque_paint.set_color(Color::from_rgba8(r, g, b, 255));
+        opaque_paint.anti_alias = true;
+        for &st in &group {
+            if selected_strokes.contains(&st.id) {
+                draw_highlighter_selection_glow(pixmap, st, xf);
+            }
+            if let Some(path) = build_smooth_polyline_path(st, xf, x0 as f32, y0 as f32) {
+                let sk = SkiaStroke {
+                    width: (st.base_width_pt * 4.2 * xf.scale).max(1.0),
+                    line_cap: LineCap::Butt,
+                    line_join: LineJoin::Round,
+                    ..Default::default()
+                };
+                layer_pm.stroke_path(&path, &opaque_paint, &sk, Transform::identity(), None);
+            }
+        }
+
+        let comp_paint = PixmapPaint {
+            opacity: 92.0 / 255.0,
+            blend_mode: BlendMode::Multiply,
+            quality: tiny_skia::FilterQuality::Nearest,
+        };
+        pixmap.draw_pixmap(x0, y0, layer_pm.as_ref(), &comp_paint, Transform::identity(), None);
+    }
+}
+
 pub(crate) fn draw_strokes_layered(
     pixmap: &mut Pixmap,
     strokes: &[Stroke],
@@ -16,20 +154,31 @@ pub(crate) fn draw_strokes_layered(
     selected_strokes: &[StrokeId],
     filter_ids: Option<&HashSet<StrokeId>>,
 ) {
-    // Pass 1: Highlighters always sit underneath ink; Pass 2: Pen / Pencil / Brush strokes.
-    for highlighter_pass in [true, false] {
-        for stroke in strokes {
-            if (stroke.tool == ToolKind::Highlighter) != highlighter_pass {
-                continue;
-            }
-            if let Some(vis) = filter_ids
-                && !vis.contains(&stroke.id)
-            {
-                continue;
-            }
-            let selected = selected_strokes.contains(&stroke.id);
-            draw_vector_stroke(pixmap, stroke, xf, selected);
+    // Pass 1: Highlighters always sit underneath ink without darkening overlaps.
+    let hl_strokes: Vec<&Stroke> = strokes
+        .iter()
+        .filter(|s| {
+            s.tool == ToolKind::Highlighter
+                && s.points.len() >= 2
+                && filter_ids.is_none_or(|vis| vis.contains(&s.id))
+        })
+        .collect();
+    if !hl_strokes.is_empty() {
+        draw_highlighters_non_accumulating(pixmap, &hl_strokes, xf, selected_strokes);
+    }
+
+    // Pass 2: Pen / Pencil / Brush strokes on top.
+    for stroke in strokes {
+        if stroke.tool == ToolKind::Highlighter {
+            continue;
         }
+        if let Some(vis) = filter_ids
+            && !vis.contains(&stroke.id)
+        {
+            continue;
+        }
+        let selected = selected_strokes.contains(&stroke.id);
+        draw_vector_stroke(pixmap, stroke, xf, selected);
     }
 }
 
@@ -169,7 +318,7 @@ pub(crate) fn draw_vector_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &Page
             let st = SkiaStroke {
                 width: (stroke.base_width_pt * width_mult * xf.scale).max(1.0),
                 line_cap: if stroke.tool == ToolKind::Highlighter {
-                    LineCap::Square
+                    LineCap::Butt
                 } else {
                     LineCap::Round
                 },
@@ -264,5 +413,55 @@ pub(crate) fn draw_live_stroke(pixmap: &mut Pixmap, live: &LiveStrokeState, xf: 
         pts,
     );
     draw_vector_stroke(pixmap, &temp, xf, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use minote_core::ColorRgba;
+    use minote_engine::StrokePoint;
+
+    fn mk_hl(pts: &[(f32, f32)], color: ColorRgba) -> Stroke {
+        Stroke::new(
+            StrokeId::new(),
+            ToolKind::Highlighter,
+            color,
+            3.0,
+            pts.iter()
+                .map(|&(x, y)| StrokePoint {
+                    x,
+                    y,
+                    pressure: 0.5,
+                    tilt_x: 0.0,
+                    tilt_y: 0.0,
+                    dt_ms: 0,
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn highlighter_overlap_does_not_darken_intersection() {
+        let mut pixmap = Pixmap::new(200, 100).expect("pixmap");
+        pixmap.fill(Color::WHITE);
+        let xf = PageTransform {
+            origin_x: 0.0,
+            origin_y: 0.0,
+            scale: 1.0,
+            width_pt: 200.0,
+            height_pt: 100.0,
+            rotation_deg: 0,
+        };
+        let yellow = ColorRgba::rgb(250, 204, 21);
+        let h1 = mk_hl(&[(20.0, 50.0), (180.0, 50.0)], yellow);
+        let h2 = mk_hl(&[(100.0, 15.0), (100.0, 85.0)], yellow);
+        draw_strokes_layered(&mut pixmap, &[h1, h2], &xf, &[], None);
+
+        let single_px = pixmap.pixel(40, 50).expect("single px");
+        let overlap_px = pixmap.pixel(100, 50).expect("overlap px");
+        assert_eq!(single_px.red(), overlap_px.red());
+        assert_eq!(single_px.green(), overlap_px.green());
+        assert_eq!(single_px.blue(), overlap_px.blue());
+    }
 }
 

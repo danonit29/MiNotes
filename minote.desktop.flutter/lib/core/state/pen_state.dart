@@ -26,7 +26,6 @@ class LivePreviewStroke {
   }
 
   void updateFromModeled(Float32List? pts) {
-    if (isStraightLocked) return;
     modeledPoints = pts;
     cachedVertices?.dispose();
     cachedVertices = null;
@@ -102,10 +101,16 @@ extension MiNotePenHandlers on MiNoteController {
       final start = _strokeStartPos;
       final end = _lastHoldCheckPos;
       if (start == null || end == null) return;
-      if ((end - start).distance < 16.0) return;
-      _straightSnapped = true;
-      liveStroke!.snapLineTo(end);
+      if ((end - start).distance < 12.0) return;
       _ffi.dispatch({'cmd': 'snap_live_stroke_to_line'});
+      final pts = _ffi.getLiveStrokePoints();
+      _straightSnapped = true;
+      if (pts != null && pts.length >= 6) {
+        liveStroke!.isStraightLocked = true;
+        liveStroke!.updateFromModeled(pts);
+      } else {
+        liveStroke!.snapLineTo(end);
+      }
       _scheduleOverlayEmit();
     });
   }
@@ -190,8 +195,7 @@ extension MiNotePenHandlers on MiNoteController {
       _strokeStartPos = event.localPosition;
       _lastHoldCheckPos = event.localPosition;
       final barrelOverridesInk = barrel && barrelAction != 'none';
-      final autoStraight = activeTool == 'highlighter' && straightHighlighter;
-      _straightSnapped = autoStraight;
+      _straightSnapped = false;
       if (_isInkTool(activeTool) && !eraser && !barrelOverridesInk) {
         liveStroke = LivePreviewStroke(
           start: event.localPosition,
@@ -199,11 +203,7 @@ extension MiNotePenHandlers on MiNoteController {
           width: strokeWidthPt * (zoomPercent / 100.0) * (activeTool == 'highlighter' ? 4.2 : 1.0),
           isHighlighter: activeTool == 'highlighter',
         );
-        if (autoStraight) {
-          liveStroke!.snapLineTo(event.localPosition);
-        } else {
-          _armHoldSnapTimer();
-        }
+        _armHoldSnapTimer();
         _scheduleOverlayEmit();
       }
     } else if (kindCode == 1) {

@@ -131,8 +131,8 @@ class PenFloatingPill extends StatelessWidget {
             const SizedBox(width: 2),
             Tooltip(
               message: c.straightHighlighter
-                  ? 'Straight Highlighter: ON'
-                  : 'Straight Highlighter: OFF (Freehand)',
+                  ? 'Smart Straightening: ON (Straightens near-linear marks, keeps curves)'
+                  : 'Smart Straightening: OFF (Freehand)',
               child: InkWell(
                 borderRadius: BorderRadius.circular(12),
                 onTap: () => c.dispatch({'cmd': 'toggle_straight_highlighter'}),
@@ -152,7 +152,7 @@ class PenFloatingPill extends StatelessWidget {
                       const Icon(Icons.horizontal_rule_rounded, size: 16, color: Colors.white),
                       const SizedBox(width: 3),
                       Text(
-                        'Straight',
+                        'Smart',
                         style: TextStyle(
                           color: c.straightHighlighter ? Colors.white : Colors.white70,
                           fontSize: 11.5,
