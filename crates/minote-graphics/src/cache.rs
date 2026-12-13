@@ -24,26 +24,38 @@ pub(crate) struct CachedPageEntry {
 /// LRU raster cache for static page layers (Paper/PDF + Objects + Committed Ink).
 /// Supports incremental stroke append so adding a new stroke only draws that single stroke (< 0.3 ms)
 /// instead of re-rasterizing paper grids, TrueType glyphs, and hundreds of existing strokes.
+/// Bounded by both entry count and total RGBA pixel bytes so zoomed/HiDPI pages never balloon RAM.
 pub struct StaticPageCache {
     pub(crate) entries: HashMap<PageCacheKey, CachedPageEntry>,
     order: VecDeque<PageCacheKey>,
     max_entries: usize,
+    max_bytes: usize,
+    current_bytes: usize,
     pub(crate) frame_pixmap: Option<Pixmap>,
 }
 
+const DEFAULT_MAX_CACHE_BYTES: usize = 96 * 1024 * 1024;
+
 impl Default for StaticPageCache {
     fn default() -> Self {
-        Self::new(16)
+        Self::new(10)
     }
 }
 
 impl StaticPageCache {
     #[must_use]
     pub fn new(max_entries: usize) -> Self {
+        Self::with_limits(max_entries, DEFAULT_MAX_CACHE_BYTES)
+    }
+
+    #[must_use]
+    pub fn with_limits(max_entries: usize, max_bytes: usize) -> Self {
         Self {
             entries: HashMap::new(),
             order: VecDeque::new(),
-            max_entries: max_entries.max(4),
+            max_entries: max_entries.max(2),
+            max_bytes: max_bytes.max(16 * 1024 * 1024),
+            current_bytes: 0,
             frame_pixmap: None,
         }
     }
@@ -51,6 +63,12 @@ impl StaticPageCache {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();
+        self.current_bytes = 0;
+    }
+
+    pub fn clear_all_including_frame(&mut self) {
+        self.clear();
+        self.frame_pixmap = None;
     }
 
     pub(crate) fn get_mut(&mut self, key: &PageCacheKey) -> Option<&mut CachedPageEntry> {
@@ -65,17 +83,30 @@ impl StaticPageCache {
     }
 
     pub(crate) fn insert(&mut self, key: PageCacheKey, entry: CachedPageEntry) {
-        if !self.entries.contains_key(&key) {
-            while self.entries.len() >= self.max_entries {
-                if let Some(oldest) = self.order.pop_front() {
-                    self.entries.remove(&oldest);
-                } else {
-                    break;
-                }
-            }
-            self.order.push_back(key);
+        let entry_bytes = entry.pixmap.data().len();
+        if let Some(old) = self.entries.remove(&key) {
+            self.current_bytes = self.current_bytes.saturating_sub(old.pixmap.data().len());
+            self.order.retain(|k| k != &key);
         }
-        self.entries.insert(key, entry);
+        while (self.entries.len() >= self.max_entries
+            || self.current_bytes.saturating_add(entry_bytes) > self.max_bytes)
+            && !self.order.is_empty()
+        {
+            if let Some(oldest) = self.order.pop_front() {
+                if let Some(removed) = self.entries.remove(&oldest) {
+                    self.current_bytes = self
+                        .current_bytes
+                        .saturating_sub(removed.pixmap.data().len());
+                }
+            } else {
+                break;
+            }
+        }
+        if entry_bytes <= self.max_bytes {
+            self.current_bytes = self.current_bytes.saturating_add(entry_bytes);
+            self.order.push_back(key);
+            self.entries.insert(key, entry);
+        }
     }
 }
 
@@ -144,4 +175,33 @@ pub(crate) fn compute_base_content_hash(
         h = fnv1a_mix(h, hit_cnt);
     }
     h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evicts_entries_when_byte_budget_exceeded() {
+        let mut cache = StaticPageCache::with_limits(16, 16 * 1024 * 1024);
+        // 2048x2048 RGBA = 16 MB; max_bytes = 16 MB -> only 1 entry can remain.
+        for i in 0_u128..3 {
+            let pm = Pixmap::new(2048, 2048).expect("pixmap");
+            cache.insert(
+                PageCacheKey {
+                    page_id: i,
+                    scale_milli: 1000,
+                    rotation_deg: 0,
+                    reading_preset: 0,
+                    content_hash: 0,
+                },
+                CachedPageEntry {
+                    pixmap: pm,
+                    stroke_ids: Vec::new(),
+                },
+            );
+        }
+        assert_eq!(cache.entries.len(), 1);
+        assert!(cache.current_bytes <= 16 * 1024 * 1024);
+    }
 }

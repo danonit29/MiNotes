@@ -63,6 +63,16 @@ pub enum DocumentCommand {
         before_texts: Vec<TextObject>,
         after_texts: Vec<TextObject>,
     },
+    /// Memory-efficient delta edit of strokes + shapes + texts on one page.
+    PatchPageContent {
+        page_index: usize,
+        removed_strokes: Vec<Stroke>,
+        added_strokes: Vec<Stroke>,
+        removed_shapes: Vec<ShapeObject>,
+        added_shapes: Vec<ShapeObject>,
+        removed_texts: Vec<TextObject>,
+        added_texts: Vec<TextObject>,
+    },
 }
 
 impl DocumentCommand {
@@ -157,6 +167,35 @@ impl DocumentCommand {
                     doc.revisions.bump(*page_index);
                 }
             }
+            Self::PatchPageContent {
+                page_index,
+                removed_strokes,
+                added_strokes,
+                removed_shapes,
+                added_shapes,
+                removed_texts,
+                added_texts,
+            } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    if !removed_strokes.is_empty() {
+                        p.strokes
+                            .retain(|s| !removed_strokes.iter().any(|r| r.id == s.id));
+                    }
+                    p.strokes.extend(added_strokes.iter().cloned());
+                    if !removed_shapes.is_empty() {
+                        p.shapes
+                            .retain(|sh| !removed_shapes.iter().any(|r| r.id == sh.id));
+                    }
+                    p.shapes.extend(added_shapes.iter().cloned());
+                    if !removed_texts.is_empty() {
+                        p.texts
+                            .retain(|tx| !removed_texts.iter().any(|r| r.id == tx.id));
+                    }
+                    p.texts.extend(added_texts.iter().cloned());
+                    p.rebuild_spatial_index();
+                    doc.revisions.bump(*page_index);
+                }
+            }
         }
     }
 
@@ -247,6 +286,35 @@ impl DocumentCommand {
                     p.strokes = before_strokes.clone();
                     p.shapes = before_shapes.clone();
                     p.texts = before_texts.clone();
+                    p.rebuild_spatial_index();
+                    doc.revisions.bump(*page_index);
+                }
+            }
+            Self::PatchPageContent {
+                page_index,
+                removed_strokes,
+                added_strokes,
+                removed_shapes,
+                added_shapes,
+                removed_texts,
+                added_texts,
+            } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    if !added_strokes.is_empty() {
+                        p.strokes
+                            .retain(|s| !added_strokes.iter().any(|a| a.id == s.id));
+                    }
+                    p.strokes.extend(removed_strokes.iter().cloned());
+                    if !added_shapes.is_empty() {
+                        p.shapes
+                            .retain(|sh| !added_shapes.iter().any(|a| a.id == sh.id));
+                    }
+                    p.shapes.extend(removed_shapes.iter().cloned());
+                    if !added_texts.is_empty() {
+                        p.texts
+                            .retain(|tx| !added_texts.iter().any(|a| a.id == tx.id));
+                    }
+                    p.texts.extend(removed_texts.iter().cloned());
                     p.rebuild_spatial_index();
                     doc.revisions.bump(*page_index);
                 }

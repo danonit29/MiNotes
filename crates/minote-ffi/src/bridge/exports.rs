@@ -680,23 +680,25 @@ pub unsafe extern "C" fn minote_poll_rendered_frame(
     }
     // SAFETY: Caller passes valid handle and output pointers.
     let engine = unsafe { &mut *handle };
-    let Some(res) = engine.render_worker.take_ready() else {
+    let Some((width, height, generation)) = engine
+        .render_worker
+        .take_ready_and_swap(&mut engine.frame_buffer)
+    else {
         return std::ptr::null();
     };
-    engine.frame_buffer = res.rgba;
     // SAFETY: Output pointers checked/assumed valid from FFI caller.
     unsafe {
         if !out_w.is_null() {
-            *out_w = res.width;
+            *out_w = width;
         }
         if !out_h.is_null() {
-            *out_h = res.height;
+            *out_h = height;
         }
         if !out_len.is_null() {
             *out_len = engine.frame_buffer.len();
         }
         if !out_gen.is_null() {
-            *out_gen = res.generation;
+            *out_gen = generation;
         }
     }
     engine.frame_buffer.as_ptr()

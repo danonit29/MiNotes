@@ -178,7 +178,32 @@ pub(crate) fn apply_lasso_transform(
     tf.changed = true;
 }
 
+/// Extracts only the lasso-selected strokes, shapes, and texts for delta undo/redo commands.
+pub(crate) fn selected_content(
+    lasso: &LassoState,
+    page: &Page,
+) -> (Vec<Stroke>, Vec<ShapeObject>, Vec<TextObject>) {
+    (
+        page.strokes
+            .iter()
+            .filter(|s| lasso.selected_strokes.contains(&s.id))
+            .cloned()
+            .collect(),
+        page.shapes
+            .iter()
+            .filter(|s| lasso.selected_shapes.contains(&s.id))
+            .cloned()
+            .collect(),
+        page.texts
+            .iter()
+            .filter(|t| lasso.selected_texts.contains(&t.id))
+            .cloned()
+            .collect(),
+    )
+}
+
 /// Page content after removing the current lasso selection: `(strokes, shapes, texts)`.
+#[cfg(test)]
 pub(crate) fn content_without_selection(
     lasso: &LassoState,
     page: &Page,

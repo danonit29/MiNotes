@@ -100,7 +100,7 @@ impl MiNoteEngineHandle {
             wakeup_clone.store(true, Ordering::Release);
         });
 
-        let tile_cache = Arc::new(Mutex::new(LruTileCache::new(256 * 1024 * 1024)));
+        let tile_cache = Arc::new(Mutex::new(LruTileCache::new(128 * 1024 * 1024)));
         let render_worker = FrameRenderWorker::new(tile_cache.clone());
         bridge::cover_thumb::spawn_missing_cover_thumbs(
             workspace.root_dir.clone(),
@@ -125,7 +125,7 @@ impl MiNoteEngineHandle {
             laser_trail: Vec::new(),
             cursor: None,
             tile_cache,
-            page_cache: StaticPageCache::new(16),
+            page_cache: StaticPageCache::with_limits(2, 24 * 1024 * 1024),
             render_worker,
             hw_pen: None,
             pdf_epoch: 0,

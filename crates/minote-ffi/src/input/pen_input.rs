@@ -7,8 +7,8 @@ use minote_engine::{LaserTrailPoint, ShapeObject, TapeObject, erase_partial_stro
 use minote_storage::DocumentCommand;
 
 use crate::input::shape_ops::{
-    apply_lasso_transform, begin_lasso_transform, build_drag_shape, content_without_selection,
-    eraser_hits_shape,
+    apply_lasso_transform, begin_lasso_transform, build_drag_shape, eraser_hits_shape,
+    selected_content,
 };
 use crate::{MiNoteEngineHandle, PALETTE};
 
@@ -55,15 +55,15 @@ impl MiNoteEngineHandle {
         let Some(page) = s.doc.pages.get(page_idx) else {
             return;
         };
-        let (after_strokes, after_shapes, after_texts) = content_without_selection(&self.lasso, page);
-        let cmd = DocumentCommand::ReplacePageContent {
+        let (removed_strokes, removed_shapes, removed_texts) = selected_content(&self.lasso, page);
+        let cmd = DocumentCommand::PatchPageContent {
             page_index: page_idx,
-            before_strokes: page.strokes.clone(),
-            after_strokes,
-            before_shapes: page.shapes.clone(),
-            after_shapes,
-            before_texts: page.texts.clone(),
-            after_texts,
+            removed_strokes,
+            added_strokes: Vec::new(),
+            removed_shapes,
+            added_shapes: Vec::new(),
+            removed_texts,
+            added_texts: Vec::new(),
         };
         s.history.execute(cmd, &mut s.doc, Some(&jp));
         s.doc.modified_at = chrono::Utc::now();
@@ -89,18 +89,37 @@ impl MiNoteEngineHandle {
         let Some(page) = s.doc.pages.get_mut(tf.page_index) else {
             return;
         };
-        let after_strokes = std::mem::replace(&mut page.strokes, tf.before_strokes.clone());
-        let after_shapes = std::mem::replace(&mut page.shapes, tf.before_shapes.clone());
-        let after_texts = std::mem::replace(&mut page.texts, tf.before_texts.clone());
+        let (added_strokes, added_shapes, added_texts) = selected_content(&self.lasso, page);
+        let removed_strokes = tf
+            .before_strokes
+            .iter()
+            .filter(|st| self.lasso.selected_strokes.contains(&st.id))
+            .cloned()
+            .collect();
+        let removed_shapes = tf
+            .before_shapes
+            .iter()
+            .filter(|sh| self.lasso.selected_shapes.contains(&sh.id))
+            .cloned()
+            .collect();
+        let removed_texts = tf
+            .before_texts
+            .iter()
+            .filter(|tx| self.lasso.selected_texts.contains(&tx.id))
+            .cloned()
+            .collect();
+        page.strokes = tf.before_strokes;
+        page.shapes = tf.before_shapes;
+        page.texts = tf.before_texts;
         s.history.execute(
-            DocumentCommand::ReplacePageContent {
+            DocumentCommand::PatchPageContent {
                 page_index: tf.page_index,
-                before_strokes: tf.before_strokes,
-                after_strokes,
-                before_shapes: tf.before_shapes,
-                after_shapes,
-                before_texts: tf.before_texts,
-                after_texts,
+                removed_strokes,
+                added_strokes,
+                removed_shapes,
+                added_shapes,
+                removed_texts,
+                added_texts,
             },
             &mut s.doc,
             Some(&jp),
@@ -301,66 +320,56 @@ impl MiNoteEngineHandle {
                         .map(|sh| sh.id)
                         .collect();
                     if !candidates.is_empty() || !hit_shape_ids.is_empty() {
-                        let before = page.strokes.clone();
-                        let mut after = Vec::with_capacity(before.len());
-                        let mut changed = false;
-                        for s in &before {
-                            if candidates.contains(&s.id) {
-                                if effective_tool == ToolKind::WholeEraser {
-                                    if s.points.iter().any(|pt| pt.pos().distance_to(page_pt) <= radius) {
-                                        changed = true;
-                                        continue;
-                                    }
-                                    after.push(s.clone());
-                                } else {
-                                    let (hit, parts) = erase_partial_stroke(s, page_pt, radius);
-                                    changed |= hit;
-                                    after.extend(parts);
+                        let mut removed_strokes = Vec::new();
+                        let mut added_strokes = Vec::new();
+                        for s in &page.strokes {
+                            if !candidates.contains(&s.id) {
+                                continue;
+                            }
+                            if effective_tool == ToolKind::WholeEraser {
+                                if s.points.iter().any(|pt| pt.pos().distance_to(page_pt) <= radius) {
+                                    removed_strokes.push(s.clone());
                                 }
                             } else {
-                                after.push(s.clone());
+                                let (hit, parts) = erase_partial_stroke(s, page_pt, radius);
+                                if hit {
+                                    removed_strokes.push(s.clone());
+                                    added_strokes.extend(parts);
+                                }
                             }
                         }
-                        if !hit_shape_ids.is_empty() {
-                            let before_shapes = page.shapes.clone();
-                            let after_shapes = before_shapes
+                        let removed_shapes: Vec<ShapeObject> = if hit_shape_ids.is_empty() {
+                            Vec::new()
+                        } else {
+                            page.shapes
                                 .iter()
-                                .filter(|s| !hit_shape_ids.contains(&s.id))
+                                .filter(|sh| hit_shape_ids.contains(&sh.id))
                                 .cloned()
-                                .collect();
-                            let texts = page.texts.clone();
+                                .collect()
+                        };
+                        if !removed_strokes.is_empty() || !removed_shapes.is_empty() {
+                            let cleared_selected_shape = !removed_shapes.is_empty()
+                                && self
+                                    .lasso
+                                    .selected_shapes
+                                    .iter()
+                                    .any(|id| hit_shape_ids.contains(id));
                             session.history.execute(
-                                DocumentCommand::ReplacePageContent {
+                                DocumentCommand::PatchPageContent {
                                     page_index: page_idx,
-                                    before_strokes: before,
-                                    after_strokes: after,
-                                    before_shapes,
-                                    after_shapes,
-                                    before_texts: texts.clone(),
-                                    after_texts: texts,
+                                    removed_strokes,
+                                    added_strokes,
+                                    removed_shapes,
+                                    added_shapes: Vec::new(),
+                                    removed_texts: Vec::new(),
+                                    added_texts: Vec::new(),
                                 },
                                 &mut session.doc,
                                 Some(&jp),
                             );
-                            if self
-                                .lasso
-                                .selected_shapes
-                                .iter()
-                                .any(|id| hit_shape_ids.contains(id))
-                            {
+                            if cleared_selected_shape {
                                 self.lasso.clear();
                             }
-                            needs_redraw = true;
-                        } else if changed {
-                            session.history.execute(
-                                DocumentCommand::ReplacePageStrokes {
-                                    page_index: page_idx,
-                                    before,
-                                    after,
-                                },
-                                &mut session.doc,
-                                Some(&jp),
-                            );
                             needs_redraw = true;
                         }
                     }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -33,10 +33,13 @@ impl AsRef<[u8]> for BackingData {
     }
 }
 
+const MAX_CACHED_TEXT_PAGES: usize = 32;
+
 struct OpenPdf {
     backing: Arc<BackingData>,
     pdf: Pdf,
     text_cache: HashMap<u32, PageText>,
+    text_order: VecDeque<u32>,
     outline_cache: Option<Vec<OutlineItem>>,
 }
 
@@ -107,6 +110,7 @@ impl PdfBackend for HayroPdfBackend {
                 backing,
                 pdf,
                 text_cache: HashMap::new(),
+                text_order: VecDeque::new(),
                 outline_cache: None,
             },
         );
@@ -148,6 +152,8 @@ impl PdfBackend for HayroPdfBackend {
     fn page_text(&mut self, document: PdfHandle, index: u32) -> Result<PageText, PdfError> {
         let doc = self.docs.get_mut(&document).ok_or(PdfError::InvalidHandle)?;
         if let Some(cached) = doc.text_cache.get(&index) {
+            doc.text_order.retain(|p| *p != index);
+            doc.text_order.push_back(index);
             return Ok(cached.clone());
         }
         let page = doc
@@ -157,6 +163,14 @@ impl PdfBackend for HayroPdfBackend {
             .ok_or(PdfError::PageOutOfBounds(index))?;
         let text = catch_unwind(AssertUnwindSafe(|| extract_page_text(page)))
             .map_err(|_| PdfError::Render(format!("panic extracting text on page {}", index + 1)))?;
+        while doc.text_cache.len() >= MAX_CACHED_TEXT_PAGES {
+            if let Some(oldest) = doc.text_order.pop_front() {
+                doc.text_cache.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        doc.text_order.push_back(index);
         doc.text_cache.insert(index, text.clone());
         Ok(text)
     }
@@ -167,10 +181,19 @@ impl PdfBackend for HayroPdfBackend {
         query: &str,
         case_sensitive: bool,
     ) -> Result<Vec<SearchHit>, PdfError> {
-        let count = self.page_count(document)?;
+        let doc = self.docs.get(&document).ok_or(PdfError::InvalidHandle)?;
+        let pages = doc.pdf.pages();
         let mut all_hits = Vec::new();
-        for p in 0..count {
-            let page_text = self.page_text(document, p)?;
+        for (idx, page) in pages.iter().enumerate() {
+            let p = idx as u32;
+            let extracted;
+            let page_text = if let Some(cached) = doc.text_cache.get(&p) {
+                cached
+            } else {
+                extracted = catch_unwind(AssertUnwindSafe(|| extract_page_text(page)))
+                    .map_err(|_| PdfError::Render(format!("panic extracting text on page {}", p + 1)))?;
+                &extracted
+            };
             for (snippet, rects) in page_text.find(query, case_sensitive) {
                 all_hits.push(SearchHit {
                     page: p,

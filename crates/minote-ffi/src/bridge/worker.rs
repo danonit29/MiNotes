@@ -39,7 +39,9 @@ struct PendingRenderQueue {
 pub(crate) struct FrameRenderWorker {
     pending: Arc<(Mutex<PendingRenderQueue>, Condvar)>,
     ready: Arc<Mutex<Option<RenderedFrameResult>>>,
+    recycle: Arc<Mutex<Option<Vec<u8>>>>,
     has_ready: Arc<AtomicBool>,
+    clear_requested: Arc<AtomicBool>,
     next_generation: u64,
     handle: Option<std::thread::JoinHandle<()>>,
 }
@@ -54,15 +56,19 @@ impl FrameRenderWorker {
             Condvar::new(),
         ));
         let ready = Arc::new(Mutex::new(None::<RenderedFrameResult>));
+        let recycle = Arc::new(Mutex::new(None::<Vec<u8>>));
         let has_ready = Arc::new(AtomicBool::new(false));
+        let clear_requested = Arc::new(AtomicBool::new(false));
         let pending_bg = pending.clone();
         let ready_bg = ready.clone();
+        let recycle_bg = recycle.clone();
         let has_ready_bg = has_ready.clone();
+        let clear_bg = clear_requested.clone();
 
         let handle = std::thread::Builder::new()
             .name("minote-render-worker".to_string())
             .spawn(move || {
-                let mut page_cache = StaticPageCache::new(16);
+                let mut page_cache = StaticPageCache::with_limits(10, 96 * 1024 * 1024);
                 let mut out_rgba = Vec::new();
                 loop {
                     let job = {
@@ -71,7 +77,10 @@ impl FrameRenderWorker {
                             Ok(g) => g,
                             Err(_) => break,
                         };
-                        while guard.job.is_none() && !guard.shutdown {
+                        while guard.job.is_none()
+                            && !guard.shutdown
+                            && !clear_bg.load(Ordering::Acquire)
+                        {
                             guard = match cvar.wait(guard) {
                                 Ok(g) => g,
                                 Err(_) => return,
@@ -83,9 +92,20 @@ impl FrameRenderWorker {
                         guard.job.take()
                     };
 
+                    if clear_bg.swap(false, Ordering::Acquire) {
+                        page_cache.clear_all_including_frame();
+                        out_rgba = Vec::new();
+                    }
+
                     let Some(job) = job else {
                         continue;
                     };
+                    if out_rgba.capacity() == 0
+                        && let Ok(mut rec) = recycle_bg.lock()
+                        && let Some(buf) = rec.take()
+                    {
+                        out_rgba = buf;
+                    }
                     let Ok(mut cache_guard) = tile_cache.lock() else {
                         continue;
                     };
@@ -130,7 +150,9 @@ impl FrameRenderWorker {
         Self {
             pending,
             ready,
+            recycle,
             has_ready,
+            clear_requested,
             next_generation: 1,
             handle,
         }
@@ -148,11 +170,37 @@ impl FrameRenderWorker {
         generation
     }
 
-    pub fn take_ready(&self) -> Option<RenderedFrameResult> {
+    /// Swaps the latest rendered frame into `target_buf` and recycles the old buffer without reallocation.
+    pub fn take_ready_and_swap(&self, target_buf: &mut Vec<u8>) -> Option<(u32, u32, u64)> {
         if !self.has_ready.swap(false, Ordering::Acquire) {
             return None;
         }
-        self.ready.lock().ok().and_then(|mut g| g.take())
+        let res = self.ready.lock().ok().and_then(|mut g| g.take())?;
+        let mut old = std::mem::replace(target_buf, res.rgba);
+        if old.capacity() > 0
+            && let Ok(mut rec) = self.recycle.lock()
+        {
+            old.clear();
+            *rec = Some(old);
+        }
+        Some((res.width, res.height, res.generation))
+    }
+
+    /// Releases cached page pixmaps and recycled frame buffers (e.g. when returning to Library).
+    pub fn clear_caches(&self) {
+        self.has_ready.store(false, Ordering::Release);
+        if let Ok(mut rg) = self.ready.lock() {
+            *rg = None;
+        }
+        if let Ok(mut rec) = self.recycle.lock() {
+            *rec = None;
+        }
+        self.clear_requested.store(true, Ordering::Release);
+        let (lock, cvar) = &*self.pending;
+        if let Ok(mut guard) = lock.lock() {
+            guard.job = None;
+            cvar.notify_one();
+        }
     }
 }
 

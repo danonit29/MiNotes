@@ -74,6 +74,9 @@ impl MiNoteEngineHandle {
                     self.update_cover_thumb(doc_id);
                 }
                 self.active_doc_id = None;
+                self.frame_buffer = Vec::new();
+                self.page_cache.clear_all_including_frame();
+                self.render_worker.clear_caches();
             }
             EngineCommand::CreateNew { kind } => {
                 self.create_new_item(&kind);

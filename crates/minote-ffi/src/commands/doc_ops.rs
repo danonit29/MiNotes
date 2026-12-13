@@ -95,8 +95,18 @@ impl MiNoteEngineHandle {
             }
         }
         self.tab_order.retain(|x| *x != doc_id);
+        let doc_key = doc_id.as_str_hyphenated();
+        self.pdf_pool.close_doc(&doc_key);
+        if let Ok(mut tc) = self.tile_cache.lock() {
+            tc.invalidate_doc(&doc_key);
+        }
         if self.active_doc_id == Some(doc_id) {
             self.active_doc_id = self.tab_order.last().copied();
+        }
+        if self.active_doc_id.is_none() {
+            self.frame_buffer = Vec::new();
+            self.page_cache.clear_all_including_frame();
+            self.render_worker.clear_caches();
         }
         self.dirty_canvas = true;
     }

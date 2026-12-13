@@ -1,17 +1,25 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
-use crate::backend::{PdfBackend, PdfError, PdfSource, RenderRequest, RenderResult};
+use crate::backend::{PdfBackend, PdfError, PdfHandle, PdfSource, RenderRequest, RenderResult};
 use crate::hayro_backend::AutoPdfBackend;
+
+const MAX_OPEN_PDFS_PER_WORKER: usize = 2;
 
 #[derive(Clone, Debug)]
 pub struct PdfRenderJobResult {
     pub doc_key: String,
     pub result: Result<RenderResult, String>,
+}
+
+struct WorkerOpenDoc {
+    handle: PdfHandle,
+    opened_gen: u64,
+    last_seq: u64,
 }
 
 enum PoolMsg {
@@ -21,6 +29,7 @@ enum PoolMsg {
         request: RenderRequest,
         generation: u64,
     },
+    PruneClosed,
     Shutdown,
 }
 
@@ -29,7 +38,28 @@ pub struct PdfRenderPool {
     tx: Sender<PoolMsg>,
     rx: Receiver<PdfRenderJobResult>,
     generation: Arc<AtomicU64>,
+    closed_gen: Arc<Mutex<HashMap<String, u64>>>,
     workers: Vec<JoinHandle<()>>,
+}
+
+fn prune_closed_docs(
+    backend: &mut AutoPdfBackend,
+    open_handles: &mut HashMap<String, WorkerOpenDoc>,
+    closed_gen: &Arc<Mutex<HashMap<String, u64>>>,
+) {
+    let Ok(closed) = closed_gen.lock() else {
+        return;
+    };
+    open_handles.retain(|k, v| {
+        if let Some(&cgen) = closed.get(k)
+            && v.opened_gen <= cgen
+        {
+            backend.close(v.handle);
+            false
+        } else {
+            true
+        }
+    });
 }
 
 impl PdfRenderPool {
@@ -39,6 +69,7 @@ impl PdfRenderPool {
         let (tx, job_rx) = unbounded::<PoolMsg>();
         let (res_tx, rx) = unbounded::<PdfRenderJobResult>();
         let generation = Arc::new(AtomicU64::new(1));
+        let closed_gen = Arc::new(Mutex::new(HashMap::<String, u64>::new()));
         let wake = Arc::new(wake_cb);
         let mut workers = Vec::with_capacity(count);
 
@@ -46,33 +77,61 @@ impl PdfRenderPool {
             let job_rx = job_rx.clone();
             let res_tx = res_tx.clone();
             let current_gen = generation.clone();
+            let closed_map = closed_gen.clone();
             let wake = wake.clone();
             let handle = std::thread::Builder::new()
                 .name(format!("minote-pdf-worker-{idx}"))
                 .spawn(move || {
                     let mut backend = AutoPdfBackend::new();
-                    let mut open_handles = HashMap::new();
+                    let mut open_handles: HashMap<String, WorkerOpenDoc> = HashMap::new();
+                    let mut seq: u64 = 0;
                     while let Ok(msg) = job_rx.recv() {
                         match msg {
                             PoolMsg::Shutdown => break,
+                            PoolMsg::PruneClosed => {
+                                prune_closed_docs(&mut backend, &mut open_handles, &closed_map);
+                            }
                             PoolMsg::Render {
                                 doc_key,
                                 source,
                                 request,
                                 generation,
                             } => {
+                                prune_closed_docs(&mut backend, &mut open_handles, &closed_map);
                                 if generation < current_gen.load(Ordering::Relaxed) {
                                     continue;
                                 }
-                                let handle = match open_handles.get(&doc_key).copied() {
-                                    Some(h) => Ok(h),
-                                    None => match backend.open(source) {
+                                seq = seq.saturating_add(1);
+                                let handle = if let Some(entry) = open_handles.get_mut(&doc_key) {
+                                    entry.last_seq = seq;
+                                    Ok(entry.handle)
+                                } else {
+                                    while open_handles.len() >= MAX_OPEN_PDFS_PER_WORKER {
+                                        let Some(lru_key) = open_handles
+                                            .iter()
+                                            .min_by_key(|(_, v)| v.last_seq)
+                                            .map(|(k, _)| k.clone())
+                                        else {
+                                            break;
+                                        };
+                                        if let Some(removed) = open_handles.remove(&lru_key) {
+                                            backend.close(removed.handle);
+                                        }
+                                    }
+                                    match backend.open(source) {
                                         Ok(h) => {
-                                            open_handles.insert(doc_key.clone(), h);
+                                            open_handles.insert(
+                                                doc_key.clone(),
+                                                WorkerOpenDoc {
+                                                    handle: h,
+                                                    opened_gen: generation,
+                                                    last_seq: seq,
+                                                },
+                                            );
                                             Ok(h)
                                         }
                                         Err(e) => Err(e),
-                                    },
+                                    }
                                 };
                                 let result = match handle {
                                     Ok(h) => backend
@@ -95,12 +154,27 @@ impl PdfRenderPool {
             tx,
             rx,
             generation,
+            closed_gen,
             workers,
         }
     }
 
     pub fn bump_generation(&self) -> u64 {
         self.generation.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Marks `doc_key` as closed so worker threads drop its `Mmap` and parsed PDF tree.
+    pub fn close_doc(&self, doc_key: &str) {
+        let gen_val = self.bump_generation();
+        if let Ok(mut map) = self.closed_gen.lock() {
+            if map.len() > 256 {
+                map.clear();
+            }
+            map.insert(doc_key.to_string(), gen_val);
+        }
+        for _ in 0..self.workers.len() {
+            let _ = self.tx.send(PoolMsg::PruneClosed);
+        }
     }
 
     pub fn submit(&self, doc_key: String, source: PdfSource, request: RenderRequest) {

@@ -11,6 +11,7 @@ import 'ui/screens/library_screen.dart';
 
 void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 48 << 20;
   int? smokeExitMs;
   for (var i = 0; i < args.length; i++) {
     final arg = args[i];
