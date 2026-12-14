@@ -166,9 +166,9 @@ class _EditorScreenState extends State<EditorScreen> {
                           tokens: t,
                           size: 38,
                           iconSize: 22,
-                          enabled: c.canUndo && !c.readOnly,
+                          enabled: c.effectiveCanUndo && !c.readOnly,
                           tooltip: 'Undo (Ctrl+Z)',
-                          onTap: () => c.dispatch({'cmd': 'undo'}),
+                          onTap: c.undo,
                         ),
                         const SizedBox(width: 2),
                         AnimatedIconBtn(
@@ -176,9 +176,9 @@ class _EditorScreenState extends State<EditorScreen> {
                           tokens: t,
                           size: 38,
                           iconSize: 22,
-                          enabled: c.canRedo && !c.readOnly,
+                          enabled: c.effectiveCanRedo && !c.readOnly,
                           tooltip: 'Redo (Ctrl+Y)',
-                          onTap: () => c.dispatch({'cmd': 'redo'}),
+                          onTap: c.redo,
                         ),
                       ];
 
@@ -606,7 +606,9 @@ class _EditorScreenState extends State<EditorScreen> {
             border: Border.all(color: t.border),
           ),
           child: TextField(
+            key: ValueKey('text_${c.activeDocId}'),
             controller: _textDocCtrl,
+            undoController: c.textDocUndoController,
             maxLines: null,
             expands: true,
             style: TextStyle(color: t.textPrimary, fontSize: 15, height: 1.55),
@@ -658,6 +660,8 @@ class _EditorScreenState extends State<EditorScreen> {
                   final hadEditingText = c.editingText != null;
                   if (hadEditingText) {
                     c.commitEditingText();
+                  } else if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
+                    FocusManager.instance.primaryFocus?.unfocus();
                   }
                   if (!c.readOnly && c.activeTool == 'text') {
                     c.openTextAt(e.localPosition);

@@ -13,92 +13,103 @@ use crate::bridge::dto::{
 use crate::input::shape_ops::shape_kind_to_str;
 
 impl MiNoteEngineHandle {
+    #[allow(dead_code)]
     pub(crate) fn snapshot_json(&self) -> String {
-        let mut folders: Vec<FolderDto> = self
-            .workspace
-            .db
-            .list_folders()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|f| FolderDto {
-                id: f.id.as_str_hyphenated(),
-                name: f.name,
-                count: f.item_count,
-                color_r: f.color.r,
-                color_g: f.color.g,
-                color_b: f.color.b,
-                is_favorite: f.is_favorite,
-            })
-            .collect();
-        folders.sort_by_key(|f| match f.name.as_str() {
-            "Mathematics" => (0, f.name.clone()),
-            "Physics" => (1, f.name.clone()),
-            "Personal" => (2, f.name.clone()),
-            _ => (3, f.name.clone()),
-        });
+        self.snapshot_json_scoped(true)
+    }
 
+    pub(crate) fn snapshot_json_scoped(&self, include_library: bool) -> String {
         let now = chrono::Utc::now();
-        let documents = self
-            .workspace
-            .db
-            .list_documents(self.filter, &self.search_query)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|d| {
-                let is_pdf = d.kind == DocumentKind::PdfDocument;
-                let kind = match d.kind {
-                    DocumentKind::Notebook => "notebook",
-                    DocumentKind::PdfDocument => "pdf",
-                    DocumentKind::Whiteboard => "whiteboard",
-                    DocumentKind::TextDocument => "text",
-                    DocumentKind::QuickNote => "quick_note",
-                    DocumentKind::ImageAnnotation => "image",
-                };
-                let rel = format_relative_age(now, d.updated_at);
-                let unit = if d.page_count == 1 { "page" } else { "pages" };
-                let thumb_file = self.workspace.cover_thumb_path(d.id);
-                let (thumb_path, thumb_rev) = if let Ok(meta) = std::fs::metadata(&thumb_file) {
-                    let rev = meta
-                        .modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map_or(1, |dur| dur.as_millis() as u64);
-                    (Some(thumb_file.to_string_lossy().into_owned()), rev)
-                } else {
-                    (None, 0)
-                };
-                DocCardDto {
+        let (folders, documents, tree_docs) = if include_library {
+            let mut folders: Vec<FolderDto> = self
+                .workspace
+                .db
+                .list_folders()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|f| FolderDto {
+                    id: f.id.as_str_hyphenated(),
+                    name: f.name,
+                    count: f.item_count,
+                    color_r: f.color.r,
+                    color_g: f.color.g,
+                    color_b: f.color.b,
+                    is_favorite: f.is_favorite,
+                })
+                .collect();
+            folders.sort_by_key(|f| match f.name.as_str() {
+                "Mathematics" => (0, f.name.clone()),
+                "Physics" => (1, f.name.clone()),
+                "Personal" => (2, f.name.clone()),
+                _ => (3, f.name.clone()),
+            });
+
+            let documents: Vec<DocCardDto> = self
+                .workspace
+                .db
+                .list_documents(self.filter, &self.search_query)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| {
+                    let is_pdf = d.kind == DocumentKind::PdfDocument;
+                    let kind = match d.kind {
+                        DocumentKind::Notebook => "notebook",
+                        DocumentKind::PdfDocument => "pdf",
+                        DocumentKind::Whiteboard => "whiteboard",
+                        DocumentKind::TextDocument => "text",
+                        DocumentKind::QuickNote => "quick_note",
+                        DocumentKind::ImageAnnotation => "image",
+                    };
+                    let rel = format_relative_age(now, d.updated_at);
+                    let unit = if d.page_count == 1 { "page" } else { "pages" };
+                    let thumb_file = self.workspace.cover_thumb_path(d.id);
+                    let (thumb_path, thumb_rev) = if let Ok(meta) = std::fs::metadata(&thumb_file) {
+                        let rev = meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map_or(1, |dur| dur.as_millis() as u64);
+                        (Some(thumb_file.to_string_lossy().into_owned()), rev)
+                    } else {
+                        (None, 0)
+                    };
+                    DocCardDto {
+                        id: d.id.as_str_hyphenated(),
+                        title: d.title,
+                        subtitle: format!("{} {} • {}", d.page_count, unit, rel),
+                        kind: kind.to_string(),
+                        is_pdf,
+                        is_favorite: d.is_favorite,
+                        is_trashed: d.is_trashed,
+                        spine_r: d.cover_color.r,
+                        spine_g: d.cover_color.g,
+                        spine_b: d.cover_color.b,
+                        folder_id: d.folder_id.map(|f| f.as_str_hyphenated()),
+                        page_count: d.page_count,
+                        thumb_path,
+                        thumb_rev,
+                    }
+                })
+                .collect();
+
+            let tree_docs: Vec<TreeDocDto> = self
+                .workspace
+                .db
+                .list_documents(LibraryFilter::AllDocuments, "")
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| TreeDocDto {
                     id: d.id.as_str_hyphenated(),
                     title: d.title,
-                    subtitle: format!("{} {} • {}", d.page_count, unit, rel),
-                    kind: kind.to_string(),
-                    is_pdf,
-                    is_favorite: d.is_favorite,
-                    is_trashed: d.is_trashed,
-                    spine_r: d.cover_color.r,
-                    spine_g: d.cover_color.g,
-                    spine_b: d.cover_color.b,
                     folder_id: d.folder_id.map(|f| f.as_str_hyphenated()),
-                    page_count: d.page_count,
-                    thumb_path,
-                    thumb_rev,
-                }
-            })
-            .collect();
+                    is_pdf: d.kind == DocumentKind::PdfDocument,
+                })
+                .collect();
 
-        let tree_docs: Vec<TreeDocDto> = self
-            .workspace
-            .db
-            .list_documents(LibraryFilter::AllDocuments, "")
-            .unwrap_or_default()
-            .into_iter()
-            .map(|d| TreeDocDto {
-                id: d.id.as_str_hyphenated(),
-                title: d.title,
-                folder_id: d.folder_id.map(|f| f.as_str_hyphenated()),
-                is_pdf: d.kind == DocumentKind::PdfDocument,
-            })
-            .collect();
+            (Some(folders), Some(documents), Some(tree_docs))
+        } else {
+            (None, None, None)
+        };
 
         let open_tabs = self
             .tab_order

@@ -249,19 +249,43 @@ impl MiNoteEngineHandle {
             }
             EngineCommand::Undo => {
                 self.reset_transient_selection();
-                if let Some(id) = self.active_doc_id
+                self.stroke_builder.active = None;
+                self.active_pen_xform = None;
+                let changed = if let Some(id) = self.active_doc_id
                     && let Some(s) = self.sessions.get_mut(&id)
                     && s.history.undo(&mut s.doc)
                 {
+                    s.doc.modified_at = chrono::Utc::now();
+                    if !s.doc.pages.is_empty() && s.viewport.current_page >= s.doc.pages.len() {
+                        s.viewport.current_page = s.doc.pages.len() - 1;
+                    }
+                    true
+                } else {
+                    false
+                };
+                if changed {
+                    self.request_visible_pdf_tiles();
                     self.dirty_canvas = true;
                 }
             }
             EngineCommand::Redo => {
                 self.reset_transient_selection();
-                if let Some(id) = self.active_doc_id
+                self.stroke_builder.active = None;
+                self.active_pen_xform = None;
+                let changed = if let Some(id) = self.active_doc_id
                     && let Some(s) = self.sessions.get_mut(&id)
                     && s.history.redo(&mut s.doc)
                 {
+                    s.doc.modified_at = chrono::Utc::now();
+                    if !s.doc.pages.is_empty() && s.viewport.current_page >= s.doc.pages.len() {
+                        s.viewport.current_page = s.doc.pages.len() - 1;
+                    }
+                    true
+                } else {
+                    false
+                };
+                if changed {
+                    self.request_visible_pdf_tiles();
                     self.dirty_canvas = true;
                 }
             }
@@ -660,8 +684,11 @@ impl MiNoteEngineHandle {
                 self.settings.pen.auto_fix_shapes_on_lift = auto_fix_shapes_on_lift;
                 let _ = self.workspace.save_settings(&self.settings);
             }
-            EngineCommand::SaveAll | EngineCommand::SaveAllQuiet => {
+            EngineCommand::SaveAll => {
                 self.save_all_open();
+            }
+            EngineCommand::SaveAllQuiet => {
+                self.save_all_open_quiet_async();
             }
             EngineCommand::SelectShapeTool { kind } => {
                 self.reset_transient_selection();

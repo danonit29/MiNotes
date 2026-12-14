@@ -12,7 +12,8 @@ use windows_sys::Win32::UI::Input::Pointer::{
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    PT_PEN, WM_NCDESTROY, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE,
+    PT_PEN, WM_ACTIVATE, WM_KILLFOCUS, WM_NCDESTROY, WM_POINTERDOWN, WM_POINTERUP,
+    WM_POINTERUPDATE,
 };
 
 use minote_core::{PenBackendMode, PenSample, PointerKind, ScreenPoint, monotonic_us};
@@ -156,6 +157,19 @@ unsafe extern "system" fn pen_subclass_proc(
             let _ = Arc::from_raw(ref_data as *const HookState);
             return DefSubclassProc(hwnd, msg, wparam, lparam);
         }
+    }
+
+    if msg == WM_KILLFOCUS || (msg == WM_ACTIVATE && loword_u32(wparam) == 0) {
+        // SAFETY: ref_data points to live HookState owned until WM_NCDESTROY.
+        let state = unsafe { &*(ref_data as *const HookState) };
+        if let Ok(mut d) = state.down_active.lock() {
+            *d = false;
+        }
+        if let Ok(mut g) = state.last_batch_us.lock() {
+            *g = 0;
+        }
+        // SAFETY: Forward activation/focus notifications to Flutter.
+        return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
     }
 
     if matches!(

@@ -7,7 +7,10 @@ use minote_engine::{
 use minote_pdf::{PdfBackend, PdfSource, ReadingColors};
 use minote_storage::{HistoryManager, ReadingPosition};
 
-use crate::{MiNoteEngineHandle, OpenDocSession, PALETTE};
+use crate::{
+    MiNoteEngineHandle, OpenDocSession, PALETTE, reading_pos_key, session_has_unsaved_doc,
+    snapshot_page_tags,
+};
 
 impl MiNoteEngineHandle {
     pub(crate) fn open_doc_by_str(&mut self, id_str: &str) {
@@ -53,6 +56,10 @@ impl MiNoteEngineHandle {
                 pdf_handle = Some(h);
             }
 
+            let saved_page_tags = snapshot_page_tags(&doc);
+            let saved_page_count = doc.pages.len();
+            let saved_modified_at = doc.modified_at;
+            let saved_reading_pos = Some(reading_pos_key(&viewport));
             self.sessions.insert(
                 doc_id,
                 OpenDocSession {
@@ -62,6 +69,10 @@ impl MiNoteEngineHandle {
                     pdf_handle,
                     outline,
                     search_hits: Vec::new(),
+                    saved_page_tags,
+                    saved_page_count,
+                    saved_modified_at,
+                    saved_reading_pos,
                 },
             );
             self.tab_order.push(doc_id);
@@ -82,15 +93,21 @@ impl MiNoteEngineHandle {
         let doc_id = DocId::from_uuid(uuid);
         self.update_cover_thumb(doc_id);
         if let Some(session) = self.sessions.remove(&doc_id) {
-            let _ = self.workspace.save_document(&session.doc);
-            let _ = self.workspace.db.save_reading_position(
-                doc_id,
-                ReadingPosition {
-                    page_index: session.viewport.current_page,
-                    zoom: session.viewport.zoom,
-                    scroll_y: session.viewport.scroll_y,
-                },
-            );
+            minote_storage::flush_background_saves();
+            if session_has_unsaved_doc(&session) {
+                let _ = self.workspace.save_document(&session.doc);
+            }
+            let pos_key = reading_pos_key(&session.viewport);
+            if session.saved_reading_pos != Some(pos_key) {
+                let _ = self.workspace.db.save_reading_position(
+                    doc_id,
+                    ReadingPosition {
+                        page_index: session.viewport.current_page,
+                        zoom: session.viewport.zoom,
+                        scroll_y: session.viewport.scroll_y,
+                    },
+                );
+            }
             if let Some(h) = session.pdf_handle {
                 self.pdf_backend.close(h);
             }

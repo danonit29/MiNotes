@@ -59,6 +59,37 @@ pub unsafe extern "C" fn minote_free_string(ptr: *mut c_char) {
     }
 }
 
+fn needs_library_snapshot(cmd: &EngineCommand) -> bool {
+    matches!(
+        cmd,
+        EngineCommand::GetState
+            | EngineCommand::SetLibraryFilter { .. }
+            | EngineCommand::SetLibrarySearch { .. }
+            | EngineCommand::OpenDocument { .. }
+            | EngineCommand::SwitchTab { .. }
+            | EngineCommand::CloseTab { .. }
+            | EngineCommand::GoHome
+            | EngineCommand::CreateNew { .. }
+            | EngineCommand::CreateFolder { .. }
+            | EngineCommand::SetFolderColor { .. }
+            | EngineCommand::ToggleFolderFavorite { .. }
+            | EngineCommand::RenameFolder { .. }
+            | EngineCommand::DeleteFolder { .. }
+            | EngineCommand::ToggleFavorite { .. }
+            | EngineCommand::RenameDocument { .. }
+            | EngineCommand::MoveToTrash { .. }
+            | EngineCommand::RestoreFromTrash { .. }
+            | EngineCommand::DeleteForever { .. }
+            | EngineCommand::MoveDocuments { .. }
+            | EngineCommand::DuplicateDocuments { .. }
+            | EngineCommand::MergePdf
+            | EngineCommand::SplitPdf
+            | EngineCommand::ExportPdf { .. }
+            | EngineCommand::ExportMinote { .. }
+            | EngineCommand::SaveAll
+    )
+}
+
 /// # Safety
 /// `handle` must be a valid live engine pointer and `cmd_json` must be null or a valid UTF-8 C string.
 #[unsafe(no_mangle)]
@@ -71,26 +102,33 @@ pub unsafe extern "C" fn minote_dispatch_json(
     }
     // SAFETY: Caller passes a live handle from minote_engine_new and a valid C string.
     let engine = unsafe { &mut *handle };
+    let mut include_library = engine.active_doc_id.is_none();
     if !cmd_json.is_null() {
         // SAFETY: Null-terminated UTF-8 JSON command string.
         let raw = unsafe { CStr::from_ptr(cmd_json) }.to_string_lossy();
-        let mut skip_snapshot = false;
         if let Ok(cmd) = serde_json::from_str::<EngineCommand>(&raw) {
-            if matches!(
-                cmd,
-                EngineCommand::SaveAllQuiet | EngineCommand::SnapLiveStrokeToLine
-            ) {
-                skip_snapshot = true;
+            if matches!(cmd, EngineCommand::SaveAllQuiet) {
+                engine.execute(cmd);
+                return CString::new("{}")
+                    .map(CString::into_raw)
+                    .unwrap_or(std::ptr::null_mut());
             }
+            if matches!(cmd, EngineCommand::SnapLiveStrokeToLine) {
+                engine.execute(cmd);
+                let out = match engine.stroke_builder.snapped_label {
+                    Some(lbl) => format!("{{\"live_snap_label\":\"{lbl}\"}}"),
+                    None => "{\"live_snap_label\":null}".to_string(),
+                };
+                return CString::new(out)
+                    .map(CString::into_raw)
+                    .unwrap_or(std::ptr::null_mut());
+            }
+            let needs_lib = needs_library_snapshot(&cmd);
             engine.execute(cmd);
-        }
-        if skip_snapshot {
-            return CString::new("{}")
-                .map(CString::into_raw)
-                .unwrap_or(std::ptr::null_mut());
+            include_library = needs_lib || engine.active_doc_id.is_none();
         }
     }
-    let out = engine.snapshot_json();
+    let out = engine.snapshot_json_scoped(include_library);
     CString::new(out)
         .map(CString::into_raw)
         .unwrap_or(std::ptr::null_mut())
@@ -118,24 +156,25 @@ pub unsafe extern "C" fn minote_pen_input(
     }
     // SAFETY: Caller passes a valid live handle.
     let engine = unsafe { &mut *handle };
+    let _ = timestamp_us;
     let mut dirty_any = false;
-    let effective_ts = if pointer_kind == 1 {
-        if let Some(hw) = &engine.hw_pen {
+    if pointer_kind == 1
+        && let Some(hw) = &engine.hw_pen
+    {
+        if kind_code == 0 || kind_code == 3 {
+            while hw.receiver().try_recv().is_ok() {}
+        } else if kind_code == 1 || kind_code == 2 {
             let buffered: Vec<PenEvent> = hw.receiver().try_iter().collect();
-            if kind_code == 1 || kind_code == 2 {
-                for ev in buffered {
-                    if let PenEvent::Move(sub) = ev
-                        && engine.handle_pen(1, sub)
-                    {
-                        dirty_any = true;
-                    }
+            for ev in buffered {
+                if let PenEvent::Move(sub) = ev
+                    && engine.handle_pen(1, sub)
+                {
+                    dirty_any = true;
                 }
             }
         }
-        minote_core::monotonic_us()
-    } else {
-        timestamp_us
-    };
+    }
+    let effective_ts = minote_core::monotonic_us();
     let sample = PenSample {
         pos: ScreenPoint { x, y },
         pressure: pressure.clamp(0.0, 1.0),

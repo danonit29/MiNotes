@@ -1,6 +1,6 @@
 #![allow(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -41,6 +41,37 @@ pub(crate) struct OpenDocSession {
     pub pdf_handle: Option<PdfHandle>,
     pub outline: Vec<OutlineItem>,
     pub search_hits: Vec<SearchHit>,
+    pub saved_page_tags: HashMap<minote_core::PageId, u64>,
+    pub saved_page_count: usize,
+    pub saved_modified_at: chrono::DateTime<chrono::Utc>,
+    pub saved_reading_pos: Option<(usize, u32, i32)>,
+}
+
+pub(crate) fn snapshot_page_tags(doc: &NoteDocument) -> HashMap<minote_core::PageId, u64> {
+    doc.pages
+        .iter()
+        .enumerate()
+        .map(|(idx, p)| (p.id, doc.revisions.tag_for(idx)))
+        .collect()
+}
+
+pub(crate) fn session_has_unsaved_doc(s: &OpenDocSession) -> bool {
+    if s.doc.modified_at != s.saved_modified_at || s.doc.pages.len() != s.saved_page_count {
+        return true;
+    }
+    s.doc
+        .pages
+        .iter()
+        .enumerate()
+        .any(|(idx, p)| s.saved_page_tags.get(&p.id) != Some(&s.doc.revisions.tag_for(idx)))
+}
+
+pub(crate) fn reading_pos_key(viewport: &ViewportEngine) -> (usize, u32, i32) {
+    (
+        viewport.current_page,
+        (viewport.zoom * 1000.0).round() as u32,
+        viewport.scroll_y.round() as i32,
+    )
 }
 
 pub struct MiNoteEngineHandle {
@@ -164,17 +195,59 @@ impl MiNoteEngineHandle {
         })
     }
 
+    pub(crate) fn save_all_open_quiet_async(&mut self) {
+        for (id, s) in &mut self.sessions {
+            if session_has_unsaved_doc(s) {
+                let dirty_page_ids: HashSet<minote_core::PageId> = s
+                    .doc
+                    .pages
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, p)| {
+                        (s.saved_page_tags.get(&p.id) != Some(&s.doc.revisions.tag_for(idx)))
+                            .then_some(p.id)
+                    })
+                    .collect();
+                if let Ok(job) = self.workspace.prepare_background_save(&s.doc, &dirty_page_ids) {
+                    minote_storage::enqueue_background_save(job);
+                    let _ = self.workspace.update_document_db_summary(&s.doc);
+                    s.saved_page_tags = snapshot_page_tags(&s.doc);
+                    s.saved_page_count = s.doc.pages.len();
+                    s.saved_modified_at = s.doc.modified_at;
+                }
+            }
+            let pos_key = reading_pos_key(&s.viewport);
+            if s.saved_reading_pos != Some(pos_key) {
+                let _ = self.workspace.db.save_reading_position(
+                    *id,
+                    ReadingPosition {
+                        page_index: s.viewport.current_page,
+                        zoom: s.viewport.zoom,
+                        scroll_y: s.viewport.scroll_y,
+                    },
+                );
+                s.saved_reading_pos = Some(pos_key);
+            }
+        }
+    }
+
     pub(crate) fn save_all_open(&self) {
+        minote_storage::flush_background_saves();
         for (id, s) in &self.sessions {
-            let _ = self.workspace.save_document(&s.doc);
-            let _ = self.workspace.db.save_reading_position(
-                *id,
-                ReadingPosition {
-                    page_index: s.viewport.current_page,
-                    zoom: s.viewport.zoom,
-                    scroll_y: s.viewport.scroll_y,
-                },
-            );
+            if session_has_unsaved_doc(s) {
+                let _ = self.workspace.save_document(&s.doc);
+            }
+            let pos_key = reading_pos_key(&s.viewport);
+            if s.saved_reading_pos != Some(pos_key) {
+                let _ = self.workspace.db.save_reading_position(
+                    *id,
+                    ReadingPosition {
+                        page_index: s.viewport.current_page,
+                        zoom: s.viewport.zoom,
+                        scroll_y: s.viewport.scroll_y,
+                    },
+                );
+            }
         }
         let _ = self.workspace.save_settings(&self.settings);
     }

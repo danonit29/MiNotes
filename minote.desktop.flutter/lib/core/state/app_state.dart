@@ -18,7 +18,7 @@ part 'pen_state.dart';
 
 class MiNoteController extends ChangeNotifier {
   late final MiNoteFfi _ffi;
-  Timer? _pollTimer;
+  Ticker? _vsyncTicker;
   Timer? _autosaveTimer;
   Timer? _resizeDebounceTimer;
   Timer? _thumbDelayTimer;
@@ -27,6 +27,9 @@ class MiNoteController extends ChangeNotifier {
   bool _overlayScheduled = false;
   bool _disposed = false;
   bool _hwndAttached = false;
+  bool _windowFocused = true;
+  DateTime _suppressAutosaveUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  final Map<String, UndoHistoryController> _textDocUndoCtrls = {};
   double _boundX = 0.0;
   double _boundY = 0.0;
   double _boundW = 0.0;
@@ -147,25 +150,79 @@ class MiNoteController extends ChangeNotifier {
     final dataDir = _resolveDataDir();
     _ffi = MiNoteFfi.open(dataDir);
     _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      if (activeDocId != null && !activeIsTextDoc && liveStroke == null) {
-        if (_ffi.pollPdf()) {
-          requestCanvasRender();
-          if (inEditor) {
-            _scheduleThumbnails(immediate: false);
-          }
-        }
-        _pollAsyncRenderedFrame();
-      } else if (activeDocId == null && _ffi.pollPdf()) {
-        _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
-        libraryNotifier.emit();
-      }
-    });
+    _vsyncTicker = Ticker(_onVsyncTick);
+    _syncVsyncTicker();
     _autosaveTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (activeDocId != null && liveStroke == null && pendingCommittedStrokes.isEmpty) {
+      if (_windowFocused &&
+          DateTime.now().isAfter(_suppressAutosaveUntil) &&
+          activeDocId != null &&
+          liveStroke == null &&
+          pendingCommittedStrokes.isEmpty) {
         _ffi.dispatch({'cmd': 'save_all_quiet'});
       }
     });
+  }
+
+  void _syncVsyncTicker() {
+    final ticker = _vsyncTicker;
+    if (ticker == null || _disposed) return;
+    if (_windowFocused) {
+      if (!ticker.isActive) {
+        ticker.start();
+      }
+    } else if (ticker.isActive) {
+      ticker.stop();
+    }
+  }
+
+  void _onVsyncTick(Duration _) {
+    if (_disposed || !_windowFocused) return;
+    if (activeDocId != null && !activeIsTextDoc && liveStroke == null) {
+      if (_ffi.pollPdf()) {
+        requestCanvasRender();
+        if (inEditor) {
+          _scheduleThumbnails(immediate: false);
+        }
+      }
+      _pollAsyncRenderedFrame();
+    } else if (activeDocId == null && _ffi.pollPdf()) {
+      _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
+      libraryNotifier.emit();
+    }
+  }
+
+  void handleAppLifecycleState(AppLifecycleState state) {
+    if (_disposed) return;
+    final leaving = state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused;
+    if (leaving) {
+      if (_windowFocused) {
+        _windowFocused = false;
+        _holdSnapTimer?.cancel();
+        clearHoverCursor();
+        if (liveStroke != null) {
+          _activePointerId = null;
+          _straightSnapped = false;
+          liveStroke!.dispose();
+          liveStroke = null;
+          _scheduleOverlayEmit();
+        }
+        _syncVsyncTicker();
+        if (activeDocId != null) {
+          _ffi.dispatch({'cmd': 'save_all_quiet'});
+        }
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (!_windowFocused) {
+        _windowFocused = true;
+        _suppressAutosaveUntil = DateTime.now().add(const Duration(seconds: 6));
+        _syncVsyncTicker();
+        if (inEditor && !activeIsTextDoc) {
+          _pollAsyncRenderedFrame();
+        }
+      }
+    }
   }
 
   static String _resolveDataDir() {
@@ -224,32 +281,44 @@ class MiNoteController extends ChangeNotifier {
     activeFolderId = s['active_folder_id'] as String? ?? '';
     searchQuery = s['search_query'] as String? ?? '';
 
-    folders = ((s['folders'] as List?) ?? const [])
-        .map((e) => FolderModel.fromJson(e as Map<String, dynamic>))
-        .toList();
-    documents = ((s['documents'] as List?) ?? const [])
-        .map((e) => DocCardModel.fromJson(e as Map<String, dynamic>))
-        .toList();
     final prevDoc = activeDocId;
     final nextActiveDoc = s['active_doc_id'] as String?;
-    for (final d in documents) {
-      final prevRev = _coverThumbRevs[d.id];
-      final justLeftDoc = prevDoc != null && nextActiveDoc == null && d.id == prevDoc;
-      if (d.thumbPath != null &&
-          ((prevRev != null && prevRev != d.thumbRev) || justLeftDoc)) {
-        final provider = FileImage(File(d.thumbPath!));
-        provider.evict();
-        ResizeImage.resizeIfNeeded(320, null, provider).evict();
-        ResizeImage.resizeIfNeeded(96, null, provider).evict();
+    final hasLibrary = s.containsKey('documents') && s['documents'] != null;
+    if (hasLibrary) {
+      folders = ((s['folders'] as List?) ?? const [])
+          .map((e) => FolderModel.fromJson(e as Map<String, dynamic>))
+          .toList();
+      documents = ((s['documents'] as List?) ?? const [])
+          .map((e) => DocCardModel.fromJson(e as Map<String, dynamic>))
+          .toList();
+      for (final d in documents) {
+        final prevRev = _coverThumbRevs[d.id];
+        final justLeftDoc = prevDoc != null && nextActiveDoc == null && d.id == prevDoc;
+        if (d.thumbPath != null &&
+            ((prevRev != null && prevRev != d.thumbRev) || justLeftDoc)) {
+          final provider = FileImage(File(d.thumbPath!));
+          provider.evict();
+          ResizeImage.resizeIfNeeded(320, null, provider).evict();
+          ResizeImage.resizeIfNeeded(96, null, provider).evict();
+        }
+        _coverThumbRevs[d.id] = d.thumbRev;
       }
-      _coverThumbRevs[d.id] = d.thumbRev;
+      treeDocs = ((s['tree_docs'] as List?) ?? const [])
+          .map((e) => TreeDocModel.fromJson(e as Map<String, dynamic>))
+          .toList();
+      libraryStatus = documents.isEmpty ? 'empty' : 'success';
+      libraryError = null;
     }
     openTabs = ((s['open_tabs'] as List?) ?? const [])
         .map((e) => TabModel.fromJson(e as Map<String, dynamic>))
         .toList();
-    treeDocs = ((s['tree_docs'] as List?) ?? const [])
-        .map((e) => TreeDocModel.fromJson(e as Map<String, dynamic>))
-        .toList();
+    final openIds = openTabs.map((t) => t.id).toSet();
+    _textDocUndoCtrls.removeWhere((id, ctrl) {
+      if (id == '__none__' || openIds.contains(id)) return false;
+      ctrl.removeListener(_onTextUndoChanged);
+      ctrl.dispose();
+      return true;
+    });
 
     activeDocId = nextActiveDoc;
     activeDocTitle = s['active_doc_title'] as String? ?? '';
@@ -307,16 +376,13 @@ class MiNoteController extends ChangeNotifier {
     textEditorNotifier.emit();
     statusMessage = s['status_message'] as String? ?? 'Ready';
 
-    libraryStatus = documents.isEmpty ? 'empty' : 'success';
-    libraryError = null;
-
     if (activeDocId != prevDoc) {
       _lastCanvasW = 0.0;
       _lastCanvasH = 0.0;
       liveStroke?.dispose();
       liveStroke = null;
-      for (final s in pendingCommittedStrokes) {
-        s.dispose();
+      for (final st in pendingCommittedStrokes) {
+        st.dispose();
       }
       pendingCommittedStrokes.clear();
       _resizeDebounceTimer?.cancel();
@@ -324,16 +390,11 @@ class MiNoteController extends ChangeNotifier {
       _thumbJobGen++;
       if (activeDocId != null) {
         requestCanvasRender();
-        // Defer thumbnail batch until after AnimatedSwitcher 220ms transition completes
+        // Defer thumbnail batch until after AnimatedSwitcher transition completes
         _scheduleThumbnails(immediate: false);
       } else {
         updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
         canvasImage?.dispose();
-    liveStroke?.dispose();
-    for (final s in pendingCommittedStrokes) {
-      s.dispose();
-    }
-    pendingCommittedStrokes.clear();
         canvasImage = null;
         canvasNotifier.emit();
       }
@@ -379,6 +440,62 @@ class MiNoteController extends ChangeNotifier {
         prevCount != pageCount) {
       hudNotifier.emit();
     }
+  }
+
+  void _onTextUndoChanged() {
+    if (!_disposed) hudNotifier.emit();
+  }
+
+  UndoHistoryController get textDocUndoController => _textDocUndoCtrls.putIfAbsent(
+        activeDocId ?? '__none__',
+        () => UndoHistoryController()..addListener(_onTextUndoChanged),
+      );
+
+  bool get effectiveCanUndo =>
+      activeIsTextDoc ? textDocUndoController.value.canUndo : canUndo;
+
+  bool get effectiveCanRedo =>
+      activeIsTextDoc ? textDocUndoController.value.canRedo : canRedo;
+
+  void undo() {
+    if (!inEditor || readOnly) return;
+    if (activeIsTextDoc) {
+      if (textDocUndoController.value.canUndo) {
+        textDocUndoController.undo();
+      }
+      return;
+    }
+    if (editingText != null) {
+      commitEditingText();
+    }
+    if (liveStroke != null) {
+      _holdSnapTimer?.cancel();
+      liveStroke?.dispose();
+      liveStroke = null;
+      _activePointerId = null;
+      _scheduleOverlayEmit();
+    }
+    for (final s in pendingCommittedStrokes) {
+      s.dispose();
+    }
+    pendingCommittedStrokes.clear();
+    overlayVersion++;
+    overlayNotifier.emit();
+    dispatch({'cmd': 'undo'}, refreshThumbs: true);
+  }
+
+  void redo() {
+    if (!inEditor || readOnly) return;
+    if (activeIsTextDoc) {
+      if (textDocUndoController.value.canRedo) {
+        textDocUndoController.redo();
+      }
+      return;
+    }
+    if (editingText != null) {
+      commitEditingText();
+    }
+    dispatch({'cmd': 'redo'}, refreshThumbs: true);
   }
 
   void toggleSidebar() {
@@ -838,13 +955,18 @@ class MiNoteController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _pollTimer?.cancel();
+    _vsyncTicker?.dispose();
     _autosaveTimer?.cancel();
     _resizeDebounceTimer?.cancel();
     _thumbDelayTimer?.cancel();
     _thumbSingleTimer?.cancel();
     _holdSnapTimer?.cancel();
     _snapPulseTimer?.cancel();
+    for (final ctrl in _textDocUndoCtrls.values) {
+      ctrl.removeListener(_onTextUndoChanged);
+      ctrl.dispose();
+    }
+    _textDocUndoCtrls.clear();
     canvasImage?.dispose();
     liveStroke?.dispose();
     for (final s in pendingCommittedStrokes) {

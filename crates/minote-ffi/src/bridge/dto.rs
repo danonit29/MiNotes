@@ -116,9 +116,12 @@ pub(crate) struct StateSnapshotDto {
     pub library_filter: String,
     pub active_folder_id: String,
     pub search_query: String,
-    pub folders: Vec<FolderDto>,
-    pub documents: Vec<DocCardDto>,
-    pub tree_docs: Vec<TreeDocDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folders: Option<Vec<FolderDto>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub documents: Option<Vec<DocCardDto>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tree_docs: Option<Vec<TreeDocDto>>,
     pub open_tabs: Vec<TabDto>,
     pub active_doc_id: Option<String>,
     pub active_doc_title: String,

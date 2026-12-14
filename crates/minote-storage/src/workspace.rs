@@ -1,6 +1,8 @@
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -9,8 +11,8 @@ use minote_core::{
     ColorRgba, DocId, FolderId, MiNoteError, PageId, PenConfig, Result, ThemeMode,
 };
 use minote_engine::{
-    DocumentKind, DocumentSummary, NoteDocument, Page, PageBackground, ShapeObject, TapeObject,
-    TextObject, ImageObject,
+    DocumentKind, DocumentSummary, NoteDocument, Page, PageBackground, ShapeObject, Stroke,
+    TapeObject, TextObject, ImageObject,
 };
 use minote_pdf::ReadingColors;
 
@@ -73,6 +75,138 @@ struct MiNoteArchivePayload {
     pdf_bytes: Option<Vec<u8>>,
 }
 
+/// Lightweight dirty-page payload queued for asynchronous background persistence.
+pub struct BackgroundDocSaveJob {
+    pub root_dir: PathBuf,
+    pub doc_id: DocId,
+    pub dirty_inks: Vec<(PageId, Vec<Stroke>)>,
+    pub manifest_bytes: Vec<u8>,
+    pub copy_pdf_from: Option<PathBuf>,
+}
+
+#[derive(Default)]
+struct SaveQueueState {
+    jobs: HashMap<DocId, BackgroundDocSaveJob>,
+    in_flight: bool,
+}
+
+struct SaveWorkerShared {
+    mu: Mutex<SaveQueueState>,
+    cvar: Condvar,
+}
+
+static SAVE_WORKER: OnceLock<Arc<SaveWorkerShared>> = OnceLock::new();
+
+fn save_worker_shared() -> &'static Arc<SaveWorkerShared> {
+    SAVE_WORKER.get_or_init(|| {
+        let shared = Arc::new(SaveWorkerShared {
+            mu: Mutex::new(SaveQueueState::default()),
+            cvar: Condvar::new(),
+        });
+        let bg = shared.clone();
+        let _ = std::thread::Builder::new()
+            .name("minote-save-worker".to_string())
+            .spawn(move || {
+                loop {
+                    let job = {
+                        let Ok(mut state) = bg.mu.lock() else {
+                            break;
+                        };
+                        while state.jobs.is_empty() {
+                            state = match bg.cvar.wait(state) {
+                                Ok(s) => s,
+                                Err(_) => return,
+                            };
+                        }
+                        let Some(next_id) = state.jobs.keys().next().copied() else {
+                            continue;
+                        };
+                        let Some(job) = state.jobs.remove(&next_id) else {
+                            continue;
+                        };
+                        state.in_flight = true;
+                        job
+                    };
+
+                    let _ = persist_background_job(&job);
+
+                    if let Ok(mut state) = bg.mu.lock() {
+                        state.in_flight = false;
+                        if state.jobs.is_empty() {
+                            bg.cvar.notify_all();
+                        }
+                    }
+                }
+            });
+        shared
+    })
+}
+
+fn persist_background_job(job: &BackgroundDocSaveJob) -> Result<()> {
+    let doc_dir = job.root_dir.join("documents").join(job.doc_id.as_str_hyphenated());
+    let pages_dir = doc_dir.join("pages");
+    let assets_dir = doc_dir.join("assets");
+    fs::create_dir_all(&pages_dir)?;
+    fs::create_dir_all(&assets_dir)?;
+
+    let target_pdf = assets_dir.join("original.pdf");
+    if let Some(src_pdf) = &job.copy_pdf_from
+        && src_pdf.exists()
+        && src_pdf != &target_pdf
+        && !target_pdf.exists()
+    {
+        fs::copy(src_pdf, &target_pdf)?;
+    }
+
+    for (page_id, strokes) in &job.dirty_inks {
+        let ink_bytes = encode_page_ink(strokes)?;
+        atomic_write_bytes(
+            &pages_dir.join(format!("{}.ink", page_id.as_str_hyphenated())),
+            &ink_bytes,
+        )?;
+    }
+
+    atomic_write_bytes(&doc_dir.join("manifest.json"), &job.manifest_bytes)?;
+    OperationJournal::clear(&doc_dir.join("history").join("operations.log"))?;
+    Ok(())
+}
+
+/// Enqueues a dirty-page document save job onto the background writer thread, coalescing any queued
+/// job for the same document without dropping previously queued dirty pages.
+pub fn enqueue_background_save(mut job: BackgroundDocSaveJob) {
+    let shared = save_worker_shared();
+    if let Ok(mut state) = shared.mu.lock() {
+        if let Some(prev) = state.jobs.remove(&job.doc_id) {
+            let new_ids: HashSet<PageId> = job.dirty_inks.iter().map(|(pid, _)| *pid).collect();
+            for (pid, strokes) in prev.dirty_inks {
+                if !new_ids.contains(&pid) {
+                    job.dirty_inks.push((pid, strokes));
+                }
+            }
+            if job.copy_pdf_from.is_none() {
+                job.copy_pdf_from = prev.copy_pdf_from;
+            }
+        }
+        state.jobs.insert(job.doc_id, job);
+        shared.cvar.notify_all();
+    }
+}
+
+/// Blocks until all pending asynchronous document save jobs finish writing to disk.
+pub fn flush_background_saves() {
+    let Some(shared) = SAVE_WORKER.get() else {
+        return;
+    };
+    if let Ok(mut state) = shared.mu.lock() {
+        while !state.jobs.is_empty() || state.in_flight {
+            state = match shared.cvar.wait(state) {
+                Ok(s) => s,
+                Err(_) => break,
+            };
+        }
+    }
+}
+
 pub struct MiNoteWorkspace {
     pub root_dir: PathBuf,
     pub db: LibraryDb,
@@ -124,31 +258,11 @@ impl MiNoteWorkspace {
         self.doc_dir(id).join("history").join("operations.log")
     }
 
-    pub fn save_document(&self, doc: &NoteDocument) -> Result<()> {
-        let doc_dir = self.doc_dir(doc.id);
-        let pages_dir = doc_dir.join("pages");
-        let assets_dir = doc_dir.join("assets");
-        fs::create_dir_all(&pages_dir)?;
-        fs::create_dir_all(&assets_dir)?;
-
-        let target_pdf = assets_dir.join("original.pdf");
-        let mut has_pdf_asset = target_pdf.exists();
-        if let Some(src_pdf) = &doc.pdf_asset_path
-            && src_pdf.exists()
-            && src_pdf != &target_pdf
-        {
-            fs::copy(src_pdf, &target_pdf)?;
-            has_pdf_asset = true;
-        }
-
-        let mut page_manifests = Vec::with_capacity(doc.pages.len());
-        for p in &doc.pages {
-            let ink_bytes = encode_page_ink(&p.strokes)?;
-            atomic_write_bytes(
-                &pages_dir.join(format!("{}.ink", p.id.as_str_hyphenated())),
-                &ink_bytes,
-            )?;
-            page_manifests.push(PageManifest {
+    fn build_manifest_bytes(&self, doc: &NoteDocument, has_pdf_asset: bool) -> Result<Vec<u8>> {
+        let page_manifests: Vec<PageManifest> = doc
+            .pages
+            .iter()
+            .map(|p| PageManifest {
                 id: p.id,
                 width_pt: p.width_pt,
                 height_pt: p.height_pt,
@@ -158,9 +272,8 @@ impl MiNoteWorkspace {
                 images: p.images.clone(),
                 tapes: p.tapes.clone(),
                 bookmarked: p.bookmarked,
-            });
-        }
-
+            })
+            .collect();
         let manifest = DocumentManifest {
             schema_version: 1,
             id: doc.id,
@@ -175,13 +288,11 @@ impl MiNoteWorkspace {
             modified_at: doc.modified_at,
             pages: page_manifests,
         };
-        let manifest_bytes = serde_json::to_vec_pretty(&manifest)
-            .map_err(|e| MiNoteError::Serde(e.to_string()))?;
-        atomic_write_bytes(&doc_dir.join("manifest.json"), &manifest_bytes)?;
+        serde_json::to_vec_pretty(&manifest).map_err(|e| MiNoteError::Serde(e.to_string()))
+    }
 
-        // Clear journal after clean atomic checkpoint
-        OperationJournal::clear(&self.journal_path(doc.id))?;
-
+    /// Updates SQLite `documents` and `search_index` FTS5 metadata without writing page ink files.
+    pub fn update_document_db_summary(&self, doc: &NoteDocument) -> Result<()> {
         let mut searchable = String::new();
         if !doc.text_body.is_empty() {
             searchable.push_str(&doc.text_body);
@@ -204,7 +315,70 @@ impl MiNoteWorkspace {
             is_trashed: false,
             updated_at: doc.modified_at,
         };
-        self.db.upsert_document(&summary, &searchable)?;
+        self.db.upsert_document(&summary, &searchable)
+    }
+
+    /// Snapshots only the `dirty_page_ids` strokes + manifest metadata for non-blocking background save.
+    pub fn prepare_background_save(
+        &self,
+        doc: &NoteDocument,
+        dirty_page_ids: &HashSet<PageId>,
+    ) -> Result<BackgroundDocSaveJob> {
+        let target_pdf = self.doc_dir(doc.id).join("assets").join("original.pdf");
+        let copy_pdf_from = doc
+            .pdf_asset_path
+            .as_ref()
+            .filter(|p| p.exists() && *p != &target_pdf && !target_pdf.exists())
+            .cloned();
+        let has_pdf_asset = target_pdf.exists() || copy_pdf_from.is_some();
+        let dirty_inks = doc
+            .pages
+            .iter()
+            .filter(|p| dirty_page_ids.contains(&p.id))
+            .map(|p| (p.id, p.strokes.clone()))
+            .collect();
+        let manifest_bytes = self.build_manifest_bytes(doc, has_pdf_asset)?;
+        Ok(BackgroundDocSaveJob {
+            root_dir: self.root_dir.clone(),
+            doc_id: doc.id,
+            dirty_inks,
+            manifest_bytes,
+            copy_pdf_from,
+        })
+    }
+
+    pub fn save_document(&self, doc: &NoteDocument) -> Result<()> {
+        let doc_dir = self.doc_dir(doc.id);
+        let pages_dir = doc_dir.join("pages");
+        let assets_dir = doc_dir.join("assets");
+        fs::create_dir_all(&pages_dir)?;
+        fs::create_dir_all(&assets_dir)?;
+
+        let target_pdf = assets_dir.join("original.pdf");
+        let mut has_pdf_asset = target_pdf.exists();
+        if let Some(src_pdf) = &doc.pdf_asset_path
+            && src_pdf.exists()
+            && src_pdf != &target_pdf
+        {
+            fs::copy(src_pdf, &target_pdf)?;
+            has_pdf_asset = true;
+        }
+
+        for p in &doc.pages {
+            let ink_bytes = encode_page_ink(&p.strokes)?;
+            atomic_write_bytes(
+                &pages_dir.join(format!("{}.ink", p.id.as_str_hyphenated())),
+                &ink_bytes,
+            )?;
+        }
+
+        let manifest_bytes = self.build_manifest_bytes(doc, has_pdf_asset)?;
+        atomic_write_bytes(&doc_dir.join("manifest.json"), &manifest_bytes)?;
+
+        // Clear journal after clean atomic checkpoint
+        OperationJournal::clear(&self.journal_path(doc.id))?;
+
+        self.update_document_db_summary(doc)?;
         Ok(())
     }
 
@@ -416,6 +590,61 @@ mod tests {
         ws.export_minote_archive(&loaded, &archive).unwrap();
         let imported = ws.import_minote_archive(&archive, None).unwrap();
         assert_eq!(imported.pages[0].strokes.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn background_dirty_page_save_roundtrip_and_coalesce() {
+        let dir = std::env::temp_dir()
+            .join(format!("minote_bg_save_test_{}", uuid::Uuid::new_v4().simple()));
+        let ws = MiNoteWorkspace::open(dir.clone()).unwrap();
+        let mut doc = NoteDocument::new_notebook(
+            "MultiPage".into(),
+            PaperSize::A4Portrait,
+            PaperTemplate::Blank,
+            PaperColor::PureWhite,
+            ColorRgba::BLACK,
+            None,
+        );
+        doc.pages.push(Page::new_paper(
+            PaperSize::A4Portrait,
+            PaperTemplate::Blank,
+            PaperColor::PureWhite,
+        ));
+        doc.pages.push(Page::new_paper(
+            PaperSize::A4Portrait,
+            PaperTemplate::Blank,
+            PaperColor::PureWhite,
+        ));
+        ws.save_document(&doc).unwrap();
+
+        let p2_id = doc.pages[1].id;
+        doc.pages[1].strokes.push(Stroke::new(
+            StrokeId::new(),
+            ToolKind::BallpointPen,
+            ColorRgba::CRIMSON,
+            2.0,
+            vec![
+                StrokePoint { x: 5.0, y: 5.0, pressure: 0.5, tilt_x: 0.0, tilt_y: 0.0, dt_ms: 0 },
+                StrokePoint { x: 25.0, y: 25.0, pressure: 0.7, tilt_x: 0.0, tilt_y: 0.0, dt_ms: 10 },
+            ],
+        ));
+        doc.modified_at = Utc::now();
+
+        let dirty = HashSet::from([p2_id]);
+        let job = ws.prepare_background_save(&doc, &dirty).unwrap();
+        assert_eq!(job.dirty_inks.len(), 1);
+        assert_eq!(job.dirty_inks[0].0, p2_id);
+        enqueue_background_save(job);
+        ws.update_document_db_summary(&doc).unwrap();
+        flush_background_saves();
+
+        let reloaded = ws.load_document(doc.id).unwrap();
+        assert_eq!(reloaded.pages.len(), 3);
+        assert_eq!(reloaded.pages[0].strokes.len(), 0);
+        assert_eq!(reloaded.pages[1].strokes.len(), 1);
+        assert_eq!(reloaded.pages[2].strokes.len(), 0);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
