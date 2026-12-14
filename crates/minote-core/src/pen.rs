@@ -98,6 +98,14 @@ impl PressureCurve {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_draw_and_hold_ms() -> u16 {
+    500
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PenConfig {
     pub backend: PenBackendMode,
@@ -106,6 +114,12 @@ pub struct PenConfig {
     pub palm_rejection: bool,
     pub stroke_prediction: bool,
     pub smoothing_strength: f32,
+    #[serde(default = "default_true")]
+    pub draw_and_hold_enabled: bool,
+    #[serde(default = "default_draw_and_hold_ms")]
+    pub draw_and_hold_ms: u16,
+    #[serde(default)]
+    pub auto_fix_shapes_on_lift: bool,
 }
 
 impl Default for PenConfig {
@@ -117,6 +131,9 @@ impl Default for PenConfig {
             palm_rejection: true,
             stroke_prediction: false,
             smoothing_strength: 0.55,
+            draw_and_hold_enabled: true,
+            draw_and_hold_ms: 500,
+            auto_fix_shapes_on_lift: false,
         }
     }
 }

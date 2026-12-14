@@ -631,6 +631,9 @@ impl MiNoteEngineHandle {
                 stroke_prediction,
                 smoothing_strength,
                 barrel_action,
+                draw_and_hold_enabled,
+                draw_and_hold_ms,
+                auto_fix_shapes_on_lift,
             } => {
                 if let Some(act) = barrel_action {
                     self.settings.pen.barrel_action = match act.as_str() {
@@ -652,6 +655,9 @@ impl MiNoteEngineHandle {
                 self.settings.pen.palm_rejection = palm_rejection;
                 self.settings.pen.stroke_prediction = stroke_prediction;
                 self.settings.pen.smoothing_strength = smoothing_strength.clamp(0.0, 1.0);
+                self.settings.pen.draw_and_hold_enabled = draw_and_hold_enabled;
+                self.settings.pen.draw_and_hold_ms = draw_and_hold_ms.clamp(500, 1000);
+                self.settings.pen.auto_fix_shapes_on_lift = auto_fix_shapes_on_lift;
                 let _ = self.workspace.save_settings(&self.settings);
             }
             EngineCommand::SaveAll | EngineCommand::SaveAllQuiet => {

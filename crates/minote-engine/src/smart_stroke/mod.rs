@@ -237,4 +237,27 @@ mod tests {
             .expect("trapezoid should classify");
         assert_eq!(kind_trap, super::shape_classifier::QuickShapeKind::Polygon);
     }
+
+    #[test]
+    fn open_curved_stroke_fits_smooth_arc_and_endpoints_snap() {
+        let mut pts = Vec::new();
+        for i in 0..=20 {
+            let t = i as f32 / 20.0;
+            let x = 20.0 + 140.0 * t;
+            let y = 120.0 - 48.0 * (t * std::f32::consts::PI).sin();
+            pts.push(pt(x, y, (i * 15) as u16));
+        }
+        let arc = super::straightener::fit_open_arc_points(&pts, 0.55)
+            .expect("curved open arc should fit smoothly");
+        assert!(arc.len() >= 20);
+        assert!(arc.first().unwrap().pos().distance_to(PagePoint::new(20.0, 120.0)) < 1.0);
+        assert!(arc.last().unwrap().pos().distance_to(PagePoint::new(160.0, 120.0)) < 1.0);
+
+        let snapped = super::straightener::snap_to_nearby_endpoints(
+            PagePoint::new(164.0, 123.0),
+            &[PagePoint::new(160.0, 120.0)],
+            10.0,
+        );
+        assert_eq!(snapped, PagePoint::new(160.0, 120.0));
+    }
 }

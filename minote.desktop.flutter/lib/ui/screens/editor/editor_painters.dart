@@ -56,6 +56,7 @@ class _LiveOverlayPainter extends CustomPainter {
     }
     if (liveStroke != null && liveStroke!.pointCount >= 1) {
       _paintStroke(canvas, liveStroke!);
+      _paintSnapFeedback(canvas, liveStroke!, size);
     }
 
     if (hoverPos != null) {
@@ -219,6 +220,75 @@ class _LiveOverlayPainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round;
       canvas.drawPath(stroke.path, paint);
     }
+  }
+
+  void _paintSnapFeedback(Canvas canvas, LivePreviewStroke stroke, Size size) {
+    final pts = stroke.modeledPoints;
+    if (pts == null || pts.length < 6) return;
+
+    if (stroke.snappedAtMs != null) {
+      final elapsed = DateTime.now().millisecondsSinceEpoch - stroke.snappedAtMs!;
+      if (elapsed >= 0 && elapsed < 240) {
+        final t = 1.0 - (elapsed / 240.0);
+        final pulsePath = Path()..moveTo(pts[0], pts[1]);
+        for (var i = 3; i + 2 < pts.length; i += 3) {
+          pulsePath.lineTo(pts[i], pts[i + 1]);
+        }
+        canvas.drawPath(
+          pulsePath,
+          Paint()
+            ..color = stroke.color.withValues(alpha: 0.32 * t)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = pts[2] + 6.5 * t
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
+      }
+    }
+
+    final label = stroke.snappedLabel;
+    if (label == null || label.isEmpty) return;
+    final lastIdx = (pts.length ~/ 3 - 1) * 3;
+    final tipX = pts[lastIdx];
+    final tipY = pts[lastIdx + 1];
+
+    final tp = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final badgeW = tp.width + 14.0;
+    final badgeH = tp.height + 6.0;
+    final double bx = (tipX + 12.0)
+        .clamp(6.0, math.max(6.0, size.width - badgeW - 6.0))
+        .toDouble();
+    final double by = (tipY - badgeH - 10.0)
+        .clamp(6.0, math.max(6.0, size.height - badgeH - 6.0))
+        .toDouble();
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(bx, by, badgeW, badgeH),
+      const Radius.circular(6),
+    );
+    canvas.drawRRect(
+      rect,
+      Paint()..color = const Color(0xCC18181B),
+    );
+    canvas.drawRRect(
+      rect,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.22)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8,
+    );
+    tp.paint(canvas, Offset(bx + 7.0, by + 3.0));
   }
 
   @override

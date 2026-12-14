@@ -145,6 +145,10 @@ pub(crate) struct StateSnapshotDto {
     pub palm_rejection: bool,
     pub stroke_prediction: bool,
     pub smoothing_strength: f32,
+    pub draw_and_hold_enabled: bool,
+    pub draw_and_hold_ms: u16,
+    pub auto_fix_shapes_on_lift: bool,
+    pub live_snap_label: Option<String>,
     pub barrel_action: String,
     pub active_shape_kind: String,
     pub active_shape_style: String,
@@ -164,6 +168,14 @@ pub(crate) struct StateSnapshotDto {
 
 fn default_smoothing_strength() -> f32 {
     0.55
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_draw_and_hold_ms() -> u16 {
+    500
 }
 
 #[derive(Deserialize)]
@@ -391,6 +403,12 @@ pub(crate) enum EngineCommand {
         smoothing_strength: f32,
         #[serde(default)]
         barrel_action: Option<String>,
+        #[serde(default = "default_true")]
+        draw_and_hold_enabled: bool,
+        #[serde(default = "default_draw_and_hold_ms")]
+        draw_and_hold_ms: u16,
+        #[serde(default)]
+        auto_fix_shapes_on_lift: bool,
     },
     SelectShapeTool {
         kind: String,
@@ -430,5 +448,6 @@ pub(crate) struct HudSnapshotDto {
     pub live_pen_tilt_x: f32,
     pub live_pen_tilt_y: f32,
     pub live_pen_hover: bool,
+    pub live_snap_label: Option<String>,
     pub editing_text_rect: Option<[f32; 5]>,
 }

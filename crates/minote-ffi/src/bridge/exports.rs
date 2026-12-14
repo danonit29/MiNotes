@@ -257,6 +257,7 @@ pub unsafe extern "C" fn minote_get_hud_json(handle: *mut MiNoteEngineHandle) ->
         live_pen_tilt_x: engine.last_pen_tilt_x,
         live_pen_tilt_y: engine.last_pen_tilt_y,
         live_pen_hover: engine.last_pen_hover,
+        live_snap_label: engine.stroke_builder.snapped_label.map(str::to_string),
         editing_text_rect: engine.editing_text_screen_rect(),
     };
     let out = serde_json::to_string(&hud).unwrap_or_else(|_| "{}".to_string());

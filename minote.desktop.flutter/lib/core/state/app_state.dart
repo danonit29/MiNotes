@@ -80,6 +80,9 @@ class MiNoteController extends ChangeNotifier {
   bool palmRejection = true;
   bool strokePrediction = true;
   double smoothingStrength = 0.55;
+  bool drawAndHoldEnabled = true;
+  int drawAndHoldMs = 500;
+  bool autoFixShapesOnLift = false;
   String barrelAction = 'eraser';
   String activeShapeKind = 'rectangle';
   String activeShapeStyle = 'solid';
@@ -127,6 +130,7 @@ class MiNoteController extends ChangeNotifier {
   final List<LivePreviewStroke> pendingCommittedStrokes = [];
   int? _activePointerId;
   Timer? _holdSnapTimer;
+  Timer? _snapPulseTimer;
   Offset? _strokeStartPos;
   Offset? _lastHoldCheckPos;
   Offset? _readOnlyPanPos;
@@ -280,6 +284,9 @@ class MiNoteController extends ChangeNotifier {
     palmRejection = s['palm_rejection'] as bool? ?? true;
     strokePrediction = s['stroke_prediction'] as bool? ?? true;
     smoothingStrength = (s['smoothing_strength'] as num?)?.toDouble() ?? 0.55;
+    drawAndHoldEnabled = s['draw_and_hold_enabled'] as bool? ?? true;
+    drawAndHoldMs = ((s['draw_and_hold_ms'] as num?)?.toInt() ?? 500).clamp(500, 1000);
+    autoFixShapesOnLift = s['auto_fix_shapes_on_lift'] as bool? ?? false;
     barrelAction = s['barrel_action'] as String? ?? 'eraser';
       activeShapeKind = s['active_shape_kind'] as String? ?? 'rectangle';
       activeShapeStyle = s['active_shape_style'] as String? ?? 'solid';
@@ -377,6 +384,31 @@ class MiNoteController extends ChangeNotifier {
   void toggleSidebar() {
     sidebarCollapsed = !sidebarCollapsed;
     libraryNotifier.emit();
+  }
+
+  void updatePenConfig({
+    String? backend,
+    double? gamma,
+    bool? palmRejection,
+    bool? strokePrediction,
+    double? smoothingStrength,
+    String? barrelAction,
+    bool? drawAndHoldEnabled,
+    int? drawAndHoldMs,
+    bool? autoFixShapesOnLift,
+  }) {
+    dispatch({
+      'cmd': 'set_pen_config',
+      'backend': backend ?? penBackend,
+      'gamma': gamma ?? pressureGamma,
+      'palm_rejection': palmRejection ?? this.palmRejection,
+      'stroke_prediction': strokePrediction ?? this.strokePrediction,
+      'smoothing_strength': smoothingStrength ?? this.smoothingStrength,
+      'barrel_action': barrelAction ?? this.barrelAction,
+      'draw_and_hold_enabled': drawAndHoldEnabled ?? this.drawAndHoldEnabled,
+      'draw_and_hold_ms': (drawAndHoldMs ?? this.drawAndHoldMs).clamp(500, 1000),
+      'auto_fix_shapes_on_lift': autoFixShapesOnLift ?? this.autoFixShapesOnLift,
+    });
   }
 
   void setSidebarCollapsed(bool collapsed) {
@@ -812,6 +844,7 @@ class MiNoteController extends ChangeNotifier {
     _thumbDelayTimer?.cancel();
     _thumbSingleTimer?.cancel();
     _holdSnapTimer?.cancel();
+    _snapPulseTimer?.cancel();
     canvasImage?.dispose();
     liveStroke?.dispose();
     for (final s in pendingCommittedStrokes) {

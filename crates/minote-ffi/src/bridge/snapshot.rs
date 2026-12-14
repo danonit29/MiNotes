@@ -254,6 +254,10 @@ impl MiNoteEngineHandle {
             palm_rejection: self.settings.pen.palm_rejection,
             stroke_prediction: self.settings.pen.stroke_prediction,
             smoothing_strength: self.settings.pen.smoothing_strength,
+            draw_and_hold_enabled: self.settings.pen.draw_and_hold_enabled,
+            draw_and_hold_ms: self.settings.pen.draw_and_hold_ms.clamp(500, 1000),
+            auto_fix_shapes_on_lift: self.settings.pen.auto_fix_shapes_on_lift,
+            live_snap_label: self.stroke_builder.snapped_label.map(str::to_string),
             barrel_action: match self.settings.pen.barrel_action {
                 PenButtonAction::TemporaryEraser => "eraser",
                 PenButtonAction::TemporaryLasso => "lasso",

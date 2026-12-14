@@ -119,15 +119,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             side: BorderSide(
                               color: c.penBackend == b.$1 ? t.accent : t.border,
                             ),
-                            onSelected: (_) => c.dispatch({
-                              'cmd': 'set_pen_config',
-                              'backend': b.$1,
-                              'gamma': c.pressureGamma,
-                              'palm_rejection': c.palmRejection,
-                              'stroke_prediction': c.strokePrediction,
-                              'smoothing_strength': c.smoothingStrength,
-                              'barrel_action': c.barrelAction,
-                            }),
+                            onSelected: (_) => c.updatePenConfig(backend: b.$1),
                           ),
                       ],
                     ),
@@ -155,15 +147,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                           min: 0.4,
                           max: 2.2,
                           activeColor: t.accent,
-                          onChanged: (v) => c.dispatch({
-                            'cmd': 'set_pen_config',
-                            'backend': c.penBackend,
-                            'gamma': v,
-                            'palm_rejection': c.palmRejection,
-                            'stroke_prediction': c.strokePrediction,
-                            'smoothing_strength': c.smoothingStrength,
-                            'barrel_action': c.barrelAction,
-                          }),
+                          onChanged: (v) => c.updatePenConfig(gamma: v),
                         ),
                       ),
                       Container(
@@ -215,15 +199,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                                       ? t.accent
                                       : t.border,
                                 ),
-                                onSelected: (_) => c.dispatch({
-                                  'cmd': 'set_pen_config',
-                                  'backend': c.penBackend,
-                                  'gamma': p.$2,
-                                  'palm_rejection': c.palmRejection,
-                                  'stroke_prediction': c.strokePrediction,
-                                  'smoothing_strength': c.smoothingStrength,
-                                  'barrel_action': c.barrelAction,
-                                }),
+                                onSelected: (_) => c.updatePenConfig(gamma: p.$2),
                               ),
                           ],
                         ),
@@ -246,15 +222,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                           ),
                           value: c.palmRejection,
                           activeTrackColor: t.accent,
-                          onChanged: (v) => c.dispatch({
-                            'cmd': 'set_pen_config',
-                            'backend': c.penBackend,
-                            'gamma': c.pressureGamma,
-                            'palm_rejection': v,
-                            'stroke_prediction': c.strokePrediction,
-                            'smoothing_strength': c.smoothingStrength,
-                            'barrel_action': c.barrelAction,
-                          }),
+                          onChanged: (v) => c.updatePenConfig(palmRejection: v),
                         ),
                       ),
                       const SizedBox(width: 16),
@@ -271,15 +239,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                           ),
                           value: c.strokePrediction,
                           activeTrackColor: t.accent,
-                          onChanged: (v) => c.dispatch({
-                            'cmd': 'set_pen_config',
-                            'backend': c.penBackend,
-                            'gamma': c.pressureGamma,
-                            'palm_rejection': c.palmRejection,
-                            'stroke_prediction': v,
-                            'smoothing_strength': c.smoothingStrength,
-                            'barrel_action': c.barrelAction,
-                          }),
+                          onChanged: (v) => c.updatePenConfig(strokePrediction: v),
                         ),
                       ),
                     ],
@@ -321,18 +281,88 @@ class _SettingsDialogState extends State<SettingsDialog> {
                                       ? t.accent
                                       : t.border,
                                 ),
-                                onSelected: (_) => c.dispatch({
-                                  'cmd': 'set_pen_config',
-                                  'backend': c.penBackend,
-                                  'gamma': c.pressureGamma,
-                                  'palm_rejection': c.palmRejection,
-                                  'stroke_prediction': c.strokePrediction,
-                                  'smoothing_strength': lvl.$2,
-                                  'barrel_action': c.barrelAction,
-                                }),
+                                onSelected: (_) =>
+                                    c.updatePenConfig(smoothingStrength: lvl.$2),
                               ),
                           ],
                         ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SwitchListTile.adaptive(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            'Draw & Hold (Snap Line / Shape)',
+                            style: TextStyle(
+                              color: t.textPrimary,
+                              fontSize: 13,
+                            ),
+                          ),
+                          value: c.drawAndHoldEnabled,
+                          activeTrackColor: t.accent,
+                          onChanged: (v) =>
+                              c.updatePenConfig(drawAndHoldEnabled: v),
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: SwitchListTile.adaptive(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            'Auto-Fix Shapes on Lift',
+                            style: TextStyle(
+                              color: t.textPrimary,
+                              fontSize: 13,
+                            ),
+                          ),
+                          value: c.autoFixShapesOnLift,
+                          activeTrackColor: t.accent,
+                          onChanged: (v) =>
+                              c.updatePenConfig(autoFixShapesOnLift: v),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 150,
+                        child: Text(
+                          'Hold Delay (${c.drawAndHoldMs} ms)',
+                          style: TextStyle(
+                            color: c.drawAndHoldEnabled
+                                ? t.textPrimary
+                                : t.textSecondary,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: c.drawAndHoldMs.toDouble().clamp(500.0, 1000.0),
+                          min: 500.0,
+                          max: 1000.0,
+                          divisions: 10,
+                          label:
+                              '${(c.drawAndHoldMs / 1000.0).toStringAsFixed(2)}s',
+                          activeColor: t.accent,
+                          onChanged: c.drawAndHoldEnabled
+                              ? (v) => c.updatePenConfig(
+                                    drawAndHoldMs: v.round(),
+                                  )
+                              : null,
+                        ),
+                      ),
+                      Text(
+                        '0.50s – 1.00s',
+                        style: TextStyle(color: t.textSecondary, fontSize: 11.5),
                       ),
                     ],
                   ),
@@ -373,18 +403,88 @@ class _SettingsDialogState extends State<SettingsDialog> {
                                       ? t.accent
                                       : t.border,
                                 ),
-                                onSelected: (_) => c.dispatch({
-                                  'cmd': 'set_pen_config',
-                                  'backend': c.penBackend,
-                                  'gamma': c.pressureGamma,
-                                  'palm_rejection': c.palmRejection,
-                                  'stroke_prediction': c.strokePrediction,
-                                  'smoothing_strength': c.smoothingStrength,
-                                  'barrel_action': act.$2,
-                                }),
+                                onSelected: (_) =>
+                                    c.updatePenConfig(barrelAction: act.$2),
                               ),
                           ],
                         ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SwitchListTile.adaptive(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            'Draw & Hold (Snap Line / Shape)',
+                            style: TextStyle(
+                              color: t.textPrimary,
+                              fontSize: 13,
+                            ),
+                          ),
+                          value: c.drawAndHoldEnabled,
+                          activeTrackColor: t.accent,
+                          onChanged: (v) =>
+                              c.updatePenConfig(drawAndHoldEnabled: v),
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: SwitchListTile.adaptive(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            'Auto-Fix Shapes on Lift',
+                            style: TextStyle(
+                              color: t.textPrimary,
+                              fontSize: 13,
+                            ),
+                          ),
+                          value: c.autoFixShapesOnLift,
+                          activeTrackColor: t.accent,
+                          onChanged: (v) =>
+                              c.updatePenConfig(autoFixShapesOnLift: v),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 150,
+                        child: Text(
+                          'Hold Delay (${c.drawAndHoldMs} ms)',
+                          style: TextStyle(
+                            color: c.drawAndHoldEnabled
+                                ? t.textPrimary
+                                : t.textSecondary,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: c.drawAndHoldMs.toDouble().clamp(500.0, 1000.0),
+                          min: 500.0,
+                          max: 1000.0,
+                          divisions: 10,
+                          label:
+                              '${(c.drawAndHoldMs / 1000.0).toStringAsFixed(2)}s',
+                          activeColor: t.accent,
+                          onChanged: c.drawAndHoldEnabled
+                              ? (v) => c.updatePenConfig(
+                                    drawAndHoldMs: v.round(),
+                                  )
+                              : null,
+                        ),
+                      ),
+                      Text(
+                        '0.50s – 1.00s',
+                        style: TextStyle(color: t.textSecondary, fontSize: 11.5),
                       ),
                     ],
                   ),

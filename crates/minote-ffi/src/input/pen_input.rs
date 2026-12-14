@@ -587,7 +587,22 @@ impl MiNoteEngineHandle {
                             &self.settings.pen,
                         );
                     }
-                    1 => self.stroke_builder.push(page_pt, &sample, &self.settings.pen),
+                    1 => {
+                        let effective_pt = if self.stroke_builder.straight_locked {
+                            let nearby = session
+                                .doc
+                                .pages
+                                .get(page_idx)
+                                .map(recent_stroke_endpoints)
+                                .unwrap_or_default();
+                            minote_engine::smart_stroke::straightener::snap_to_nearby_endpoints(
+                                page_pt, &nearby, 10.0,
+                            )
+                        } else {
+                            page_pt
+                        };
+                        self.stroke_builder.push(effective_pt, &sample, &self.settings.pen);
+                    }
                     2 => {
                         self.finish_stroke();
                         needs_redraw = true;
@@ -603,7 +618,21 @@ impl MiNoteEngineHandle {
     }
 
     pub(crate) fn finish_stroke(&mut self) {
-        let Some((page_idx, stroke)) = self.stroke_builder.finish() else {
+        let nearby_endpoints = self
+            .stroke_builder
+            .active
+            .as_ref()
+            .and_then(|live| {
+                self.active_doc_id
+                    .and_then(|id| self.sessions.get(&id))
+                    .and_then(|s| s.doc.pages.get(live.page_index))
+                    .map(recent_stroke_endpoints)
+            })
+            .unwrap_or_default();
+        let Some((page_idx, stroke)) = self
+            .stroke_builder
+            .finish_with_options(self.settings.pen.auto_fix_shapes_on_lift, &nearby_endpoints)
+        else {
             return;
         };
         let Some(doc_id) = self.active_doc_id else {
@@ -637,4 +666,18 @@ impl MiNoteEngineHandle {
         session.doc.modified_at = chrono::Utc::now();
         self.dirty_canvas = true;
     }
+}
+
+fn recent_stroke_endpoints(page: &minote_engine::Page) -> Vec<minote_core::PagePoint> {
+    page.strokes
+        .iter()
+        .rev()
+        .take(24)
+        .filter_map(|st| {
+            let first = st.points.first()?.pos();
+            let last = st.points.last()?.pos();
+            Some([first, last])
+        })
+        .flatten()
+        .collect()
 }

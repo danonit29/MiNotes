@@ -12,6 +12,9 @@ class LivePreviewStroke {
   ui.Vertices? cachedVertices;
   int? committedAtGen;
   bool isStraightLocked = false;
+  bool isShapeLocked = false;
+  String? snappedLabel;
+  int? snappedAtMs;
 
   LivePreviewStroke({
     required Offset start,
@@ -61,6 +64,9 @@ class LivePreviewStroke {
 
   /// Appends a stylus point incrementally with sub-pixel jitter filtering and midpoint Bezier fallback.
   bool addPoint(Offset p) {
+    if (isShapeLocked) {
+      return false;
+    }
     if (isStraightLocked) {
       snapLineTo(p);
       return true;
@@ -94,22 +100,42 @@ extension MiNotePenHandlers on MiNoteController {
     }
   }
 
+  void _armSnapPulseRefresh() {
+    _snapPulseTimer?.cancel();
+    _snapPulseTimer = Timer(const Duration(milliseconds: 240), () {
+      if (!_disposed) {
+        _scheduleOverlayEmit();
+      }
+    });
+  }
+
   void _armHoldSnapTimer() {
     _holdSnapTimer?.cancel();
-    _holdSnapTimer = Timer(const Duration(milliseconds: 350), () {
+    if (!drawAndHoldEnabled) return;
+    _holdSnapTimer = Timer(Duration(milliseconds: drawAndHoldMs.clamp(500, 1000)), () {
       if (_disposed || liveStroke == null || _straightSnapped) return;
       final end = _lastHoldCheckPos;
       if (end == null || _totalTravelPx < 12.0) return;
-      _ffi.dispatch({'cmd': 'snap_live_stroke_to_line'});
+      final snapRes = _ffi.dispatch({'cmd': 'snap_live_stroke_to_line'});
+      final snapLabel = snapRes['live_snap_label'] as String?;
       final pts = _ffi.getLiveStrokePoints();
       if (pts != null && pts.length >= 6) {
         _straightSnapped = true;
-        liveStroke!.isStraightLocked = true;
+        final isLine = snapLabel == null || snapLabel == 'Line';
+        liveStroke!.isStraightLocked = isLine;
+        liveStroke!.isShapeLocked = !isLine;
+        liveStroke!.snappedLabel = snapLabel ?? 'Line';
+        liveStroke!.snappedAtMs = DateTime.now().millisecondsSinceEpoch;
         liveStroke!.updateFromModeled(pts);
+        _armSnapPulseRefresh();
         _scheduleOverlayEmit();
       } else if (_strokeStartPos != null && (end - _strokeStartPos!).distance >= 12.0) {
         _straightSnapped = true;
+        liveStroke!.isStraightLocked = true;
+        liveStroke!.snappedLabel = 'Line';
+        liveStroke!.snappedAtMs = DateTime.now().millisecondsSinceEpoch;
         liveStroke!.snapLineTo(end);
+        _armSnapPulseRefresh();
         _scheduleOverlayEmit();
       }
     });
@@ -254,6 +280,7 @@ extension MiNotePenHandlers on MiNoteController {
       if (_activePointerId != null && _activePointerId != event.pointer) {
         return;
       }
+      final wasSnapped = _straightSnapped;
       _holdSnapTimer?.cancel();
       _straightSnapped = false;
       _totalTravelPx = 0.0;
@@ -262,7 +289,19 @@ extension MiNotePenHandlers on MiNoteController {
       _activePointerId = null;
       // Keep finished stroke in GPU overlay until the decoded canvasImage includes it.
       if (liveStroke != null) {
-        pendingCommittedStrokes.add(liveStroke!);
+        if (wasSnapped) {
+          final snappedPts = _ffi.getLiveStrokePoints();
+          if (snappedPts != null && snappedPts.length >= 6) {
+            liveStroke!.updateFromModeled(snappedPts);
+          }
+        }
+        liveStroke!.snappedLabel = null;
+        liveStroke!.snappedAtMs = null;
+        if (!autoFixShapesOnLift || wasSnapped) {
+          pendingCommittedStrokes.add(liveStroke!);
+        } else {
+          liveStroke!.dispose();
+        }
         liveStroke = null;
         _scheduleOverlayEmit();
       }

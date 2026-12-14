@@ -238,11 +238,30 @@ pub struct StrokeBuilder {
     last_tilt: (f32, f32),
     pub straight_locked: bool,
     pub shape_locked: bool,
+    pub arc_locked: bool,
     pub smart_highlighter: bool,
+    pub snapped_label: Option<&'static str>,
     hold_anchor_pos: (f32, f32),
     hold_anchor_ts_us: u64,
     total_travel_pt: f32,
+    shape_center: PagePoint,
+    shape_anchor_pt: PagePoint,
+    shape_base_points: Vec<StrokePoint>,
     pub active: Option<LiveStrokeState>,
+}
+
+fn shape_kind_label(kind: crate::smart_stroke::shape_classifier::QuickShapeKind) -> &'static str {
+    use crate::smart_stroke::shape_classifier::QuickShapeKind;
+    match kind {
+        QuickShapeKind::None => "Shape",
+        QuickShapeKind::Line => "Line",
+        QuickShapeKind::Circle => "Circle",
+        QuickShapeKind::Ellipse => "Ellipse",
+        QuickShapeKind::Triangle => "Triangle",
+        QuickShapeKind::Rectangle => "Rectangle",
+        QuickShapeKind::Polygon => "Polygon",
+        QuickShapeKind::Star => "Star",
+    }
 }
 
 impl StrokeBuilder {
@@ -264,16 +283,24 @@ impl StrokeBuilder {
             last_tilt: (0.0, 0.0),
             straight_locked: false,
             shape_locked: false,
+            arc_locked: false,
             smart_highlighter: true,
+            snapped_label: None,
             hold_anchor_pos: (0.0, 0.0),
             hold_anchor_ts_us: 0,
             total_travel_pt: 0.0,
+            shape_center: PagePoint::new(0.0, 0.0),
+            shape_anchor_pt: PagePoint::new(0.0, 0.0),
+            shape_base_points: Vec::new(),
             active: None,
         }
     }
 
-    /// Snaps the active stroke into a straight line (open gesture) or canonical shape (closed loop).
+    /// Snaps the active stroke into a straight line (open gesture), smooth arc, or canonical shape (closed loop).
     pub fn lock_straight_line(&mut self) -> bool {
+        if self.straight_locked || self.shape_locked || self.arc_locked {
+            return true;
+        }
         let Some(live) = self.active.as_mut() else {
             return false;
         };
@@ -286,20 +313,40 @@ impl StrokeBuilder {
             .map(|pt| pt.pressure)
             .sum::<f32>()
             / (live.raw_points.len().max(1) as f32);
-        if live.tool != ToolKind::Highlighter
-            && let Some(shape_pts) =
-                crate::smart_stroke::straightener::snap_closed_shape_points(&live.raw_points, p)
-        {
-            live.raw_points = shape_pts;
-            live.predicted_tip = None;
-            self.shape_locked = true;
-            self.straight_locked = false;
-            return true;
-        }
         let end_raw = PagePoint::new(
             self.last_modeler_pos.0 as f32,
             self.last_modeler_pos.1 as f32,
         );
+        if live.tool != ToolKind::Highlighter
+            && let Some((kind, shape_pts)) =
+                crate::smart_stroke::straightener::classify_closed_shape_with_kind(&live.raw_points, p)
+        {
+            self.shape_center = crate::smart_stroke::straightener::shape_centroid(&shape_pts);
+            self.shape_anchor_pt = end_raw;
+            self.shape_base_points = shape_pts.clone();
+            live.raw_points = shape_pts;
+            live.predicted_tip = None;
+            self.shape_locked = true;
+            self.straight_locked = false;
+            self.arc_locked = false;
+            self.snapped_label = Some(shape_kind_label(kind));
+            return true;
+        }
+        if live.tool != ToolKind::Highlighter
+            && let Some(arc_pts) =
+                crate::smart_stroke::straightener::fit_open_arc_points(&live.raw_points, p)
+        {
+            self.shape_center = first.pos();
+            self.shape_anchor_pt = end_raw;
+            self.shape_base_points = arc_pts.clone();
+            live.raw_points = arc_pts;
+            live.predicted_tip = None;
+            self.arc_locked = true;
+            self.shape_locked = false;
+            self.straight_locked = false;
+            self.snapped_label = Some("Arc");
+            return true;
+        }
         if first.pos().distance_to(end_raw) < 10.0 {
             return false;
         }
@@ -315,6 +362,9 @@ impl StrokeBuilder {
         );
         live.predicted_tip = None;
         self.straight_locked = true;
+        self.shape_locked = false;
+        self.arc_locked = false;
+        self.snapped_label = Some("Line");
         true
     }
 
@@ -370,7 +420,7 @@ impl StrokeBuilder {
         } else {
             OneEuroFilter::new(2.6, 0.05)
         };
-        if self.straight_locked || self.shape_locked {
+        if self.straight_locked || self.shape_locked || self.arc_locked {
             // Keep straight line / snapped shape intact without modeler curve distortion.
         } else if self.use_modeler {
             let params = modeler_params_for_smoothing(config.smoothing_strength);
@@ -435,6 +485,9 @@ impl StrokeBuilder {
 
         self.straight_locked = false;
         self.shape_locked = false;
+        self.arc_locked = false;
+        self.snapped_label = None;
+        self.shape_base_points.clear();
         self.hold_anchor_pos = (page_pt.x, page_pt.y);
         self.hold_anchor_ts_us = sample.timestamp_us;
         self.total_travel_pt = 0.0;
@@ -489,7 +542,18 @@ impl StrokeBuilder {
         self.last_tilt = (sample.tilt_x, sample.tilt_y);
 
         let dt_ms = ((sample.timestamp_us.saturating_sub(self.start_ts_us)) / 1000).min(65535) as u16;
-        if self.shape_locked {
+        if self.shape_locked || self.arc_locked {
+            if let Some(live) = self.active.as_mut()
+                && !self.shape_base_points.is_empty()
+            {
+                live.raw_points = crate::smart_stroke::straightener::scale_rotate_shape_points(
+                    &self.shape_base_points,
+                    self.shape_center,
+                    self.shape_anchor_pt,
+                    page_pt,
+                );
+                live.predicted_tip = None;
+            }
             return;
         }
         if self.straight_locked
@@ -512,10 +576,12 @@ impl StrokeBuilder {
         let anchor_dist = ((page_pt.x - self.hold_anchor_pos.0).powi(2)
             + (page_pt.y - self.hold_anchor_pos.1).powi(2))
         .sqrt();
+        let hold_us = u64::from(config.draw_and_hold_ms.clamp(500, 1000)) * 1_000;
         if anchor_dist > 7.5 {
             self.hold_anchor_pos = (page_pt.x, page_pt.y);
             self.hold_anchor_ts_us = sample.timestamp_us;
-        } else if sample.timestamp_us.saturating_sub(self.hold_anchor_ts_us) >= 350_000
+        } else if config.draw_and_hold_enabled
+            && sample.timestamp_us.saturating_sub(self.hold_anchor_ts_us) >= hold_us
             && self.total_travel_pt >= 16.0
             && self.lock_straight_line()
         {
@@ -592,11 +658,77 @@ impl StrokeBuilder {
     }
 
     pub fn finish(&mut self) -> Option<(usize, Stroke)> {
+        self.finish_with_options(false, &[])
+    }
+
+    pub fn finish_with_options(
+        &mut self,
+        auto_fix_on_lift: bool,
+        nearby_endpoints: &[PagePoint],
+    ) -> Option<(usize, Stroke)> {
+        if auto_fix_on_lift
+            && !self.straight_locked
+            && !self.shape_locked
+            && !self.arc_locked
+            && self.total_travel_pt >= 16.0
+        {
+            let should_auto_fix = self.active.as_ref().is_some_and(|live| {
+                if live.tool != ToolKind::Highlighter
+                    && crate::smart_stroke::straightener::classify_closed_shape_with_kind(
+                        &live.raw_points,
+                        0.5,
+                    )
+                    .is_some()
+                {
+                    return true;
+                }
+                let lin = crate::smart_stroke::straightener::analyze_linearity(&live.raw_points);
+                lin.chord_len >= 24.0 && lin.max_dev <= lin.chord_len * 0.10
+            });
+            if should_auto_fix {
+                let _ = self.lock_straight_line();
+            }
+        }
+
+        if self.straight_locked
+            && !nearby_endpoints.is_empty()
+            && let Some(live) = self.active.as_mut()
+            && let (Some(first), Some(last)) =
+                (live.raw_points.first().copied(), live.raw_points.last().copied())
+        {
+            let s = crate::smart_stroke::straightener::snap_to_nearby_endpoints(
+                first.pos(),
+                nearby_endpoints,
+                10.0,
+            );
+            let e = crate::smart_stroke::straightener::snap_to_nearby_endpoints(
+                last.pos(),
+                nearby_endpoints,
+                10.0,
+            );
+            if s.distance_to(e) >= 8.0 && (s != first.pos() || e != last.pos()) {
+                let start_pt = StrokePoint {
+                    x: s.x,
+                    y: s.y,
+                    ..first
+                };
+                let avg_p = live.raw_points.iter().map(|pt| pt.pressure).sum::<f32>()
+                    / (live.raw_points.len().max(1) as f32);
+                live.raw_points = crate::smart_stroke::straightener::build_straight_stroke_points(
+                    start_pt,
+                    e,
+                    avg_p,
+                    last.dt_ms.max(1),
+                    12,
+                );
+            }
+        }
+
         let mut live = self.active.take()?;
         live.predicted_tip = None;
 
-        if self.straight_locked || self.shape_locked {
-            // Keep straight line / snapped shape intact without modeler curve distortion.
+        if self.straight_locked || self.shape_locked || self.arc_locked {
+            // Keep straight line / snapped shape / arc intact without modeler curve distortion.
         } else if self.use_modeler {
             self.modeler_time_s += 0.001;
             let up_input = ModelerInput {
@@ -639,7 +771,7 @@ impl StrokeBuilder {
                 self.smart_highlighter,
                 self.straight_locked,
             )
-        } else if self.use_modeler || self.straight_locked || self.shape_locked {
+        } else if self.use_modeler || self.straight_locked || self.shape_locked || self.arc_locked {
             live.raw_points
         } else {
             catmull_rom_resample(&live.raw_points, 1.2)
@@ -808,5 +940,84 @@ mod tests {
         assert!(builder.active.as_ref().unwrap().predicted_tip.is_none());
         let (_, stroke) = builder.finish().unwrap();
         assert!(stroke.points.len() >= 2);
+    }
+
+    #[test]
+    fn draw_and_hold_respects_500ms_threshold_and_post_snap_shape_scale() {
+        let cfg = PenConfig::default();
+        assert!(cfg.draw_and_hold_enabled);
+        assert_eq!(cfg.draw_and_hold_ms, 500);
+        let mut builder = StrokeBuilder::new(cfg.smoothing_strength);
+        let s0 = PenSample {
+            pos: ScreenPoint { x: 0.0, y: 0.0 },
+            pressure: 0.6,
+            timestamp_us: 10_000,
+            ..Default::default()
+        };
+        builder.begin(
+            0,
+            PagePoint::new(100.0, 100.0),
+            &s0,
+            ToolKind::BallpointPen,
+            ColorRgba::BLACK,
+            2.0,
+            &cfg,
+        );
+        // Draw a closed triangle-like loop with intermediate samples along each edge
+        let verts = [(100.0_f32, 100.0_f32), (180.0, 100.0), (140.0, 180.0), (102.0, 103.0)];
+        let mut ts = 20_000_u64;
+        for seg in verts.windows(2) {
+            for s in 1..=5 {
+                let t = s as f32 / 5.0;
+                ts += 10_000;
+                builder.push(
+                    PagePoint::new(
+                        seg[0].0 + (seg[1].0 - seg[0].0) * t,
+                        seg[0].1 + (seg[1].1 - seg[0].1) * t,
+                    ),
+                    &PenSample {
+                        timestamp_us: ts,
+                        ..s0
+                    },
+                    &cfg,
+                );
+            }
+        }
+        // Hold at 350ms (< 500ms) must NOT lock yet
+        builder.push(
+            PagePoint::new(102.5, 103.5),
+            &PenSample {
+                timestamp_us: ts + 350_000,
+                ..s0
+            },
+            &cfg,
+        );
+        assert!(!builder.shape_locked && !builder.straight_locked);
+
+        // Hold at 510ms (>= 500ms) snaps closed shape
+        builder.push(
+            PagePoint::new(102.5, 103.5),
+            &PenSample {
+                timestamp_us: ts + 510_000,
+                ..s0
+            },
+            &cfg,
+        );
+        assert!(builder.shape_locked);
+        assert_eq!(builder.snapped_label, Some("Triangle"));
+
+        // Post-snap drag scales/rotates the snapped shape without breaking shape_locked
+        let before_pt = builder.active.as_ref().unwrap().raw_points[0];
+        builder.push(
+            PagePoint::new(60.0, 60.0),
+            &PenSample {
+                timestamp_us: ts + 550_000,
+                ..s0
+            },
+            &cfg,
+        );
+        assert!(builder.shape_locked);
+        let after_pt = builder.active.as_ref().unwrap().raw_points[0];
+        assert_ne!((before_pt.x, before_pt.y), (after_pt.x, after_pt.y));
     }
 }
