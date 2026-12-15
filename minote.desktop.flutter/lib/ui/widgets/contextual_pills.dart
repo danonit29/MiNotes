@@ -8,7 +8,14 @@ import 'lucide_icons.dart';
 class _PillShell extends StatelessWidget {
   final MiNoteTokens tokens;
   final Widget child;
-  const _PillShell({required this.tokens, required this.child});
+  final double height;
+  final double horizontalPadding;
+  const _PillShell({
+    required this.tokens,
+    required this.child,
+    this.height = 44,
+    this.horizontalPadding = 8,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -16,11 +23,11 @@ class _PillShell extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        height: height,
+        padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
         decoration: BoxDecoration(
           color: bg,
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(height / 2),
           border: Border.all(color: Colors.white12),
           boxShadow: const [
             BoxShadow(color: Colors.black45, blurRadius: 16, offset: Offset(0, 6)),
@@ -38,12 +45,16 @@ class _PillBtn extends StatelessWidget {
   final Color accent;
   final VoidCallback onTap;
   final Widget child;
+  final double size;
+  final double radius;
   const _PillBtn({
     required this.tooltip,
     required this.active,
     required this.accent,
     required this.onTap,
     required this.child,
+    this.size = 34,
+    this.radius = 14,
   });
 
   @override
@@ -51,15 +62,15 @@ class _PillBtn extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(radius),
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
-          width: 34,
-          height: 34,
+          width: size,
+          height: size,
           decoration: BoxDecoration(
             color: active ? accent.withValues(alpha: 0.28) : Colors.transparent,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(radius),
             border: active ? Border.all(color: accent, width: 1.2) : null,
           ),
           alignment: Alignment.center,
@@ -70,10 +81,10 @@ class _PillBtn extends StatelessWidget {
   }
 }
 
-Widget _pillDivider() => Container(
+Widget _pillDivider({double height = 22, double horizontalMargin = 6}) => Container(
       width: 1,
-      height: 22,
-      margin: const EdgeInsets.symmetric(horizontal: 6),
+      height: height,
+      margin: EdgeInsets.symmetric(horizontal: horizontalMargin),
       color: Colors.white24,
     );
 
@@ -100,6 +111,8 @@ class PenFloatingPill extends StatelessWidget {
 
     return _PillShell(
       tokens: t,
+      height: 52,
+      horizontalPadding: 12,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -114,48 +127,50 @@ class PenFloatingPill extends StatelessWidget {
               tooltip: item.$2,
               active: c.activeTool == item.$1,
               accent: t.accent,
+              size: 40,
+              radius: 16,
               onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': item.$1}),
               child: item.$3 is MiIcon
                   ? LucideIcon(
                       item.$3 as MiIcon,
-                      size: 19,
+                      size: 22,
                       color: c.activeTool == item.$1 ? Colors.white : Colors.white70,
                     )
                   : Icon(
                       item.$3 as IconData,
-                      size: 19,
+                      size: 22,
                       color: c.activeTool == item.$1 ? Colors.white : Colors.white70,
                     ),
             ),
           if (isHighlighter) ...[
-            const SizedBox(width: 2),
+            const SizedBox(width: 4),
             Tooltip(
               message: c.straightHighlighter
                   ? 'Smart Straightening: ON (Straightens near-linear marks, keeps curves)'
                   : 'Smart Straightening: OFF (Freehand)',
               child: InkWell(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(14),
                 onTap: () => c.dispatch({'cmd': 'toggle_straight_highlighter'}),
                 child: Container(
-                  height: 30,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  height: 34,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                   decoration: BoxDecoration(
                     color: c.straightHighlighter
                         ? t.accent.withValues(alpha: 0.28)
                         : Colors.white10,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(14),
                     border: c.straightHighlighter ? Border.all(color: t.accent, width: 1.1) : null,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.horizontal_rule_rounded, size: 16, color: Colors.white),
-                      const SizedBox(width: 3),
+                      const Icon(Icons.horizontal_rule_rounded, size: 18, color: Colors.white),
+                      const SizedBox(width: 4),
                       Text(
                         'Smart',
                         style: TextStyle(
                           color: c.straightHighlighter ? Colors.white : Colors.white70,
-                          fontSize: 11.5,
+                          fontSize: 12.5,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -165,36 +180,38 @@ class PenFloatingPill extends StatelessWidget {
               ),
             ),
           ],
-          _pillDivider(),
+          _pillDivider(height: 26, horizontalMargin: 8),
           for (var i = 0; i < quickWidths.length; i++)
             _PillBtn(
               tooltip: 'Stroke Width ${quickWidths[i]} pt',
               active: (c.strokeWidthPt - quickWidths[i]).abs() < 0.4,
               accent: t.accent,
+              size: 40,
+              radius: 16,
               onTap: () => c.dispatch({'cmd': 'set_stroke_width', 'width': quickWidths[i]}),
               child: Container(
-                width: 18,
-                height: (1.5 + i * 2.0).clamp(1.5, 6.0),
+                width: 21,
+                height: (2.0 + i * 2.2).clamp(2.0, 6.8),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(4),
                 ),
               ),
             ),
-          _pillDivider(),
+          _pillDivider(height: 26, horizontalMargin: 8),
           for (final idx in quickColors)
             Tooltip(
               message: 'Quick Color',
               child: InkWell(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(18),
                 onTap: () => c.dispatch({'cmd': 'select_color', 'index': idx}),
                 child: Container(
-                  width: 32,
-                  height: 32,
+                  width: 38,
+                  height: 38,
                   alignment: Alignment.center,
                   child: Container(
-                    width: 21,
-                    height: 21,
+                    width: 24,
+                    height: 24,
                     decoration: BoxDecoration(
                       color: idx == 0 ? const Color(0xFF161618) : kInkPalette[idx],
                       shape: BoxShape.circle,
@@ -211,8 +228,10 @@ class PenFloatingPill extends StatelessWidget {
             tooltip: 'More Ink Colors',
             active: false,
             accent: t.accent,
+            size: 40,
+            radius: 16,
             onTap: onOpenFullColors,
-            child: const Icon(Icons.add_circle_outline_rounded, size: 20, color: Colors.white70),
+            child: const Icon(Icons.add_circle_outline_rounded, size: 23, color: Colors.white70),
           ),
         ],
       ),
