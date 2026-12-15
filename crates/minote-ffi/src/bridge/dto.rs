@@ -429,6 +429,7 @@ pub(crate) enum EngineCommand {
     InsertShape {
         kind: String,
     },
+    InsertImage,
     SaveAll,
     SaveAllQuiet,
 }

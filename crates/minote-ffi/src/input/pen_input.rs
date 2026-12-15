@@ -588,7 +588,7 @@ impl MiNoteEngineHandle {
                 _ => {}
             },
             ToolKind::ImageTool => {
-                if kind_code == 0 {
+                if kind_code == 2 {
                     let assets_dir = self.workspace.doc_dir(doc_id).join("assets");
                     if let Some(img) =
                         insert_image_dialog_at(&assets_dir, &jp, session, page_idx, page_pt)
@@ -717,7 +717,7 @@ fn recent_stroke_endpoints(page: &minote_engine::Page) -> Vec<minote_core::PageP
         .collect()
 }
 
-fn insert_image_dialog_at(
+pub(crate) fn insert_image_dialog_at(
     assets_dir: &std::path::Path,
     journal_path: &std::path::Path,
     session: &mut crate::OpenDocSession,

@@ -6,6 +6,7 @@ mod shape_draw;
 mod stroke_draw;
 
 pub use image_draw::{probe_image_natural_size, rasterize_image_object_straight_rgba};
+pub(crate) use image_draw::premul_to_straight_rgba;
 pub(crate) use overlay_draw::{
     draw_laser_trail, draw_lasso_polygon, draw_overlay_cursor, draw_ruler, draw_selection_box,
 };

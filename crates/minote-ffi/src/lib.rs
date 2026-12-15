@@ -152,7 +152,7 @@ impl MiNoteEngineHandle {
             sessions: HashMap::new(),
             tab_order: Vec::new(),
             active_doc_id: None,
-            active_tool: ToolKind::FountainPen,
+            active_tool: ToolKind::BallpointPen,
             active_color_index: 1,
             stroke_width_pt: 3.0,
             stroke_builder: StrokeBuilder::new(smoothing),

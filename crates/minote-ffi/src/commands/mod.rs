@@ -226,7 +226,7 @@ impl MiNoteEngineHandle {
                         "laser" => ToolKind::LaserPointer,
                         "text" => ToolKind::TextTool,
                         "image" => ToolKind::ImageTool,
-                        _ => ToolKind::FountainPen,
+                        _ => ToolKind::BallpointPen,
                     };
                 }
                 self.dirty_canvas = true;
@@ -755,6 +755,51 @@ impl MiNoteEngineHandle {
                             Some(&jp),
                         );
                         self.dirty_canvas = true;
+                    }
+                }
+            }
+            EngineCommand::InsertImage => {
+                if let Some(id) = self.active_doc_id {
+                    let assets_dir = self.workspace.doc_dir(id).join("assets");
+                    let jp = self.workspace.journal_path(id);
+                    if let Some(s) = self.sessions.get_mut(&id) {
+                        let center_screen = minote_core::ScreenPoint {
+                            x: s.viewport.viewport_w * 0.5,
+                            y: s.viewport.viewport_h * 0.5,
+                        };
+                        let (page_idx, page_pt) = s
+                            .viewport
+                            .hit_test_page_with_xform(&s.doc.pages, center_screen)
+                            .map(|(idx, pt, _)| (idx, pt))
+                            .unwrap_or_else(|| {
+                                let idx = s
+                                    .viewport
+                                    .current_page
+                                    .min(s.doc.pages.len().saturating_sub(1));
+                                let pt = s
+                                    .doc
+                                    .pages
+                                    .get(idx)
+                                    .map_or(minote_core::PagePoint::new(200.0, 200.0), |p| {
+                                        minote_core::PagePoint::new(p.width_pt * 0.5, p.height_pt * 0.5)
+                                    });
+                                (idx, pt)
+                            });
+                        if let Some(img) = crate::input::pen_input::insert_image_dialog_at(
+                            &assets_dir,
+                            &jp,
+                            s,
+                            page_idx,
+                            page_pt,
+                        ) {
+                            self.lasso.clear();
+                            self.lasso.page_index = Some(page_idx);
+                            self.lasso.selected_images.push(img.id);
+                            self.lasso.selected_bounds = Some(img.rect_pt);
+                            self.active_tool = ToolKind::Lasso;
+                            self.status_message = "Inserted image".to_string();
+                            self.dirty_canvas = true;
+                        }
                     }
                 }
             }

@@ -61,7 +61,7 @@ class MiNoteController extends ChangeNotifier {
   bool activeIsPdf = false;
   bool activeIsTextDoc = false;
   String textDocBody = '';
-  String activeTool = 'fountain';
+  String activeTool = 'ballpoint';
   int activeColorIndex = 1;
   double strokeWidthPt = 3.0;
   bool canUndo = false;
@@ -325,7 +325,7 @@ class MiNoteController extends ChangeNotifier {
     activeIsPdf = s['active_is_pdf'] as bool? ?? false;
     activeIsTextDoc = s['active_is_text_doc'] as bool? ?? false;
     textDocBody = s['text_doc_body'] as String? ?? '';
-    activeTool = s['active_tool'] as String? ?? 'fountain';
+    activeTool = s['active_tool'] as String? ?? 'ballpoint';
     activeColorIndex = (s['active_color_index'] as num?)?.toInt() ?? 1;
     strokeWidthPt = (s['stroke_width_pt'] as num?)?.toDouble() ?? 3.0;
     canUndo = s['can_undo'] as bool? ?? false;

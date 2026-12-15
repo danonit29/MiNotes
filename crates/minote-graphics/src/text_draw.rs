@@ -17,7 +17,9 @@ use skrifa::{
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
 
 use minote_core::ColorRgba;
-use minote_engine::{TextAlign, TextFontFamily, TextRun};
+use minote_engine::{TextAlign, TextFontFamily, TextObject, TextRun};
+
+use crate::draw::premul_to_straight_rgba;
 
 #[derive(Clone, Copy, Debug)]
 pub struct TextRenderStyle<'a> {
@@ -612,6 +614,65 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
     }
 }
 
+/// Rasterizes a `TextObject` (unrotated) to straight RGBA8 pixels for crisp PDF export.
+#[must_use]
+pub fn rasterize_text_object_straight_rgba(
+    text: &TextObject,
+    dpi: f32,
+) -> Option<(u32, u32, [f32; 4], Vec<u8>)> {
+    if text.text.trim().is_empty() && text.bg_color.is_none() && text.border_color.is_none() {
+        return None;
+    }
+    let x0 = text.rect_pt[0].min(text.rect_pt[2]);
+    let y0 = text.rect_pt[1].min(text.rect_pt[3]);
+    let w_pt = (text.rect_pt[2] - text.rect_pt[0]).abs().max(40.0);
+    let h_pt = (text.rect_pt[3] - text.rect_pt[1]).abs().max(24.0);
+
+    let mut scale = (dpi / 72.0).clamp(0.5, 6.0);
+    let mut w_px = (w_pt * scale).round().max(1.0);
+    let mut h_px = (h_pt * scale).round().max(1.0);
+    let max_dim = w_px.max(h_px);
+    if max_dim > 2048.0 {
+        let shrink = 2048.0 / max_dim;
+        scale *= shrink;
+        w_px = (w_px * shrink).round().max(1.0);
+        h_px = (h_px * shrink).round().max(1.0);
+    }
+    let pw = (w_px as u32).clamp(1, 2048);
+    let ph = (h_px as u32).clamp(1, 2048);
+    let mut pm = Pixmap::new(pw, ph)?;
+    let style = TextRenderStyle {
+        font_family: text.font_family,
+        bold: text.bold,
+        italic: text.italic,
+        align: text.align,
+        bg_color: text.bg_color,
+        border_color: text.border_color,
+        bullet_list: text.bullet_list,
+        rotation_rad: 0.0,
+        box_h_px: ph as f32,
+        scale_px_per_pt: scale,
+        use_box_padding: true,
+        spans: &text.spans,
+    };
+    draw_styled_text_block(
+        &mut pm,
+        0.0,
+        0.0,
+        pw as f32,
+        &text.text,
+        text.color,
+        text.font_size_pt * scale,
+        &style,
+    );
+    Some((
+        pw,
+        ph,
+        [x0, y0, x0 + w_pt, y0 + h_pt],
+        premul_to_straight_rgba(pm.data()),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -706,5 +767,21 @@ mod tests {
             );
             assert!(has_ink_pixels(&pm, ColorRgba::WHITE) > 50);
         }
+    }
+
+    #[test]
+    fn rasterizes_text_object_to_straight_rgba_for_pdf() {
+        let tx = TextObject {
+            rect_pt: [20.0, 30.0, 220.0, 90.0],
+            text: "Xin chào tiếng Việt!".into(),
+            color: ColorRgba::CRIMSON,
+            font_size_pt: 16.0,
+            ..Default::default()
+        };
+        let (w, h, rect_pt, rgba) =
+            rasterize_text_object_straight_rgba(&tx, 144.0).expect("rasterized text");
+        assert_eq!(rect_pt, [20.0, 30.0, 220.0, 90.0]);
+        assert_eq!(rgba.len(), (w as usize) * (h as usize) * 4);
+        assert!(rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 128 && px[0] > 160));
     }
 }

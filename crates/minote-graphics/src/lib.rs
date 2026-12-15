@@ -12,3 +12,4 @@ pub use compositor::{
     render_viewport_cover_thumbnail_with_assets,
 };
 pub use draw::{probe_image_natural_size, rasterize_image_object_straight_rgba};
+pub use text_draw::rasterize_text_object_straight_rgba;

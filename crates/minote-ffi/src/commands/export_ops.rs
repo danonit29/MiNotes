@@ -5,7 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use minote_core::{DocId, ToolKind};
 use minote_engine::{PageBackground, ShapeKind, ShapeStrokeStyle, build_stroke_segments};
-use minote_graphics::rasterize_image_object_straight_rgba;
+use minote_graphics::{
+    rasterize_image_object_straight_rgba, rasterize_text_object_straight_rgba,
+};
 use minote_pdf::{
     ExportCapsule, ExportImage, ExportPageOverlay, ExportShape, ExportShapeKind, ExportShapeStyle,
     ExportStroke, LopdfEditor, PdfSource, RenderRequest,
@@ -104,7 +106,7 @@ impl MiNoteEngineHandle {
                         },
                     })
                     .collect();
-                let images = p
+                let mut images: Vec<ExportImage> = p
                     .images
                     .iter()
                     .filter_map(|img| {
@@ -122,6 +124,19 @@ impl MiNoteEngineHandle {
                         })
                     })
                     .collect();
+                for tx in &p.texts {
+                    if let Some((width_px, height_px, rect_pt, rgba8)) =
+                        rasterize_text_object_straight_rgba(tx, 300.0)
+                    {
+                        images.push(ExportImage {
+                            rect_pt,
+                            rotation_rad: tx.rotation_rad,
+                            width_px,
+                            height_px,
+                            rgba8,
+                        });
+                    }
+                }
                 ExportPageOverlay {
                     page_index: i,
                     is_blank_inserted: matches!(p.background, PageBackground::Paper { .. }),

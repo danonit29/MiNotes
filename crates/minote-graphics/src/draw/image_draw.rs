@@ -153,7 +153,7 @@ fn premultiply_rgba_in_place(rgba: &mut [u8]) {
     }
 }
 
-fn premul_to_straight_rgba(premul: &[u8]) -> Vec<u8> {
+pub(crate) fn premul_to_straight_rgba(premul: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(premul.len());
     for px in premul.as_chunks::<4>().0 {
         let a = px[3];

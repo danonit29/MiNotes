@@ -217,7 +217,7 @@ class _EditorScreenState extends State<EditorScreen> {
                                     c.toggleSubBarCollapsed();
                                   } else {
                                     c.setSubBarCollapsed(false);
-                                    c.dispatch({'cmd': 'select_tool', 'tool': 'fountain'});
+                                    c.dispatch({'cmd': 'select_tool', 'tool': 'ballpoint'});
                                   }
                                 },
                               ),
@@ -260,8 +260,8 @@ class _EditorScreenState extends State<EditorScreen> {
                                 size: 38,
                                 iconSize: 22,
                                 active: c.activeTool == 'image',
-                                tooltip: 'Image Tool',
-                                onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'image'}),
+                                tooltip: 'Insert Image / SVG',
+                                onTap: () => c.dispatch({'cmd': 'insert_image'}),
                               ),
                               const SizedBox(width: 4),
                               _ShapesToolButton(
