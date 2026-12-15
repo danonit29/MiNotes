@@ -162,18 +162,7 @@ class _LucidePainter extends CustomPainter {
         canvas.drawPath(p, paint);
 
       case MiIcon.pen:
-      case MiIcon.pencil:
-        final p = Path()
-          ..moveTo(17, 3)
-          ..arcToPoint(const Offset(21, 7), radius: const Radius.circular(2.8))
-          ..lineTo(7.5, 20.5)
-          ..lineTo(2, 22)
-          ..lineTo(3.5, 16.5)
-          ..close();
-        canvas.drawPath(p, paint);
-        canvas.drawLine(const Offset(15, 5), const Offset(19, 9), paint);
-
-      case MiIcon.ballpoint:
+        // Classic fountain pen nib with collar, ink slit, and breather hole.
         final p = Path()
           ..moveTo(12, 19)
           ..lineTo(19, 12)
@@ -190,6 +179,36 @@ class _LucidePainter extends CustomPainter {
         canvas.drawPath(nib, paint);
         canvas.drawLine(const Offset(2, 2), const Offset(9.5, 9.5), paint);
         canvas.drawCircle(const Offset(11, 11), 1.8, paint);
+
+      case MiIcon.ballpoint:
+        // Clickable ballpoint pen with pocket clip, tapered cone, and ball tip.
+        final body = Path()
+          ..moveTo(15.5, 4.5)
+          ..lineTo(19.5, 8.5)
+          ..lineTo(8.5, 19.5)
+          ..lineTo(3.0, 21.0)
+          ..lineTo(4.5, 15.5)
+          ..close();
+        canvas.drawPath(body, paint);
+        // Clicker cap & pocket clip
+        canvas.drawLine(const Offset(17.5, 6.5), const Offset(20.0, 4.0), paint);
+        canvas.drawLine(const Offset(14.5, 5.5), const Offset(10.5, 9.5), paint);
+        // Conical tip collar & ball dot
+        canvas.drawLine(const Offset(4.8, 15.8), const Offset(8.2, 19.2), paint);
+        canvas.drawCircle(const Offset(2.8, 21.2), 0.7, paint);
+
+      case MiIcon.pencil:
+        // Wooden pencil with flat eraser cap and sharpened graphite cone.
+        final p = Path()
+          ..moveTo(17, 3)
+          ..arcToPoint(const Offset(21, 7), radius: const Radius.circular(2.8))
+          ..lineTo(7.5, 20.5)
+          ..lineTo(2, 22)
+          ..lineTo(3.5, 16.5)
+          ..close();
+        canvas.drawPath(p, paint);
+        canvas.drawLine(const Offset(15, 5), const Offset(19, 9), paint);
+        canvas.drawLine(const Offset(4.2, 16.0), const Offset(8.0, 19.8), paint);
 
       case MiIcon.highlighter:
         final p = Path()

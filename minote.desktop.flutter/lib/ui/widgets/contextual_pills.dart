@@ -104,8 +104,8 @@ class PenFloatingPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final item in const [
-            ('fountain', 'Fountain Pen', MiIcon.pen),
             ('ballpoint', 'Ballpoint Pen', MiIcon.ballpoint),
+            ('fountain', 'Fountain Pen', MiIcon.pen),
             ('pencil', 'Pencil', MiIcon.pencil),
             ('brush', 'Brush Pen', Icons.brush_rounded),
             ('highlighter', 'Highlighter', MiIcon.highlighter),

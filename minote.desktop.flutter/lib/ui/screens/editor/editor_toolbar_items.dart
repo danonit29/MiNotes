@@ -29,11 +29,11 @@ class _PrimaryPenButtonState extends State<_PrimaryPenButton> {
     final icon = switch (activeTool) {
       'ballpoint' => MiIcon.ballpoint,
       'pencil' => MiIcon.pencil,
-      'brush' => MiIcon.ballpoint,
       'highlighter' => MiIcon.highlighter,
       _ => MiIcon.pen,
     };
     final hoverBg = t.isDark ? t.accent.withValues(alpha: 0.22) : t.accent.withValues(alpha: 0.14);
+    final iconColor = isPen ? Colors.white : (_hovered ? t.accent : t.textPrimary);
     return Tooltip(
       message: 'Pen & Highlighter (Click again to toggle sub-bar)',
       child: MouseRegion(
@@ -52,11 +52,9 @@ class _PrimaryPenButtonState extends State<_PrimaryPenButton> {
               border: isPen ? Border.all(color: t.accent) : null,
             ),
             alignment: Alignment.center,
-            child: LucideIcon(
-              icon,
-              size: 22,
-              color: isPen ? Colors.white : (_hovered ? t.accent : t.textPrimary),
-            ),
+            child: activeTool == 'brush'
+                ? Icon(Icons.brush_rounded, size: 22, color: iconColor)
+                : LucideIcon(icon, size: 22, color: iconColor),
           ),
         ),
       ),
