@@ -17,6 +17,7 @@ struct InkVertexOutput {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) color: vec4<f32>,
     @location(1) edge_dist: f32,
+    @location(2) side_deriv: f32,
 };
 
 @vertex
@@ -25,12 +26,14 @@ fn vs_main(in: InkVertexInput) -> InkVertexOutput {
     out.clip_pos = u_view.view_proj * vec4<f32>(in.position, 0.0, 1.0);
     out.color = in.color;
     out.edge_dist = in.normal_dist.x;
+    out.side_deriv = in.normal_dist.y;
     return out;
 }
 
 @fragment
 fn fs_main(in: InkVertexOutput) -> @location(0) vec4<f32> {
-    let aa = fwidth(in.edge_dist);
+    let deriv_aa = in.side_deriv / max(u_view.dpi_scale, 1.0);
+    let aa = max(fwidth(in.edge_dist), deriv_aa);
     let alpha_mask = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, abs(in.edge_dist));
     return vec4<f32>(in.color.rgb * in.color.a * alpha_mask, in.color.a * alpha_mask);
 }

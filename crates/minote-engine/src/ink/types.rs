@@ -78,6 +78,8 @@ pub struct LiveStrokeState {
     pub color: ColorRgba,
     pub base_width_pt: f32,
     pub raw_points: Vec<StrokePoint>,
+    pub stable_count: usize,
+    pub predicted_points: Vec<StrokePoint>,
     pub predicted_tip: Option<StrokePoint>,
 }
 

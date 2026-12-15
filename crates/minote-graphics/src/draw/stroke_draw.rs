@@ -7,8 +7,11 @@ use tiny_skia::{
     Rect, Stroke as SkiaStroke, Transform,
 };
 
-use minote_core::{PageTransform, StrokeId, ToolKind};
-use minote_engine::{LiveStrokeState, Stroke, build_stroke_segments};
+use minote_core::{PagePoint, PageTransform, StrokeId, ToolKind};
+use minote_engine::{
+    LiveStrokeState, Stroke, build_chisel_highlighter_contour, build_stroke_contour,
+    build_stroke_segments, prediction_fade_opacity, width_for_point,
+};
 
 fn build_smooth_polyline_path(
     stroke: &Stroke,
@@ -39,6 +42,36 @@ fn build_smooth_polyline_path(
         pb.line_to(prev_x, prev_y);
     }
     pb.finish()
+}
+
+fn contour_to_screen_path(
+    polygon: &[PagePoint],
+    xf: &PageTransform,
+    offset_x: f32,
+    offset_y: f32,
+) -> Option<Path> {
+    if polygon.len() < 3 {
+        return None;
+    }
+    let mut pb = PathBuilder::new();
+    let s0 = xf.page_to_screen(polygon[0]);
+    pb.move_to(s0.x - offset_x, s0.y - offset_y);
+    for &pt in polygon.iter().skip(1) {
+        let sp = xf.page_to_screen(pt);
+        pb.line_to(sp.x - offset_x, sp.y - offset_y);
+    }
+    pb.close();
+    pb.finish()
+}
+
+fn build_chisel_highlighter_path(
+    stroke: &Stroke,
+    xf: &PageTransform,
+    offset_x: f32,
+    offset_y: f32,
+) -> Option<Path> {
+    let contour = build_chisel_highlighter_contour(stroke);
+    contour_to_screen_path(&contour.polygon, xf, offset_x, offset_y)
 }
 
 fn draw_highlighter_selection_glow(pixmap: &mut Pixmap, stroke: &Stroke, xf: &PageTransform) {
@@ -127,14 +160,8 @@ fn draw_highlighters_non_accumulating(
             if selected_strokes.contains(&st.id) {
                 draw_highlighter_selection_glow(pixmap, st, xf);
             }
-            if let Some(path) = build_smooth_polyline_path(st, xf, x0 as f32, y0 as f32) {
-                let sk = SkiaStroke {
-                    width: (st.base_width_pt * 4.2 * xf.scale).max(1.0),
-                    line_cap: LineCap::Butt,
-                    line_join: LineJoin::Round,
-                    ..Default::default()
-                };
-                layer_pm.stroke_path(&path, &opaque_paint, &sk, Transform::identity(), None);
+            if let Some(path) = build_chisel_highlighter_path(st, xf, x0 as f32, y0 as f32) {
+                layer_pm.fill_path(&path, &opaque_paint, FillRule::Winding, Transform::identity(), None);
             }
         }
 
@@ -291,7 +318,14 @@ pub(crate) fn draw_vector_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &Page
         }
     }
 
-    if stroke.tool == ToolKind::BallpointPen || stroke.tool == ToolKind::Highlighter {
+    if stroke.tool == ToolKind::Highlighter {
+        if let Some(path) = build_chisel_highlighter_path(stroke, xf, 0.0, 0.0) {
+            pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        }
+        return;
+    }
+
+    if stroke.tool == ToolKind::BallpointPen {
         let mut pb = PathBuilder::new();
         let s0 = xf.page_to_screen(stroke.points[0].pos());
         pb.move_to(s0.x, s0.y);
@@ -310,18 +344,9 @@ pub(crate) fn draw_vector_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &Page
             pb.line_to(prev.x, prev.y);
         }
         if let Some(path) = pb.finish() {
-            let width_mult = if stroke.tool == ToolKind::Highlighter {
-                4.2
-            } else {
-                1.0
-            };
             let st = SkiaStroke {
-                width: (stroke.base_width_pt * width_mult * xf.scale).max(1.0),
-                line_cap: if stroke.tool == ToolKind::Highlighter {
-                    LineCap::Butt
-                } else {
-                    LineCap::Round
-                },
+                width: (stroke.base_width_pt * xf.scale).max(1.0),
+                line_cap: LineCap::Round,
                 line_join: LineJoin::Round,
                 ..Default::default()
             };
@@ -332,6 +357,16 @@ pub(crate) fn draw_vector_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &Page
 
     if stroke.tool == ToolKind::Pencil {
         draw_pencil_textured_stroke(pixmap, stroke, xf);
+        return;
+    }
+
+    // Translucent FountainPen / BrushPen strokes render as a single non-overlapping extruded contour
+    // so capsule joints never double-darken (`brush_tip_extruder` parity).
+    if stroke.color.a < 255 {
+        let contour = build_stroke_contour(stroke);
+        if let Some(path) = contour_to_screen_path(&contour.polygon, xf, 0.0, 0.0) {
+            pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        }
         return;
     }
 
@@ -400,19 +435,66 @@ pub(crate) fn draw_vector_stroke(pixmap: &mut Pixmap, stroke: &Stroke, xf: &Page
     }
 }
 
-pub(crate) fn draw_live_stroke(pixmap: &mut Pixmap, live: &LiveStrokeState, xf: &PageTransform) {
-    let mut pts = live.raw_points.clone();
-    if let Some(pred) = live.predicted_tip {
-        pts.push(pred);
+fn draw_predicted_tail(pixmap: &mut Pixmap, live: &LiveStrokeState, xf: &PageTransform) {
+    let Some(anchor) = live.raw_points.last().copied() else {
+        return;
+    };
+    let tail: Vec<_> = if !live.predicted_points.is_empty() {
+        live.predicted_points.clone()
+    } else if let Some(tip) = live.predicted_tip {
+        vec![tip]
+    } else {
+        return;
+    };
+
+    let base_alpha = if live.tool == ToolKind::Highlighter {
+        f32::from(live.color.a.min(92))
+    } else {
+        f32::from(live.color.a)
+    };
+    let mut prev = anchor;
+    for pt in tail {
+        let dt_s = (f32::from(pt.dt_ms.saturating_sub(anchor.dt_ms)) / 1000.0).max(0.0);
+        let dist_pt = (pt.x - anchor.x).hypot(pt.y - anchor.y);
+        let fade = prediction_fade_opacity(dt_s, dist_pt, live.base_width_pt);
+        let alpha = (base_alpha * fade).round().clamp(16.0, 255.0) as u8;
+
+        let mut paint = Paint::default();
+        paint.set_color(Color::from_rgba8(live.color.r, live.color.g, live.color.b, alpha));
+        paint.anti_alias = true;
+        if live.tool == ToolKind::Highlighter {
+            paint.blend_mode = BlendMode::Multiply;
+        }
+
+        let s0 = xf.page_to_screen(prev.pos());
+        let s1 = xf.page_to_screen(pt.pos());
+        let w_px = (width_for_point(live.tool, live.base_width_pt, &pt, Some(&prev)) * xf.scale).max(1.0);
+        let mut pb = PathBuilder::new();
+        pb.move_to(s0.x, s0.y);
+        pb.line_to(s1.x, s1.y);
+        if let Some(path) = pb.finish() {
+            let st = SkiaStroke {
+                width: w_px,
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                ..Default::default()
+            };
+            pixmap.stroke_path(&path, &paint, &st, Transform::identity(), None);
+        }
+        prev = pt;
     }
+}
+
+pub(crate) fn draw_live_stroke(pixmap: &mut Pixmap, live: &LiveStrokeState, xf: &PageTransform) {
     let temp = Stroke::new(
         minote_core::StrokeId::new(),
         live.tool,
         live.color,
         live.base_width_pt,
-        pts,
+        live.raw_points.clone(),
     );
     draw_vector_stroke(pixmap, &temp, xf, false);
+    draw_predicted_tail(pixmap, live, xf);
 }
 
 #[cfg(test)]

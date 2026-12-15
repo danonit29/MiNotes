@@ -10,14 +10,18 @@ pub mod smart_stroke;
 pub mod viewport;
 
 pub use brush::{
-    StrokeContour, StrokeSegment, TaperProfile, build_stroke_contour, build_stroke_segments, width_for_point,
+    BrushTipSpec, StrokeAaMesh, StrokeAaVertex, StrokeContour, StrokeSegment, TaperProfile,
+    build_chisel_highlighter_contour, build_stroke_aa_mesh, build_stroke_contour,
+    build_stroke_segments, compute_stroke_radii, width_for_point,
 };
 pub use document::{
     DocumentKind, ImageObject, NoteDocument, Page, PageBackground, ShapeKind, ShapeObject,
     ShapeStrokeStyle, TapeObject, TextAlign, TextFontFamily, TextObject, TextRun,
 };
 pub use ink::{
-    LaserTrailPoint, LiveStrokeState, OneEuroFilter, Stroke, StrokeBuilder, StrokePoint, catmull_rom_resample,
+    LaserTrailPoint, LiveStrokeState, MAX_UPSAMPLE_DIVISIONS, ModeledStrokePoint, OneEuroFilter,
+    RawStrokeSample, SlidingWindowConfig, SlidingWindowModeler, Stroke, StrokeBuilder, StrokePoint,
+    catmull_rom_resample, prediction_fade_opacity,
 };
 pub use ink_stroke_modeler_rs;
 pub use library::{DocumentSummary, FolderItem, LibraryFilter};

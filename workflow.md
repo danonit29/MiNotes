@@ -71,11 +71,15 @@ J:\MiNotes\
 │   │   └── src/
 │   │       ├── lib.rs
 │   │       ├── ink/
-│   │       │   ├── mod.rs                      # Re-export public types, smoothing & StrokeBuilder
+│   │       │   ├── mod.rs                      # Re-export public types, sliding window, smoothing & StrokeBuilder
 │   │       │   ├── types.rs                    # StrokePoint, Stroke, LiveStrokeState, LaserTrailPoint
+│   │       │   ├── sliding_window.rs           # SlidingWindowModeler & prediction_fade_opacity() (Google Ink port)
 │   │       │   ├── smoothing.rs                # OneEuroFilter & catmull_rom_resample()
-│   │       │   └── builder.rs                  # StrokeBuilder (Spring Modeler / OneEuro + Draw-and-Hold)
-│   │       ├── brush.rs                        # width_for_point() & build_stroke_contour() (ribbon biến thiên độ dày)
+│   │       │   └── builder.rs                  # StrokeBuilder (SlidingWindowModeler / OneEuro + Draw-and-Hold)
+│   │       ├── brush/
+│   │       │   ├── mod.rs                      # Re-export public brush & extruder APIs
+│   │       │   ├── behaviors.rs                # BrushTipSpec, compute_stroke_radii(), width_for_point(), TaperProfile
+│   │       │   └── extruder.rs                 # build_stroke_contour(), chisel highlighter, self-intersection clamp & AA mesh
 │   │       ├── smart_shape.rs                  # recognize_smart_shape() nhận diện Line, Rectangle, Ellipse, Triangle
 │   │       ├── selection.rs                    # StrokeSpatialIndex (rstar R-Tree), LassoState, erase_partial_stroke(), translate/scale_rotate/recolor, RulerState
 │   │       ├── document.rs                     # DocumentKind (6 loại), PageBackground (Paper | PdfPage), NoteDocument, Page, TapeObject, create_sample_calculus_notebook()

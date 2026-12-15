@@ -1,36 +1,20 @@
-use ink_stroke_modeler_rs::{
-    ModelerInput, ModelerInputEventType, ModelerParams, ModelerResult, StrokeModeler,
-};
-
 use minote_core::{ColorRgba, PagePoint, PenConfig, PenSample, PointerKind, StrokeId, ToolKind};
 
+use super::sliding_window::{RawStrokeSample, SlidingWindowConfig, SlidingWindowModeler};
 use super::smoothing::{OneEuroFilter, catmull_rom_resample};
 use super::types::{LiveStrokeState, Stroke, StrokePoint};
 
-const MODELER_MIN_OUTPUT_RATE_HZ: f64 = 120.0;
-const MODELER_MAX_OUTPUTS_PER_CALL: usize = 200;
-
-/// Builds `ModelerParams` calibrated closely to RNote (`ModelerParams::suggested()`),
-/// eliminating excessive wobble-floor lag while keeping smooth curves.
-#[must_use]
-fn modeler_params_for_smoothing(smoothing_strength: f32) -> ModelerParams {
+fn sliding_config_for_smoothing(smoothing_strength: f32) -> SlidingWindowConfig {
     let s = f64::from(smoothing_strength.clamp(0.0, 1.0));
-    ModelerParams {
-        wobble_smoother_timeout: 0.02 + s * 0.025,
-        wobble_smoother_speed_floor: 1.31,
-        wobble_smoother_speed_ceiling: 1.44 + s * 1.2,
-        position_modeler_spring_mass_constant: (11.0 / 32400.0) * (1.4 - s * 0.45),
-        position_modeler_drag_constant: 72.0,
-        sampling_min_output_rate: MODELER_MIN_OUTPUT_RATE_HZ,
-        sampling_end_of_stroke_stopping_distance: 0.01,
-        sampling_end_of_stroke_max_iterations: 20,
-        sampling_max_outputs_per_call: MODELER_MAX_OUTPUTS_PER_CALL,
-        stylus_state_modeler_max_input_samples: 20,
+    SlidingWindowConfig {
+        window_size_s: 0.004 + 0.016 * s,
+        upsampling_period_s: 1.0 / 180.0,
+        position_epsilon: 0.06,
     }
 }
 
 pub struct StrokeBuilder {
-    modeler: StrokeModeler,
+    sliding_modeler: SlidingWindowModeler,
     one_euro: OneEuroFilter,
     use_modeler: bool,
     filter_low_latency: bool,
@@ -72,12 +56,11 @@ fn shape_kind_label(kind: crate::smart_stroke::shape_classifier::QuickShapeKind)
 impl StrokeBuilder {
     #[must_use]
     pub fn new(smoothing_strength: f32) -> Self {
-        let params = modeler_params_for_smoothing(smoothing_strength);
-        let modeler = StrokeModeler::new(params).unwrap_or_default();
+        let sw_cfg = sliding_config_for_smoothing(smoothing_strength);
         Self {
-            modeler,
+            sliding_modeler: SlidingWindowModeler::new(sw_cfg),
             one_euro: OneEuroFilter::new(3.2, 0.08),
-            use_modeler: smoothing_strength > 0.72,
+            use_modeler: smoothing_strength > 0.38,
             filter_low_latency: smoothing_strength > 0.08,
             start_ts_us: 0,
             last_ts_us: 0,
@@ -123,6 +106,8 @@ impl StrokeBuilder {
             self.shape_anchor_pt = end_raw;
             self.shape_base_points = shape_pts.clone();
             live.raw_points = shape_pts;
+            live.stable_count = live.raw_points.len();
+            live.predicted_points.clear();
             live.predicted_tip = None;
             self.shape_locked = true;
             self.straight_locked = false;
@@ -137,6 +122,8 @@ impl StrokeBuilder {
             self.shape_anchor_pt = end_raw;
             self.shape_base_points = arc_pts.clone();
             live.raw_points = arc_pts;
+            live.stable_count = live.raw_points.len();
+            live.predicted_points.clear();
             live.predicted_tip = None;
             self.arc_locked = true;
             self.shape_locked = false;
@@ -156,46 +143,14 @@ impl StrokeBuilder {
             end_dt,
             12,
         );
+        live.stable_count = live.raw_points.len();
+        live.predicted_points.clear();
         live.predicted_tip = None;
         self.straight_locked = true;
         self.shape_locked = false;
         self.arc_locked = false;
         self.snapped_label = Some("Line");
         true
-    }
-
-    fn result_to_stroke_point(&self, res: &ModelerResult, fallback_dt_ms: u16) -> StrokePoint {
-        let dt_ms = ((res.time * 1000.0).round().clamp(0.0, 65535.0) as u16).max(fallback_dt_ms);
-        StrokePoint {
-            x: res.pos.0 as f32,
-            y: res.pos.1 as f32,
-            pressure: (res.pressure as f32).clamp(0.01, 1.0),
-            tilt_x: self.last_tilt.0,
-            tilt_y: self.last_tilt.1,
-            dt_ms,
-        }
-    }
-
-    fn append_modeler_results(
-        &self,
-        live: &mut LiveStrokeState,
-        results: &[ModelerResult],
-        fallback_dt_ms: u16,
-    ) {
-        for (idx, res) in results.iter().enumerate() {
-            let pt = self.result_to_stroke_point(res, fallback_dt_ms);
-            let is_last = idx + 1 == results.len();
-            if let Some(last) = live.raw_points.last() {
-                let d2 = (pt.x - last.x).powi(2) + (pt.y - last.y).powi(2);
-                if d2 < 0.02 && !is_last {
-                    continue;
-                }
-                if d2 < 0.0025 {
-                    continue;
-                }
-            }
-            live.raw_points.push(pt);
-        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -209,33 +164,32 @@ impl StrokeBuilder {
         base_width_pt: f32,
         config: &PenConfig,
     ) {
-        self.use_modeler = config.smoothing_strength > 0.72;
+        self.use_modeler = config.smoothing_strength > 0.38;
         self.filter_low_latency = config.smoothing_strength > 0.08;
         self.one_euro = if config.smoothing_strength <= 0.38 {
             OneEuroFilter::new(4.5, 0.12)
         } else {
             OneEuroFilter::new(2.6, 0.05)
         };
-        if self.straight_locked || self.shape_locked || self.arc_locked {
-            // Keep straight line / snapped shape intact without modeler curve distortion.
-        } else if self.use_modeler {
-            let params = modeler_params_for_smoothing(config.smoothing_strength);
-            if self.modeler.reset_w_params(params).is_err() {
-                self.modeler.reset();
-            }
-        } else {
-            self.modeler.reset();
-        }
+        let sw_cfg = sliding_config_for_smoothing(config.smoothing_strength);
+        self.sliding_modeler.reset(sw_cfg);
         self.start_ts_us = sample.timestamp_us;
         self.last_ts_us = sample.timestamp_us;
         self.modeler_time_s = 0.0;
         let pos = (f64::from(page_pt.x), f64::from(page_pt.y));
-        let raw_p = if sample.kind == PointerKind::Mouse {
-            self.sim_pressure = 0.35;
-            0.35_f32
-        } else {
-            self.sim_pressure = f64::from(sample.pressure);
-            sample.pressure
+        let raw_p = match sample.kind {
+            PointerKind::Mouse => {
+                self.sim_pressure = 0.35;
+                0.35_f32
+            }
+            PointerKind::Touch => {
+                self.sim_pressure = 0.5;
+                0.5_f32
+            }
+            PointerKind::Pen => {
+                self.sim_pressure = f64::from(sample.pressure);
+                sample.pressure
+            }
         };
         let pressure = f64::from(config.curve.evaluate(raw_p).clamp(0.01, 1.0));
         self.last_modeler_pos = pos;
@@ -243,25 +197,27 @@ impl StrokeBuilder {
         self.last_tilt = (sample.tilt_x, sample.tilt_y);
 
         let initial_points = if self.use_modeler {
-            let down_input = ModelerInput {
-                event_type: ModelerInputEventType::Down,
-                pos,
-                time: 0.0,
-                pressure,
+            let raw_sample = RawStrokeSample {
+                x: page_pt.x,
+                y: page_pt.y,
+                pressure: pressure as f32,
+                tilt_x: sample.tilt_x,
+                tilt_y: sample.tilt_y,
+                elapsed_s: 0.0,
             };
-            match self.modeler.update(down_input) {
-                Ok(results) if !results.is_empty() => results
-                    .iter()
-                    .map(|r| self.result_to_stroke_point(r, 0))
-                    .collect(),
-                _ => vec![StrokePoint {
+            self.sliding_modeler.extend(&[raw_sample], &[]);
+            let pts = self.sliding_modeler.real_points();
+            if pts.is_empty() {
+                vec![StrokePoint {
                     x: page_pt.x,
                     y: page_pt.y,
                     pressure: pressure as f32,
                     tilt_x: sample.tilt_x,
                     tilt_y: sample.tilt_y,
                     dt_ms: 0,
-                }],
+                }]
+            } else {
+                pts
             }
         } else {
             let (fx, fy) = if self.filter_low_latency {
@@ -293,6 +249,8 @@ impl StrokeBuilder {
             color,
             base_width_pt,
             raw_points: initial_points,
+            stable_count: 0,
+            predicted_points: Vec::new(),
             predicted_tip: None,
         });
     }
@@ -303,21 +261,19 @@ impl StrokeBuilder {
         }
         let pos = (f64::from(page_pt.x), f64::from(page_pt.y));
         let raw_dt_s = (sample.timestamp_us.saturating_sub(self.last_ts_us) as f64) / 1_000_000.0;
+        let step_dt_s = raw_dt_s.clamp(0.0001, 0.5);
 
-        // Clamp step delta so long pauses never trigger `TooFarApart`, while enforcing strictly
-        // monotonic time so `NegativeTimeDelta` / `Duplicate` never occur.
-        let max_dt_s = (MODELER_MAX_OUTPUTS_PER_CALL as f64 - 2.0) / MODELER_MIN_OUTPUT_RATE_HZ;
-        let step_dt_s = raw_dt_s.clamp(0.0001, max_dt_s);
-
-        let raw_p = if sample.kind == PointerKind::Mouse {
-            let dx = pos.0 - self.last_modeler_pos.0;
-            let dy = pos.1 - self.last_modeler_pos.1;
-            let speed = (dx * dx + dy * dy).sqrt() / step_dt_s.max(0.001);
-            let target = (1.0 - (speed / 900.0).clamp(0.0, 1.0)) * 0.75 + 0.15;
-            self.sim_pressure += (target - self.sim_pressure) * 0.25;
-            self.sim_pressure as f32
-        } else {
-            sample.pressure
+        let raw_p = match sample.kind {
+            PointerKind::Mouse => {
+                let dx = pos.0 - self.last_modeler_pos.0;
+                let dy = pos.1 - self.last_modeler_pos.1;
+                let speed = (dx * dx + dy * dy).sqrt() / step_dt_s.max(0.001);
+                let target = (1.0 - (speed / 900.0).clamp(0.0, 1.0)) * 0.75 + 0.15;
+                self.sim_pressure += (target - self.sim_pressure) * 0.25;
+                self.sim_pressure as f32
+            }
+            PointerKind::Touch => 0.5_f32,
+            PointerKind::Pen => sample.pressure,
         };
         let pressure = f64::from(config.curve.evaluate(raw_p).clamp(0.01, 1.0));
 
@@ -348,6 +304,8 @@ impl StrokeBuilder {
                     self.shape_anchor_pt,
                     page_pt,
                 );
+                live.stable_count = live.raw_points.len();
+                live.predicted_points.clear();
                 live.predicted_tip = None;
             }
             return;
@@ -366,6 +324,8 @@ impl StrokeBuilder {
                 dt_ms.max(1),
                 12,
             );
+            live.stable_count = live.raw_points.len();
+            live.predicted_points.clear();
             live.predicted_tip = None;
             return;
         }
@@ -405,52 +365,41 @@ impl StrokeBuilder {
             if should_push {
                 live.raw_points.push(pt);
             }
+            live.stable_count = live.raw_points.len();
+            live.predicted_points.clear();
             live.predicted_tip = None;
             self.active = Some(live);
             return;
         }
 
-        let move_input = ModelerInput {
-            event_type: ModelerInputEventType::Move,
-            pos,
-            time: self.modeler_time_s,
-            pressure,
+        let raw_sample = RawStrokeSample {
+            x: page_pt.x,
+            y: page_pt.y,
+            pressure: pressure as f32,
+            tilt_x: sample.tilt_x,
+            tilt_y: sample.tilt_y,
+            elapsed_s: self.modeler_time_s,
         };
-
-        let update_res = self.modeler.update(move_input);
-        let predicted = if config.stroke_prediction {
-            self.modeler
-                .predict()
-                .ok()
-                .and_then(|preds| preds.last().map(|r| self.result_to_stroke_point(r, dt_ms)))
-        } else {
-            None
-        };
-
-        let mut live = self.active.take().unwrap();
-        match update_res {
-            Ok(results) if !results.is_empty() => {
-                self.append_modeler_results(&mut live, &results, dt_ms);
-            }
-            _ => {
-                let fallback = StrokePoint {
-                    x: page_pt.x,
-                    y: page_pt.y,
-                    pressure: pressure as f32,
-                    tilt_x: sample.tilt_x,
-                    tilt_y: sample.tilt_y,
-                    dt_ms,
-                };
-                let should_push = live
-                    .raw_points
-                    .last()
-                    .is_none_or(|last| (fallback.x - last.x).powi(2) + (fallback.y - last.y).powi(2) >= 0.05);
-                if should_push {
-                    live.raw_points.push(fallback);
-                }
+        self.sliding_modeler.extend(&[raw_sample], &[]);
+        if config.stroke_prediction {
+            let preds = self.sliding_modeler.predict_samples(0.018, 3);
+            if !preds.is_empty() {
+                self.sliding_modeler.extend(&[], &preds);
             }
         }
-        live.predicted_tip = predicted;
+
+        let mut live = self.active.take().unwrap();
+        let real_pts = self.sliding_modeler.real_points();
+        if !real_pts.is_empty() {
+            live.raw_points = real_pts;
+        }
+        live.stable_count = self.sliding_modeler.stable_count();
+        live.predicted_points = if config.stroke_prediction {
+            self.sliding_modeler.predicted_points()
+        } else {
+            Vec::new()
+        };
+        live.predicted_tip = live.predicted_points.last().copied();
         self.active = Some(live);
     }
 
@@ -523,22 +472,16 @@ impl StrokeBuilder {
 
         let mut live = self.active.take()?;
         live.predicted_tip = None;
+        live.predicted_points.clear();
 
         if self.straight_locked || self.shape_locked || self.arc_locked {
             // Keep straight line / snapped shape / arc intact without modeler curve distortion.
         } else if self.use_modeler {
-            self.modeler_time_s += 0.001;
-            let up_input = ModelerInput {
-                event_type: ModelerInputEventType::Up,
-                pos: self.last_modeler_pos,
-                time: self.modeler_time_s,
-                pressure: self.last_modeler_pressure,
-            };
-            let fallback_dt_ms = live.raw_points.last().map_or(0, |p| p.dt_ms);
-            if let Ok(results) = self.modeler.update(up_input) {
-                self.append_modeler_results(&mut live, &results, fallback_dt_ms);
+            self.sliding_modeler.extend(&[], &[]);
+            let finalized = self.sliding_modeler.real_points();
+            if !finalized.is_empty() {
+                live.raw_points = finalized;
             }
-            self.modeler.reset();
         } else if let Some(last) = live.raw_points.last().copied() {
             let ex = self.last_modeler_pos.0 as f32;
             let ey = self.last_modeler_pos.1 as f32;
