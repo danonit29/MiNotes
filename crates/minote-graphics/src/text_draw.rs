@@ -1,9 +1,18 @@
-use std::sync::OnceLock;
+//! Rich cross-platform text shaping & glyph rendering powered by `parley` + `fontique` + `skrifa`.
 
+use std::cell::RefCell;
+use std::ops::Range;
+use std::sync::{Mutex, OnceLock};
+
+use parley::{
+    Alignment, AlignmentOptions, FontContext, FontFamily, FontStyle, FontWeight, GlyphRun,
+    Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
+};
 use skrifa::{
-    FontRef, MetadataProvider,
-    instance::{LocationRef, Size},
+    GlyphId, MetadataProvider,
+    instance::{LocationRef, NormalizedCoord, Size},
     outline::{DrawSettings, OutlinePen},
+    raw::FontRef,
 };
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
 
@@ -45,69 +54,62 @@ impl Default for TextRenderStyle<'_> {
     }
 }
 
-struct FontStore {
-    handwriting: Option<Vec<u8>>,
-    handwriting_bold: Option<Vec<u8>>,
-    sans: Option<Vec<u8>>,
-    sans_bold: Option<Vec<u8>>,
-    sans_italic: Option<Vec<u8>>,
-    sans_bold_italic: Option<Vec<u8>>,
-    serif: Option<Vec<u8>>,
-    serif_bold: Option<Vec<u8>>,
-    serif_italic: Option<Vec<u8>>,
-    mono: Option<Vec<u8>>,
-    mono_bold: Option<Vec<u8>>,
-    mono_italic: Option<Vec<u8>>,
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ColorBrush {
+    color: Color,
 }
 
-static FONTS: OnceLock<FontStore> = OnceLock::new();
-
-fn read_win_font(name: &str) -> Option<Vec<u8>> {
-    std::fs::read(format!(r"C:\Windows\Fonts\{name}")).ok()
+impl Default for ColorBrush {
+    fn default() -> Self {
+        Self { color: Color::BLACK }
+    }
 }
 
-fn font_store() -> &'static FontStore {
-    FONTS.get_or_init(|| FontStore {
-        handwriting: read_win_font("segoepr.ttf").or_else(|| read_win_font("segoeui.ttf")),
-        handwriting_bold: read_win_font("segoeprb.ttf"),
-        sans: read_win_font("segoeui.ttf"),
-        sans_bold: read_win_font("segoeuib.ttf"),
-        sans_italic: read_win_font("segoeuii.ttf"),
-        sans_bold_italic: read_win_font("segoeuiz.ttf"),
-        serif: read_win_font("georgia.ttf").or_else(|| read_win_font("times.ttf")),
-        serif_bold: read_win_font("georgiab.ttf").or_else(|| read_win_font("timesbd.ttf")),
-        serif_italic: read_win_font("georgiai.ttf").or_else(|| read_win_font("timesi.ttf")),
-        mono: read_win_font("consola.ttf"),
-        mono_bold: read_win_font("consolab.ttf"),
-        mono_italic: read_win_font("consolai.ttf"),
-    })
+fn shared_font_context() -> &'static Mutex<FontContext> {
+    static FONT_CX: OnceLock<Mutex<FontContext>> = OnceLock::new();
+    FONT_CX.get_or_init(|| Mutex::new(FontContext::new()))
 }
 
-fn pick_font_bytes(store: &FontStore, family: TextFontFamily, bold: bool, italic: bool) -> (Option<&[u8]>, bool, bool) {
+thread_local! {
+    static LAYOUT_CX: RefCell<LayoutContext<ColorBrush>> = RefCell::new(LayoutContext::new());
+}
+
+fn font_family_for(family: TextFontFamily) -> FontFamily<'static> {
     match family {
-        TextFontFamily::Sans => match (bold, italic) {
-            (true, true) if store.sans_bold_italic.is_some() => (store.sans_bold_italic.as_deref(), false, false),
-            (true, false) if store.sans_bold.is_some() => (store.sans_bold.as_deref(), false, false),
-            (false, true) if store.sans_italic.is_some() => (store.sans_italic.as_deref(), false, false),
-            (b, it) => (store.sans.as_deref(), b, it),
-        },
-        TextFontFamily::Handwriting => {
-            if bold && store.handwriting_bold.is_some() {
-                (store.handwriting_bold.as_deref(), false, italic)
-            } else {
-                (store.handwriting.as_deref().or(store.sans.as_deref()), bold, italic)
-            }
+        TextFontFamily::Sans => FontFamily::from("'Segoe UI', Roboto, system-ui, sans-serif"),
+        TextFontFamily::Handwriting => FontFamily::from("'Segoe Print', cursive, sans-serif"),
+        TextFontFamily::Serif => FontFamily::from("Georgia, 'Noto Serif', 'Times New Roman', serif"),
+        TextFontFamily::Mono => FontFamily::from("Consolas, 'Droid Sans Mono', monospace"),
+    }
+}
+
+fn to_tiny_color(c: ColorRgba) -> Color {
+    Color::from_rgba8(c.r, c.g, c.b, c.a)
+}
+
+fn build_utf16_to_utf8_offsets(text: &str) -> Vec<usize> {
+    let mut map = Vec::with_capacity(text.encode_utf16().count() + 1);
+    for (byte_idx, ch) in text.char_indices() {
+        map.push(byte_idx);
+        if ch.len_utf16() == 2 {
+            map.push(byte_idx);
         }
-        TextFontFamily::Serif => match (bold, italic) {
-            (true, _) if store.serif_bold.is_some() => (store.serif_bold.as_deref(), false, italic),
-            (false, true) if store.serif_italic.is_some() => (store.serif_italic.as_deref(), false, false),
-            (b, it) => (store.serif.as_deref().or(store.sans.as_deref()), b, it),
-        },
-        TextFontFamily::Mono => match (bold, italic) {
-            (true, _) if store.mono_bold.is_some() => (store.mono_bold.as_deref(), false, italic),
-            (false, true) if store.mono_italic.is_some() => (store.mono_italic.as_deref(), false, false),
-            (b, it) => (store.mono.as_deref().or(store.sans.as_deref()), b, it),
-        },
+    }
+    map.push(text.len());
+    map
+}
+
+fn utf16_range_to_utf8(text: &str, map: &[usize], start: usize, end: usize) -> Option<Range<usize>> {
+    if map.is_empty() || start >= end {
+        return None;
+    }
+    let last_idx = map.len() - 1;
+    let b0 = map[start.min(last_idx)];
+    let b1 = map[end.min(last_idx)];
+    if b0 < b1 && text.is_char_boundary(b0) && text.is_char_boundary(b1) {
+        Some(b0..b1)
+    } else {
+        None
     }
 }
 
@@ -147,7 +149,7 @@ impl OutlinePen for TinySkiaPen {
     }
 }
 
-/// Renders anti-aliased TrueType vector text (with word wrap), falling back to 5x7 bitmap glyphs.
+/// Renders anti-aliased vector text using `parley` + `fontique` + `skrifa`, falling back to 5x7 bitmap glyphs.
 pub fn draw_text_block(
     pixmap: &mut Pixmap,
     x_px: f32,
@@ -190,27 +192,70 @@ pub fn draw_styled_text_block(
         Transform::identity()
     };
 
-    let has_card = style.bg_color.is_some() || style.border_color.is_some();
-    if has_card && let Some(rect_path) = rounded_box_path(x_px, y_px, wrap_w, box_h, 6.0) {
-        if let Some(bg) = style.bg_color {
-            let mut p = Paint::default();
-            p.set_color(Color::from_rgba8(bg.r, bg.g, bg.b, bg.a));
-            p.anti_alias = true;
-            pixmap.fill_path(&rect_path, &p, FillRule::Winding, rot_xform, None);
-        }
-        if let Some(bd) = style.border_color {
-            let mut p = Paint::default();
-            p.set_color(Color::from_rgba8(bd.r, bd.g, bd.b, bd.a));
-            p.anti_alias = true;
-            let st = tiny_skia::Stroke {
-                width: 1.4,
-                ..Default::default()
-            };
-            pixmap.stroke_path(&rect_path, &p, &st, rot_xform, None);
-        }
+    draw_text_box_card(pixmap, x_px, y_px, wrap_w, box_h, style, rot_xform);
+
+    let formatted = format_bullet_text(text, style);
+    if formatted.is_empty() {
+        return;
     }
 
-    let formatted = if style.bullet_list && style.spans.is_empty() {
+    let (pad_x, pad_y) = resolve_text_padding(font_size_px, style);
+    let text_x = x_px + pad_x;
+    let text_y = y_px + pad_y;
+    let text_w = (wrap_w - pad_x * 2.0).max(24.0);
+
+    let rendered = draw_parley_rich_block(
+        pixmap,
+        text_x,
+        text_y,
+        text_w,
+        &formatted,
+        color,
+        font_size_px,
+        style,
+        rot_xform,
+    );
+    if rendered == 0 && !formatted.trim().is_empty() {
+        draw_bitmap_fallback(pixmap, text_x, text_y, text_w, &formatted, color, font_size_px);
+    }
+}
+
+fn draw_text_box_card(
+    pixmap: &mut Pixmap,
+    x_px: f32,
+    y_px: f32,
+    wrap_w: f32,
+    box_h: f32,
+    style: &TextRenderStyle<'_>,
+    rot_xform: Transform,
+) {
+    let has_card = style.bg_color.is_some() || style.border_color.is_some();
+    if !has_card {
+        return;
+    }
+    let Some(rect_path) = rounded_box_path(x_px, y_px, wrap_w, box_h, 6.0) else {
+        return;
+    };
+    if let Some(bg) = style.bg_color {
+        let mut p = Paint::default();
+        p.set_color(to_tiny_color(bg));
+        p.anti_alias = true;
+        pixmap.fill_path(&rect_path, &p, FillRule::Winding, rot_xform, None);
+    }
+    if let Some(bd) = style.border_color {
+        let mut p = Paint::default();
+        p.set_color(to_tiny_color(bd));
+        p.anti_alias = true;
+        let st = tiny_skia::Stroke {
+            width: 1.4,
+            ..Default::default()
+        };
+        pixmap.stroke_path(&rect_path, &p, &st, rot_xform, None);
+    }
+}
+
+fn format_bullet_text(text: &str, style: &TextRenderStyle<'_>) -> String {
+    if style.bullet_list && style.spans.is_empty() {
         text.split('\n')
             .map(|line| {
                 let tr = line.trim_start();
@@ -224,9 +269,11 @@ pub fn draw_styled_text_block(
             .join("\n")
     } else {
         text.to_string()
-    };
+    }
+}
 
-    let (pad_x, pad_y) = if has_card {
+fn resolve_text_padding(font_size_px: f32, style: &TextRenderStyle<'_>) -> (f32, f32) {
+    if style.bg_color.is_some() || style.border_color.is_some() {
         (
             (font_size_px * 0.45).clamp(4.0, 12.0),
             (font_size_px * 0.35).clamp(4.0, 10.0),
@@ -238,36 +285,167 @@ pub fn draw_styled_text_block(
         )
     } else {
         (0.0, 0.0)
-    };
-    let text_x = x_px + pad_x;
-    let text_y = y_px + pad_y;
-    let text_w = (wrap_w - pad_x * 2.0).max(24.0);
-
-    let store = font_store();
-    let fallback_font = store.sans.as_deref().and_then(|b| FontRef::new(b).ok());
-    if fallback_font.is_some()
-        || pick_font_bytes(store, style.font_family, style.bold, style.italic)
-            .0
-            .and_then(|b| FontRef::new(b).ok())
-            .is_some()
-    {
-        draw_truetype_rich_block(
-            pixmap,
-            store,
-            fallback_font.as_ref(),
-            text_x,
-            text_y,
-            text_w,
-            &formatted,
-            color,
-            font_size_px,
-            style,
-            rot_xform,
-        );
-        return;
     }
+}
 
-    draw_bitmap_fallback(pixmap, text_x, text_y, text_w, &formatted, color, font_size_px);
+#[allow(clippy::too_many_arguments)]
+fn draw_parley_rich_block(
+    pixmap: &mut Pixmap,
+    x_px: f32,
+    y_px: f32,
+    max_w_px: f32,
+    text: &str,
+    base_color: ColorRgba,
+    base_font_size_px: f32,
+    style: &TextRenderStyle<'_>,
+    rot_xform: Transform,
+) -> usize {
+    let Ok(mut font_cx) = shared_font_context().lock() else {
+        return 0;
+    };
+    let quantize = style.rotation_rad.abs() <= 1e-4;
+    let base_sz = base_font_size_px.clamp(6.0, 144.0);
+    let scale = style.scale_px_per_pt.max(0.25);
+    let wrap_w = max_w_px.max(24.0);
+
+    let layout: Layout<ColorBrush> = LAYOUT_CX.with(|cell| {
+        let mut layout_cx = cell.borrow_mut();
+        let mut builder = layout_cx.ranged_builder(&mut font_cx, text, 1.0, quantize);
+        builder.push_default(StyleProperty::Brush(ColorBrush {
+            color: to_tiny_color(base_color),
+        }));
+        builder.push_default(StyleProperty::FontFamily(font_family_for(style.font_family)));
+        builder.push_default(StyleProperty::FontSize(base_sz));
+        builder.push_default(LineHeight::FontSizeRelative(1.25));
+        builder.push_default(StyleProperty::FontWeight(if style.bold {
+            FontWeight::BOLD
+        } else {
+            FontWeight::NORMAL
+        }));
+        builder.push_default(StyleProperty::FontStyle(if style.italic {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        }));
+
+        if !style.spans.is_empty() {
+            let utf16_map = build_utf16_to_utf8_offsets(text);
+            for run in style.spans {
+                let Some(range) = utf16_range_to_utf8(text, &utf16_map, run.start, run.end) else {
+                    continue;
+                };
+                if let Some(c) = run.color {
+                    builder.push(
+                        StyleProperty::Brush(ColorBrush {
+                            color: to_tiny_color(c),
+                        }),
+                        range.clone(),
+                    );
+                }
+                if let Some(pt) = run.font_size_pt {
+                    builder.push(
+                        StyleProperty::FontSize((pt * scale).clamp(6.0, 144.0)),
+                        range.clone(),
+                    );
+                }
+                if let Some(b) = run.bold {
+                    builder.push(
+                        StyleProperty::FontWeight(if b {
+                            FontWeight::BOLD
+                        } else {
+                            FontWeight::NORMAL
+                        }),
+                        range.clone(),
+                    );
+                }
+                if let Some(it) = run.italic {
+                    builder.push(
+                        StyleProperty::FontStyle(if it {
+                            FontStyle::Italic
+                        } else {
+                            FontStyle::Normal
+                        }),
+                        range.clone(),
+                    );
+                }
+                if let Some(fam) = run.font_family {
+                    builder.push(StyleProperty::FontFamily(font_family_for(fam)), range);
+                }
+            }
+        }
+
+        let mut layout = builder.build(text);
+        let align = match style.align {
+            TextAlign::Left => Alignment::Start,
+            TextAlign::Center => Alignment::Center,
+            TextAlign::Right => Alignment::End,
+        };
+        layout.set_alignment(align, AlignmentOptions::default());
+        layout.break_all_lines(Some(wrap_w));
+        layout
+    });
+
+    drop(font_cx);
+
+    let mut rendered_glyphs = 0usize;
+    for line in layout.lines() {
+        for item in line.items() {
+            if let PositionedLayoutItem::GlyphRun(glyph_run) = item {
+                rendered_glyphs += render_glyph_run(pixmap, &glyph_run, x_px, y_px, rot_xform);
+            }
+        }
+    }
+    rendered_glyphs
+}
+
+fn render_glyph_run(
+    pixmap: &mut Pixmap,
+    glyph_run: &GlyphRun<'_, ColorBrush>,
+    origin_x: f32,
+    origin_y: f32,
+    rot_xform: Transform,
+) -> usize {
+    let run = glyph_run.run();
+    let font = run.font();
+    let Ok(font_ref) = FontRef::from_index(font.data.as_ref(), font.index) else {
+        return 0;
+    };
+    let outlines = font_ref.outline_glyphs();
+    let norm_coords: Vec<NormalizedCoord> = run
+        .normalized_coords()
+        .iter()
+        .copied()
+        .map(|c| NormalizedCoord::from_bits(c.to_bits()))
+        .collect();
+    let loc = LocationRef::new(&norm_coords);
+    let size = Size::new(run.font_size());
+
+    let mut paint = Paint::default();
+    paint.set_color(glyph_run.style().brush.color);
+    paint.anti_alias = true;
+
+    let mut run_x = glyph_run.offset();
+    let run_y = glyph_run.baseline();
+    let mut drawn = 0usize;
+
+    for glyph in glyph_run.glyphs() {
+        let gx = origin_x + run_x + glyph.x;
+        let gy = origin_y + run_y + glyph.y;
+        run_x += glyph.advance;
+        if let Some(outline) = outlines.get(GlyphId::from(glyph.id)) {
+            let mut pen = TinySkiaPen {
+                pb: PathBuilder::new(),
+                ox: gx,
+                oy: gy,
+            };
+            let _ = outline.draw(DrawSettings::unhinted(size, loc), &mut pen);
+            if let Some(path) = pen.pb.finish() {
+                pixmap.fill_path(&path, &paint, FillRule::Winding, rot_xform, None);
+                drawn += 1;
+            }
+        }
+    }
+    drawn
 }
 
 fn rounded_box_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
@@ -292,237 +470,6 @@ fn rounded_box_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia:
     pb.finish()
 }
 
-#[derive(Clone, Copy)]
-struct RichGlyphSpec {
-    ch: char,
-    family: TextFontFamily,
-    size_px: f32,
-    color: ColorRgba,
-    bold: bool,
-    italic: bool,
-    advance: f32,
-    ascent: f32,
-    line_h: f32,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_truetype_rich_block(
-    pixmap: &mut Pixmap,
-    store: &FontStore,
-    fallback: Option<&FontRef<'_>>,
-    x_px: f32,
-    y_px: f32,
-    max_w_px: f32,
-    text: &str,
-    base_color: ColorRgba,
-    base_font_size_px: f32,
-    style: &TextRenderStyle<'_>,
-    rot_xform: Transform,
-) {
-    let base_sz = base_font_size_px.clamp(6.0, 144.0);
-    let loc = LocationRef::default();
-    let wrap_w = max_w_px.max(24.0);
-    let scale = style.scale_px_per_pt.max(0.25);
-
-    let mut specs = Vec::with_capacity(text.len());
-    let mut utf16_idx = 0usize;
-    for ch in text.chars() {
-        let mut fam = style.font_family;
-        let mut sz_px = base_sz;
-        let mut col = base_color;
-        let mut bld = style.bold;
-        let mut itl = style.italic;
-        for run in style.spans {
-            if utf16_idx >= run.start && utf16_idx < run.end {
-                if let Some(c) = run.color {
-                    col = c;
-                }
-                if let Some(pt) = run.font_size_pt {
-                    sz_px = (pt * scale).clamp(6.0, 144.0);
-                }
-                if let Some(b) = run.bold {
-                    bld = b;
-                }
-                if let Some(it) = run.italic {
-                    itl = it;
-                }
-                if let Some(f) = run.font_family {
-                    fam = f;
-                }
-            }
-        }
-        utf16_idx += ch.len_utf16();
-
-        if ch == '\n' {
-            specs.push(RichGlyphSpec {
-                ch,
-                family: fam,
-                size_px: sz_px,
-                color: col,
-                bold: bld,
-                italic: itl,
-                advance: 0.0,
-                ascent: sz_px * 0.85,
-                line_h: sz_px * 1.25,
-            });
-            continue;
-        }
-        let (fbytes, _, _) = pick_font_bytes(store, fam, bld, itl);
-        let font_opt = fbytes.and_then(|b| FontRef::new(b).ok());
-        let active_primary = font_opt.as_ref().or(fallback);
-        let size = Size::new(sz_px);
-        let (adv, asc, lh) = if let Some(f) = active_primary {
-            let m = f.metrics(size, loc);
-            let a = if m.ascent > 0.0 { m.ascent } else { sz_px * 0.85 };
-            let h = (m.ascent - m.descent + m.leading).max(sz_px * 1.25);
-            (glyph_advance(f, fallback, size, loc, ch), a, h)
-        } else {
-            (sz_px * 0.5, sz_px * 0.85, sz_px * 1.25)
-        };
-        specs.push(RichGlyphSpec {
-            ch,
-            family: fam,
-            size_px: sz_px,
-            color: col,
-            bold: bld,
-            italic: itl,
-            advance: adv,
-            ascent: asc,
-            line_h: lh,
-        });
-    }
-
-    // Wrap per paragraph into visual lines of RichGlyphSpec
-    let mut lines: Vec<(Vec<RichGlyphSpec>, f32, f32, f32)> = Vec::new();
-    for para in specs.split(|g| g.ch == '\n') {
-        if para.is_empty() {
-            lines.push((Vec::new(), 0.0, base_sz * 0.85, base_sz * 1.25));
-            continue;
-        }
-        let mut cur: Vec<RichGlyphSpec> = Vec::new();
-        let mut cur_w = 0.0_f32;
-        let mut idx = 0usize;
-        while idx < para.len() {
-            if para[idx].ch == ' ' {
-                let sp = para[idx];
-                if !cur.is_empty() && cur_w + sp.advance <= wrap_w {
-                    cur.push(sp);
-                    cur_w += sp.advance;
-                }
-                idx += 1;
-                continue;
-            }
-            let word_start = idx;
-            let mut word_w = 0.0_f32;
-            while idx < para.len() && para[idx].ch != ' ' {
-                word_w += para[idx].advance;
-                idx += 1;
-            }
-            let word = &para[word_start..idx];
-            if !cur.is_empty() && cur_w + word_w > wrap_w {
-                while cur.last().is_some_and(|g| g.ch == ' ') {
-                    if let Some(popped) = cur.pop() {
-                        cur_w = (cur_w - popped.advance).max(0.0);
-                    }
-                }
-                let asc = cur.iter().map(|g| g.ascent).fold(base_sz * 0.85, f32::max);
-                let lh = cur.iter().map(|g| g.line_h).fold(base_sz * 1.25, f32::max);
-                lines.push((std::mem::take(&mut cur), cur_w, asc, lh));
-                cur_w = 0.0;
-            }
-            cur.extend_from_slice(word);
-            cur_w += word_w;
-        }
-        while cur.last().is_some_and(|g| g.ch == ' ') {
-            if let Some(popped) = cur.pop() {
-                cur_w = (cur_w - popped.advance).max(0.0);
-            }
-        }
-        let asc = cur.iter().map(|g| g.ascent).fold(base_sz * 0.85, f32::max);
-        let lh = cur.iter().map(|g| g.line_h).fold(base_sz * 1.25, f32::max);
-        lines.push((cur, cur_w, asc, lh));
-    }
-
-    let mut top_y = y_px;
-    for (glyphs, line_w, max_asc, max_lh) in lines {
-        let baseline_y = top_y + max_asc;
-        let mut cx = match style.align {
-            TextAlign::Left => x_px,
-            TextAlign::Center => x_px + ((wrap_w - line_w).max(0.0) * 0.5),
-            TextAlign::Right => x_px + (wrap_w - line_w).max(0.0),
-        };
-        for g in glyphs {
-            let (fbytes, faux_bold, faux_italic) = pick_font_bytes(store, g.family, g.bold, g.italic);
-            let font_opt = fbytes.and_then(|b| FontRef::new(b).ok());
-            if let Some(primary) = font_opt.as_ref().or(fallback) {
-                let size = Size::new(g.size_px);
-                let (active_font, gid) = resolve_glyph(primary, fallback, g.ch);
-                if let Some(outline) = active_font.outline_glyphs().get(gid) {
-                    let mut pen = TinySkiaPen {
-                        pb: PathBuilder::new(),
-                        ox: cx,
-                        oy: baseline_y,
-                    };
-                    let _ = outline.draw(DrawSettings::unhinted(size, loc), &mut pen);
-                    if let Some(path) = pen.pb.finish() {
-                        let mut paint = Paint::default();
-                        paint.set_color(Color::from_rgba8(g.color.r, g.color.g, g.color.b, g.color.a));
-                        paint.anti_alias = true;
-                        let xf = if faux_italic {
-                            let skew = Transform::from_row(1.0, 0.0, -0.21, 1.0, 0.21 * baseline_y, 0.0);
-                            rot_xform.pre_concat(skew)
-                        } else {
-                            rot_xform
-                        };
-                        pixmap.fill_path(&path, &paint, FillRule::Winding, xf, None);
-                        if faux_bold {
-                            let bold_off = (g.size_px * 0.032).clamp(0.4, 1.4);
-                            pixmap.fill_path(
-                                &path,
-                                &paint,
-                                FillRule::Winding,
-                                xf.pre_translate(bold_off, 0.0),
-                                None,
-                            );
-                        }
-                    }
-                }
-            }
-            cx += g.advance;
-        }
-        top_y += max_lh;
-    }
-}
-
-fn resolve_glyph<'a>(
-    font: &'a FontRef<'a>,
-    fallback: Option<&'a FontRef<'a>>,
-    ch: char,
-) -> (&'a FontRef<'a>, skrifa::GlyphId) {
-    if let Some(gid) = font.charmap().map(ch) {
-        return (font, gid);
-    }
-    if let Some(fb) = fallback
-        && let Some(gid) = fb.charmap().map(ch)
-    {
-        return (fb, gid);
-    }
-    (font, skrifa::GlyphId::NOTDEF)
-}
-
-fn glyph_advance(
-    font: &FontRef<'_>,
-    fallback: Option<&FontRef<'_>>,
-    size: Size,
-    loc: LocationRef<'_>,
-    ch: char,
-) -> f32 {
-    let (f, gid) = resolve_glyph(font, fallback, ch);
-    f.glyph_metrics(size, loc)
-        .advance_width(gid)
-        .unwrap_or(size.ppem().unwrap_or(14.0) * 0.35)
-}
-
 fn draw_bitmap_fallback(
     pixmap: &mut Pixmap,
     x_px: f32,
@@ -536,7 +483,7 @@ fn draw_bitmap_fallback(
     let adv_x = 6.0 * scale;
     let adv_y = 10.0 * scale;
     let mut paint = Paint::default();
-    paint.set_color(Color::from_rgba8(color.r, color.g, color.b, color.a));
+    paint.set_color(to_tiny_color(color));
     paint.anti_alias = false;
 
     let mut cx = x_px;
@@ -662,5 +609,102 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         '^' => [0b00100, 0b01010, 0b10001, 0b00000, 0b00000, 0b00000, 0b00000],
         ' ' => [0; 7],
         _ => [0b00000, 0b00000, 0b01110, 0b01010, 0b01110, 0b00000, 0b00000],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn has_ink_pixels(pixmap: &Pixmap, bg: ColorRgba) -> usize {
+        pixmap
+            .pixels()
+            .iter()
+            .filter(|px| px.red() != bg.r || px.green() != bg.g || px.blue() != bg.b)
+            .count()
+    }
+
+    #[test]
+    fn parley_renders_vietnamese_nfc_and_nfd_text() {
+        let mut pm_nfc = Pixmap::new(360, 100).expect("pixmap");
+        pm_nfc.fill(Color::WHITE);
+        draw_text_block(
+            &mut pm_nfc,
+            12.0,
+            14.0,
+            320.0,
+            "Tiếng Việt & Toán ∑ ∫ √",
+            ColorRgba::BLACK,
+            20.0,
+        );
+        assert!(has_ink_pixels(&pm_nfc, ColorRgba::WHITE) > 40);
+
+        // NFD decomposed combining diacritics for "Tiếng Việt"
+        let nfd = "Tie\u{0302}\u{0301}ng Vie\u{0323}\u{0302}t";
+        let mut pm_nfd = Pixmap::new(300, 90).expect("pixmap");
+        pm_nfd.fill(Color::WHITE);
+        draw_text_block(&mut pm_nfd, 10.0, 12.0, 260.0, nfd, ColorRgba::BLACK, 20.0);
+        assert!(has_ink_pixels(&pm_nfd, ColorRgba::WHITE) > 30);
+    }
+
+    #[test]
+    fn utf16_rich_spans_with_emoji_and_diacritics_do_not_panic() {
+        let text = "Chào 🚀 MiNotes Việt";
+        // "Chào " = 5 UTF-16 units; "🚀" = 2 UTF-16 units (indices 5..7)
+        let spans = [
+            TextRun {
+                start: 0,
+                end: 4,
+                color: Some(ColorRgba::CRIMSON),
+                font_size_pt: Some(18.0),
+                bold: Some(true),
+                italic: None,
+                font_family: None,
+            },
+            TextRun {
+                start: 6, // intentionally inside surrogate pair to test safe clamping
+                end: 19,
+                color: Some(ColorRgba::BLUE),
+                font_size_pt: None,
+                bold: None,
+                italic: Some(true),
+                font_family: Some(TextFontFamily::Serif),
+            },
+        ];
+        let style = TextRenderStyle {
+            spans: &spans,
+            ..Default::default()
+        };
+        let mut pm = Pixmap::new(360, 100).expect("pixmap");
+        pm.fill(Color::WHITE);
+        draw_styled_text_block(&mut pm, 12.0, 14.0, 320.0, text, ColorRgba::BLACK, 18.0, &style);
+        assert!(has_ink_pixels(&pm, ColorRgba::WHITE) > 30);
+    }
+
+    #[test]
+    fn center_and_right_alignment_and_rotation_render_cleanly() {
+        for align in [TextAlign::Center, TextAlign::Right] {
+            let mut pm = Pixmap::new(320, 140).expect("pixmap");
+            pm.fill(Color::WHITE);
+            let style = TextRenderStyle {
+                align,
+                rotation_rad: 0.35,
+                box_h_px: 80.0,
+                bg_color: Some(ColorRgba::rgb(245, 245, 248)),
+                border_color: Some(ColorRgba::CRIMSON),
+                ..Default::default()
+            };
+            draw_styled_text_block(
+                &mut pm,
+                40.0,
+                30.0,
+                220.0,
+                "Centered & Rotated",
+                ColorRgba::BLACK,
+                18.0,
+                &style,
+            );
+            assert!(has_ink_pixels(&pm, ColorRgba::WHITE) > 50);
+        }
     }
 }

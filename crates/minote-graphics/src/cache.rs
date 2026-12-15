@@ -212,6 +212,22 @@ pub(crate) fn compute_base_content_hash(
     for id in &lasso.selected_texts {
         h = fnv1a_mix(h, id.0.as_u128() as u64);
     }
+    h = fnv1a_mix(h, page.images.len() as u64);
+    for img in &page.images {
+        h = fnv1a_mix(h, img.id.0.as_u128() as u64);
+        h = fnv1a_mix(h, img.asset_rel_path.len() as u64);
+        h = fnv1a_mix(h, u64::from(img.rotation_rad.to_bits()));
+        for v in img.rect_pt {
+            h = fnv1a_mix(h, u64::from(v.to_bits()));
+        }
+        for v in img.crop_uv {
+            h = fnv1a_mix(h, u64::from(v.to_bits()));
+        }
+    }
+    h = fnv1a_mix(h, lasso.selected_images.len() as u64);
+    for id in &lasso.selected_images {
+        h = fnv1a_mix(h, id.0.as_u128() as u64);
+    }
     h = fnv1a_mix(h, page.tapes.len() as u64);
     for tp in &page.tapes {
         h = fnv1a_mix(h, tp.id.0.as_u128() as u64);

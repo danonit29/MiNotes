@@ -6,7 +6,9 @@ use std::path::PathBuf;
 
 use minote_core::{ColorRgba, PenSample, PointerKind, ScreenPoint, ThemeMode};
 use minote_engine::{NoteDocument, Page, PageBackground, width_for_point};
-use minote_graphics::{CanvasRenderInput, render_canvas_cached_into, render_thumbnail};
+use minote_graphics::{
+    CanvasRenderInput, render_canvas_cached_into, render_thumbnail_with_assets,
+};
 use minote_pdf::{PdfSource, RenderRequest};
 #[cfg(target_os = "windows")]
 use minote_platform::windows::Win32PenProvider;
@@ -345,6 +347,7 @@ pub unsafe extern "C" fn minote_render_frame(
         ColorRgba::rgb(20, 20, 22)
     };
     let doc_key = doc_id.as_str_hyphenated();
+    let assets_dir = engine.workspace.doc_dir(doc_id).join("assets");
     let Ok(mut tc) = engine.tile_cache.lock() else {
         return std::ptr::null();
     };
@@ -364,6 +367,7 @@ pub unsafe extern "C" fn minote_render_frame(
         pdf_epoch: engine.pdf_epoch,
         live_shape: engine.current_live_shape(),
         editing_text_id: engine.editing_text.as_ref().map(|e| e.1),
+        assets_dir: Some(assets_dir.as_path()),
     };
     let (frame_w, frame_h) =
         render_canvas_cached_into(&mut input, &mut engine.page_cache, &mut engine.frame_buffer, true);
@@ -439,7 +443,16 @@ pub unsafe extern "C" fn minote_render_thumbnail(
             );
         }
     }
-    let mut rgba = render_thumbnail(page, &doc_key, &mut tc, preset, w, h);
+    let assets_dir = engine.workspace.doc_dir(doc_id).join("assets");
+    let mut rgba = render_thumbnail_with_assets(
+        page,
+        &doc_key,
+        &mut tc,
+        preset,
+        w,
+        h,
+        Some(assets_dir.as_path()),
+    );
     drop(tc);
     unpremultiply_rgba_in_place(&mut rgba);
     engine.thumb_buffer = rgba;
@@ -708,6 +721,7 @@ pub unsafe extern "C" fn minote_request_render_async(handle: *mut MiNoteEngineHa
         pdf_epoch: engine.pdf_epoch,
         live_shape: engine.current_live_shape(),
         editing_text_id: engine.editing_text.as_ref().map(|e| e.1),
+        assets_dir: Some(engine.workspace.doc_dir(doc_id).join("assets")),
     };
     engine.render_worker.submit(job)
 }

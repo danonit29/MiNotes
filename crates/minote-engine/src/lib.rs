@@ -30,9 +30,10 @@ pub use sample_doc::create_sample_calculus_notebook;
 pub use selection::{
     LassoState, RotateHandleSide, StrokeSpatialIndex, erase_partial_stroke,
     is_outer_corner_rotate_hit, lasso_rotate_handle_pos, nearest_side_to_point, normalized_rect,
-    point_hits_shape, point_hits_text, resolve_lasso_rotate_handle, rotate_handle_side_by_angle,
-    rotate_shapes_around, rotate_texts_around, scale_shapes_in_box, scale_strokes_anisotropic,
-    scale_rotate_strokes, scale_texts_in_box, side_midpoint_and_handle, translate_shapes,
+    point_hits_image, point_hits_shape, point_hits_text, resolve_lasso_rotate_handle,
+    rotate_handle_side_by_angle, rotate_images_around, rotate_shapes_around, rotate_texts_around,
+    scale_images_in_box, scale_shapes_in_box, scale_strokes_anisotropic, scale_rotate_strokes,
+    scale_texts_in_box, side_midpoint_and_handle, translate_images, translate_shapes,
     translate_strokes, translate_texts,
 };
 pub use smart_shape::recognize_smart_shape;

@@ -51,6 +51,8 @@ pub struct CanvasRenderInput<'a> {
     pub live_shape: Option<(usize, ShapeObject)>,
     /// Active text object currently edited by Flutter inline overlay (skip raster draw).
     pub editing_text_id: Option<minote_core::ObjectId>,
+    /// Optional document `assets` directory for SVG/SVGZ and raster images.
+    pub assets_dir: Option<&'a std::path::Path>,
 }
 
 /// Renders the complete 6-Layer Scene Graph into a premultiplied RGBA8 framebuffer.
@@ -113,7 +115,16 @@ pub fn render_canvas_cached_into(
         let oy_i = xf.origin_y.round() as i32;
 
         if input.viewport.layout == PageLayoutMode::Infinite {
-            render_infinite_board_page(&mut pixmap, page, &xf, input.lasso, input.editing_text_id, w, h);
+            render_infinite_board_page(
+                &mut pixmap,
+                page,
+                &xf,
+                input.lasso,
+                input.editing_text_id,
+                input.assets_dir,
+                w,
+                h,
+            );
         } else {
             // Subtle drop shadow when gaps are visible
             if input.viewport.show_gaps
@@ -190,7 +201,14 @@ pub fn render_canvas_cached_into(
                     input.tile_cache,
                     input.search_hits,
                 );
-                draw_page_objects(&mut page_pm, page, &local_xf, input.lasso, input.editing_text_id);
+                draw_page_objects(
+                    &mut page_pm,
+                    page,
+                    &local_xf,
+                    input.lasso,
+                    input.editing_text_id,
+                    input.assets_dir,
+                );
                 draw_strokes_layered(
                     &mut page_pm,
                     &page.strokes,
@@ -285,7 +303,30 @@ pub fn render_thumbnail(
     thumb_w: u32,
     thumb_h: u32,
 ) -> Vec<u8> {
-    render_thumbnail_inner(page, doc_key, tile_cache, reading_preset, thumb_w, thumb_h, 8.0, false)
+    render_thumbnail_with_assets(page, doc_key, tile_cache, reading_preset, thumb_w, thumb_h, None)
+}
+
+/// Renders a crisp small page thumbnail with embedded document image/SVG assets.
+pub fn render_thumbnail_with_assets(
+    page: &Page,
+    doc_key: &str,
+    tile_cache: &mut LruTileCache,
+    reading_preset: u8,
+    thumb_w: u32,
+    thumb_h: u32,
+    assets_dir: Option<&std::path::Path>,
+) -> Vec<u8> {
+    render_thumbnail_inner(
+        page,
+        doc_key,
+        tile_cache,
+        reading_preset,
+        thumb_w,
+        thumb_h,
+        8.0,
+        false,
+        assets_dir,
+    )
 }
 
 /// Renders a full-bleed cover thumbnail (no outer gray margins) for Library cards.
@@ -297,7 +338,38 @@ pub fn render_cover_thumbnail(
     thumb_w: u32,
     thumb_h: u32,
 ) -> Vec<u8> {
-    render_thumbnail_inner(page, doc_key, tile_cache, reading_preset, thumb_w, thumb_h, 0.0, true)
+    render_cover_thumbnail_with_assets(
+        page,
+        doc_key,
+        tile_cache,
+        reading_preset,
+        thumb_w,
+        thumb_h,
+        None,
+    )
+}
+
+/// Renders a full-bleed cover thumbnail with embedded document image/SVG assets.
+pub fn render_cover_thumbnail_with_assets(
+    page: &Page,
+    doc_key: &str,
+    tile_cache: &mut LruTileCache,
+    reading_preset: u8,
+    thumb_w: u32,
+    thumb_h: u32,
+    assets_dir: Option<&std::path::Path>,
+) -> Vec<u8> {
+    render_thumbnail_inner(
+        page,
+        doc_key,
+        tile_cache,
+        reading_preset,
+        thumb_w,
+        thumb_h,
+        0.0,
+        true,
+        assets_dir,
+    )
 }
 
 /// Renders a Library cover thumbnail matching the user's exact current viewport pan and zoom.
@@ -309,19 +381,41 @@ pub fn render_viewport_cover_thumbnail(
     thumb_w: u32,
     thumb_h: u32,
 ) -> Vec<u8> {
+    render_viewport_cover_thumbnail_with_assets(
+        doc,
+        viewport,
+        tile_cache,
+        canvas_bg,
+        thumb_w,
+        thumb_h,
+        None,
+    )
+}
+
+/// Renders a Library cover thumbnail matching the current viewport pan and zoom with image/SVG assets.
+pub fn render_viewport_cover_thumbnail_with_assets(
+    doc: &NoteDocument,
+    viewport: &ViewportEngine,
+    tile_cache: &mut LruTileCache,
+    canvas_bg: ColorRgba,
+    thumb_w: u32,
+    thumb_h: u32,
+    assets_dir: Option<&std::path::Path>,
+) -> Vec<u8> {
     let placed = viewport.visible_pages(&doc.pages);
     if placed.is_empty() {
         return doc
             .pages
             .first()
             .map(|p| {
-                render_cover_thumbnail(
+                render_cover_thumbnail_with_assets(
                     p,
                     &doc.id.as_str_hyphenated(),
                     tile_cache,
                     doc.reading_colors.preset as u8,
                     thumb_w,
                     thumb_h,
+                    assets_dir,
                 )
             })
             .unwrap_or_default();
@@ -350,7 +444,16 @@ pub fn render_viewport_cover_thumbnail(
         xf.scale *= ratio;
 
         if viewport.layout == PageLayoutMode::Infinite {
-            render_infinite_board_page(&mut pixmap, page, &xf, &empty_lasso, None, tw, th);
+            render_infinite_board_page(
+                &mut pixmap,
+                page,
+                &xf,
+                &empty_lasso,
+                None,
+                assets_dir,
+                tw,
+                th,
+            );
         } else {
             draw_page_background_and_pdf(
                 &mut pixmap,
@@ -361,7 +464,7 @@ pub fn render_viewport_cover_thumbnail(
                 tile_cache,
                 &[],
             );
-            draw_page_objects(&mut pixmap, page, &xf, &empty_lasso, None);
+            draw_page_objects(&mut pixmap, page, &xf, &empty_lasso, None, assets_dir);
             draw_strokes_layered(&mut pixmap, &page.strokes, &xf, &[], None);
         }
     }
@@ -379,6 +482,7 @@ fn render_thumbnail_inner(
     thumb_h: u32,
     pad_px: f32,
     cover_fit: bool,
+    assets_dir: Option<&std::path::Path>,
 ) -> Vec<u8> {
     let tw = thumb_w.clamp(32, 400);
     let th = thumb_h.clamp(32, 400);
@@ -411,17 +515,19 @@ fn render_thumbnail_inner(
     };
     pixmap.fill(Color::from_rgba8(245, 245, 248, 255));
     draw_page_background_and_pdf(&mut pixmap, page, &xf, doc_key, reading_preset, tile_cache, &[]);
-    draw_page_objects(&mut pixmap, page, &xf, &LassoState::default(), None);
+    draw_page_objects(&mut pixmap, page, &xf, &LassoState::default(), None, assets_dir);
     draw_strokes_layered(&mut pixmap, &page.strokes, &xf, &[], None);
     pixmap.take()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_infinite_board_page(
     pixmap: &mut Pixmap,
     page: &Page,
     xf: &PageTransform,
     lasso: &LassoState,
     editing_text_id: Option<minote_core::ObjectId>,
+    assets_dir: Option<&std::path::Path>,
     frame_w: u32,
     frame_h: u32,
 ) {
@@ -438,7 +544,7 @@ fn render_infinite_board_page(
         pixmap.fill(Color::WHITE);
     }
 
-    draw_page_objects(pixmap, page, xf, lasso, editing_text_id);
+    draw_page_objects(pixmap, page, xf, lasso, editing_text_id, assets_dir);
 
     // Spatial culling via R-Tree so infinite boards with thousands of strokes stay 60-144 FPS.
     let tl = xf.screen_to_page(ScreenPoint { x: 0.0, y: 0.0 });
@@ -689,6 +795,7 @@ mod tests {
             pdf_epoch: 0,
             live_shape: None,
             editing_text_id: None,
+            assets_dir: None,
         };
         let (w1, h1) = render_canvas_cached_into(&mut input, &mut page_cache, &mut out_rgba, true);
         assert_eq!((w1, h1), (900, 620));
@@ -712,6 +819,7 @@ mod tests {
             pdf_epoch: 0,
             live_shape: None,
             editing_text_id: None,
+            assets_dir: None,
         };
         let (w2, h2) = render_canvas_cached_into(&mut input2, &mut page_cache, &mut out_rgba, true);
         assert_eq!((w2, h2), (900, 620));
@@ -759,6 +867,7 @@ mod tests {
             pdf_epoch: 0,
             live_shape: None,
             editing_text_id: None,
+            assets_dir: None,
         };
         let (w3, h3) = render_canvas_cached_into(&mut input3, &mut page_cache, &mut out_rgba, true);
         assert_eq!((w3, h3), (900, 620));

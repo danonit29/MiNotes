@@ -6,7 +6,7 @@ use std::sync::{OnceLock, mpsc};
 use serde::{Deserialize, Serialize};
 
 use minote_core::{MiNoteError, Result, StrokeId};
-use minote_engine::{NoteDocument, Page, ShapeObject, Stroke, TapeObject, TextObject};
+use minote_engine::{ImageObject, NoteDocument, Page, ShapeObject, Stroke, TapeObject, TextObject};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum DocumentCommand {
@@ -31,6 +31,10 @@ pub enum DocumentCommand {
         page_index: usize,
         text: TextObject,
     },
+    AddImage {
+        page_index: usize,
+        image: ImageObject,
+    },
     AddTape {
         page_index: usize,
         tape: TapeObject,
@@ -53,7 +57,7 @@ pub enum DocumentCommand {
         old_deg: u16,
         new_deg: u16,
     },
-    /// Atomic edit of strokes + shapes + texts on one page (lasso move/resize/delete, shape erase).
+    /// Atomic edit of strokes + shapes + texts + images on one page (lasso move/resize/delete, shape erase).
     ReplacePageContent {
         page_index: usize,
         before_strokes: Vec<Stroke>,
@@ -62,8 +66,12 @@ pub enum DocumentCommand {
         after_shapes: Vec<ShapeObject>,
         before_texts: Vec<TextObject>,
         after_texts: Vec<TextObject>,
+        #[serde(default)]
+        before_images: Vec<ImageObject>,
+        #[serde(default)]
+        after_images: Vec<ImageObject>,
     },
-    /// Memory-efficient delta edit of strokes + shapes + texts on one page.
+    /// Memory-efficient delta edit of strokes + shapes + texts + images on one page.
     PatchPageContent {
         page_index: usize,
         removed_strokes: Vec<Stroke>,
@@ -72,6 +80,10 @@ pub enum DocumentCommand {
         added_shapes: Vec<ShapeObject>,
         removed_texts: Vec<TextObject>,
         added_texts: Vec<TextObject>,
+        #[serde(default)]
+        removed_images: Vec<ImageObject>,
+        #[serde(default)]
+        added_images: Vec<ImageObject>,
     },
 }
 
@@ -110,6 +122,12 @@ impl DocumentCommand {
             Self::AddText { page_index, text } => {
                 if let Some(p) = doc.pages.get_mut(*page_index) {
                     p.texts.push(text.clone());
+                    doc.revisions.bump(*page_index);
+                }
+            }
+            Self::AddImage { page_index, image } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    p.images.push(image.clone());
                     doc.revisions.bump(*page_index);
                 }
             }
@@ -157,12 +175,14 @@ impl DocumentCommand {
                 after_strokes,
                 after_shapes,
                 after_texts,
+                after_images,
                 ..
             } => {
                 if let Some(p) = doc.pages.get_mut(*page_index) {
                     p.strokes = after_strokes.clone();
                     p.shapes = after_shapes.clone();
                     p.texts = after_texts.clone();
+                    p.images = after_images.clone();
                     p.rebuild_spatial_index();
                     doc.revisions.bump(*page_index);
                 }
@@ -175,6 +195,8 @@ impl DocumentCommand {
                 added_shapes,
                 removed_texts,
                 added_texts,
+                removed_images,
+                added_images,
             } => {
                 if let Some(p) = doc.pages.get_mut(*page_index) {
                     if !removed_strokes.is_empty() {
@@ -192,6 +214,11 @@ impl DocumentCommand {
                             .retain(|tx| !removed_texts.iter().any(|r| r.id == tx.id));
                     }
                     p.texts.extend(added_texts.iter().cloned());
+                    if !removed_images.is_empty() {
+                        p.images
+                            .retain(|img| !removed_images.iter().any(|r| r.id == img.id));
+                    }
+                    p.images.extend(added_images.iter().cloned());
                     p.rebuild_spatial_index();
                     doc.revisions.bump(*page_index);
                 }
@@ -233,6 +260,12 @@ impl DocumentCommand {
             Self::AddText { page_index, text } => {
                 if let Some(p) = doc.pages.get_mut(*page_index) {
                     p.texts.retain(|t| t.id != text.id);
+                    doc.revisions.bump(*page_index);
+                }
+            }
+            Self::AddImage { page_index, image } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    p.images.retain(|img| img.id != image.id);
                     doc.revisions.bump(*page_index);
                 }
             }
@@ -280,12 +313,14 @@ impl DocumentCommand {
                 before_strokes,
                 before_shapes,
                 before_texts,
+                before_images,
                 ..
             } => {
                 if let Some(p) = doc.pages.get_mut(*page_index) {
                     p.strokes = before_strokes.clone();
                     p.shapes = before_shapes.clone();
                     p.texts = before_texts.clone();
+                    p.images = before_images.clone();
                     p.rebuild_spatial_index();
                     doc.revisions.bump(*page_index);
                 }
@@ -298,6 +333,8 @@ impl DocumentCommand {
                 added_shapes,
                 removed_texts,
                 added_texts,
+                removed_images,
+                added_images,
             } => {
                 if let Some(p) = doc.pages.get_mut(*page_index) {
                     if !added_strokes.is_empty() {
@@ -315,6 +352,11 @@ impl DocumentCommand {
                             .retain(|tx| !added_texts.iter().any(|a| a.id == tx.id));
                     }
                     p.texts.extend(removed_texts.iter().cloned());
+                    if !added_images.is_empty() {
+                        p.images
+                            .retain(|img| !added_images.iter().any(|a| a.id == img.id));
+                    }
+                    p.images.extend(removed_images.iter().cloned());
                     p.rebuild_spatial_index();
                     doc.revisions.bump(*page_index);
                 }

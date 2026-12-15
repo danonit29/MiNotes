@@ -1,5 +1,6 @@
 //! Background canvas compositor worker thread so UI frames never block on software rendering.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -23,6 +24,7 @@ pub(crate) struct RenderJob {
     pub pdf_epoch: u64,
     pub live_shape: Option<(usize, ShapeObject)>,
     pub editing_text_id: Option<minote_core::ObjectId>,
+    pub assets_dir: Option<PathBuf>,
 }
 
 pub(crate) struct RenderedFrameResult {
@@ -126,6 +128,7 @@ impl FrameRenderWorker {
                         pdf_epoch: job.pdf_epoch,
                         live_shape: job.live_shape.clone(),
                         editing_text_id: job.editing_text_id,
+                        assets_dir: job.assets_dir.as_deref(),
                     };
                     let (width, height) =
                         render_canvas_cached_into(&mut input, &mut page_cache, &mut out_rgba, true);

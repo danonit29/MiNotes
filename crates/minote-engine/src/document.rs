@@ -186,6 +186,8 @@ pub struct ImageObject {
     pub rect_pt: [f32; 4],
     pub asset_rel_path: String,
     pub crop_uv: [f32; 4],
+    #[serde(default)]
+    pub rotation_rad: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

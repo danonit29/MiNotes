@@ -11,7 +11,7 @@ use minote_core::{ColorRgba, ObjectId};
 use minote_engine::{
     DocumentKind, LibraryFilter, NoteDocument, PageBackground, TextObject, ViewportEngine,
 };
-use minote_graphics::{render_cover_thumbnail, render_viewport_cover_thumbnail};
+use minote_graphics::{render_cover_thumbnail_with_assets, render_viewport_cover_thumbnail_with_assets};
 use minote_pdf::{AutoPdfBackend, PdfBackend, PdfHandle, PdfSource, RenderRequest};
 use minote_storage::{CachedTileKey, LruTileCache, MiNoteWorkspace, TileEntry};
 
@@ -89,23 +89,33 @@ pub(crate) fn write_cover_thumbnail(
         );
     }
 
+    let assets_dir = ws.doc_dir(doc.id).join("assets");
     let Ok(mut tc) = tile_cache.lock() else {
         return;
     };
     let mut rgba = if let Some((vp, canvas_bg)) = viewport_ctx {
-        render_viewport_cover_thumbnail(
+        render_viewport_cover_thumbnail_with_assets(
             doc_for_render,
             vp,
             &mut tc,
             canvas_bg,
             COVER_THUMB_W,
             COVER_THUMB_H,
+            Some(assets_dir.as_path()),
         )
     } else {
         let Some(p0) = doc_for_render.pages.first() else {
             return;
         };
-        render_cover_thumbnail(p0, &doc_key, &mut tc, preset, COVER_THUMB_W, COVER_THUMB_H)
+        render_cover_thumbnail_with_assets(
+            p0,
+            &doc_key,
+            &mut tc,
+            preset,
+            COVER_THUMB_W,
+            COVER_THUMB_H,
+            Some(assets_dir.as_path()),
+        )
     };
     drop(tc);
 
@@ -164,6 +174,7 @@ pub(crate) fn spawn_cover_thumbnail_update(
 
     let doc_cloned = doc.clone();
     let target = ws.cover_thumb_path(doc.id);
+    let assets_dir = ws.doc_dir(doc.id).join("assets");
     let tile_cache_bg = Arc::clone(tile_cache);
     let wakeup_bg = Arc::clone(wakeup);
 
@@ -210,19 +221,28 @@ pub(crate) fn spawn_cover_thumbnail_update(
             return;
         };
         let mut rgba = if let Some((ref vp, canvas_bg)) = viewport_ctx {
-            render_viewport_cover_thumbnail(
+            render_viewport_cover_thumbnail_with_assets(
                 doc_for_render,
                 vp,
                 &mut tc,
                 canvas_bg,
                 COVER_THUMB_W,
                 COVER_THUMB_H,
+                Some(assets_dir.as_path()),
             )
         } else {
             let Some(p0) = doc_for_render.pages.first() else {
                 return;
             };
-            render_cover_thumbnail(p0, &doc_key, &mut tc, preset, COVER_THUMB_W, COVER_THUMB_H)
+            render_cover_thumbnail_with_assets(
+                p0,
+                &doc_key,
+                &mut tc,
+                preset,
+                COVER_THUMB_W,
+                COVER_THUMB_H,
+                Some(assets_dir.as_path()),
+            )
         };
         drop(tc);
 

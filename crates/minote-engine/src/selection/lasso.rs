@@ -3,7 +3,7 @@
 use minote_core::{ColorRgba, ObjectId, PagePoint, PageTransform, StrokeId};
 
 use super::spatial_index::StrokeSpatialIndex;
-use crate::document::{ShapeKind, ShapeObject, TextObject};
+use crate::document::{ImageObject, ShapeKind, ShapeObject, TextObject};
 use crate::ink::Stroke;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RotateHandleSide {
@@ -22,6 +22,7 @@ pub struct LassoState {
     pub selected_strokes: Vec<StrokeId>,
     pub selected_shapes: Vec<ObjectId>,
     pub selected_texts: Vec<ObjectId>,
+    pub selected_images: Vec<ObjectId>,
     pub selected_bounds: Option<[f32; 4]>,
     /// Oriented preview box `[cx, cy, half_w, half_h, angle_rad]` while rotating.
     pub preview_box: Option<[f32; 5]>,
@@ -34,6 +35,7 @@ impl LassoState {
         !self.selected_strokes.is_empty()
             || !self.selected_shapes.is_empty()
             || !self.selected_texts.is_empty()
+            || !self.selected_images.is_empty()
     }
 
     pub fn clear(&mut self) {
@@ -42,6 +44,17 @@ impl LassoState {
 
     /// Recomputes the union bounding box of every selected stroke, shape and text block.
     pub fn recompute_bounds(&mut self, strokes: &[Stroke], shapes: &[ShapeObject], texts: &[TextObject]) {
+        self.recompute_bounds_with_images(strokes, shapes, texts, &[]);
+    }
+
+    /// Recomputes the union bounding box including selected image/SVG objects.
+    pub fn recompute_bounds_with_images(
+        &mut self,
+        strokes: &[Stroke],
+        shapes: &[ShapeObject],
+        texts: &[TextObject],
+        images: &[ImageObject],
+    ) {
         let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
         let mut any = false;
         let mut grow = |r: [f32; 4]| {
@@ -60,6 +73,9 @@ impl LassoState {
         for t in texts.iter().filter(|t| self.selected_texts.contains(&t.id)) {
             grow(rotated_rect_bounds(t.rect_pt, t.rotation_rad));
         }
+        for img in images.iter().filter(|i| self.selected_images.contains(&i.id)) {
+            grow(rotated_rect_bounds(img.rect_pt, img.rotation_rad));
+        }
         self.selected_bounds = any.then_some(b);
     }
 
@@ -72,9 +88,23 @@ impl LassoState {
         shapes: &[ShapeObject],
         texts: &[TextObject],
     ) {
+        self.select_on_page_with_images(page_index, strokes, index, shapes, texts, &[]);
+    }
+
+    /// Finalizes a lasso gesture including page image/SVG objects.
+    pub fn select_on_page_with_images(
+        &mut self,
+        page_index: usize,
+        strokes: &[Stroke],
+        index: &StrokeSpatialIndex,
+        shapes: &[ShapeObject],
+        texts: &[TextObject],
+        images: &[ImageObject],
+    ) {
         self.selected_strokes.clear();
         self.selected_shapes.clear();
         self.selected_texts.clear();
+        self.selected_images.clear();
         self.selected_bounds = None;
         self.page_index = None;
 
@@ -91,6 +121,8 @@ impl LassoState {
                 self.selected_shapes.push(sh.id);
             } else if let Some(tx) = texts.iter().rev().find(|t| point_hits_text(pt, t, 6.0)) {
                 self.selected_texts.push(tx.id);
+            } else if let Some(img) = images.iter().rev().find(|i| point_hits_image(pt, i, 6.0)) {
+                self.selected_images.push(img.id);
             } else {
                 let cands = index.query_rect(pt.x - 8.0, pt.y - 8.0, pt.x + 8.0, pt.y + 8.0);
                 if let Some(s) = strokes
@@ -113,15 +145,23 @@ impl LassoState {
                 }
             }
             for t in texts {
-                let r = normalized_rect(t.rect_pt);
-                let center = PagePoint::new((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
-                let pts = [PagePoint::new(r[0], r[1]), PagePoint::new(r[2], r[3]), center];
-                if pts.iter().any(|p| point_in_polygon(*p, &self.polygon)) {
+                if rect_sample_points(t.rect_pt, t.rotation_rad)
+                    .iter()
+                    .any(|p| point_in_polygon(*p, &self.polygon))
+                {
                     self.selected_texts.push(t.id);
                 }
             }
+            for img in images {
+                if rect_sample_points(img.rect_pt, img.rotation_rad)
+                    .iter()
+                    .any(|p| point_in_polygon(*p, &self.polygon))
+                {
+                    self.selected_images.push(img.id);
+                }
+            }
         }
-        self.recompute_bounds(strokes, shapes, texts);
+        self.recompute_bounds_with_images(strokes, shapes, texts, images);
         self.rotate_side = RotateHandleSide::Right;
         self.page_index = self.has_selection().then_some(page_index);
     }
@@ -354,6 +394,33 @@ pub fn point_hits_text(pt: PagePoint, text: &TextObject, tol_pt: f32) -> bool {
     point_in_rect(local, text.rect_pt, tol_pt)
 }
 
+#[must_use]
+pub fn point_hits_image(pt: PagePoint, image: &ImageObject, tol_pt: f32) -> bool {
+    let local = unrotate_point(pt, image.rect_pt, image.rotation_rad);
+    point_in_rect(local, image.rect_pt, tol_pt)
+}
+
+fn rect_sample_points(rect_pt: [f32; 4], rotation_rad: f32) -> [PagePoint; 5] {
+    let r = normalized_rect(rect_pt);
+    let (cx, cy) = ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
+    let rot = |x: f32, y: f32| {
+        if rotation_rad.abs() <= 1e-4 {
+            PagePoint::new(x, y)
+        } else {
+            let (ca, sa) = (rotation_rad.cos(), rotation_rad.sin());
+            let (dx, dy) = (x - cx, y - cy);
+            PagePoint::new(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca)
+        }
+    };
+    [
+        rot(r[0], r[1]),
+        rot(r[2], r[1]),
+        rot(r[2], r[3]),
+        rot(r[0], r[3]),
+        PagePoint::new(cx, cy),
+    ]
+}
+
 fn point_in_rect(pt: PagePoint, r: [f32; 4], pad: f32) -> bool {
     let r = normalized_rect(r);
     pt.x >= r[0] - pad && pt.x <= r[2] + pad && pt.y >= r[1] - pad && pt.y <= r[3] + pad
@@ -495,49 +562,64 @@ pub fn point_hits_shape(pt: PagePoint, shape: &ShapeObject, tol_pt: f32) -> bool
     }
 }
 
+fn translate_rect(r: &mut [f32; 4], dx: f32, dy: f32) {
+    *r = [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy];
+}
+
+fn scale_rect(r: &mut [f32; 4], pivot: PagePoint, sx: f32, sy: f32) {
+    *r = [
+        pivot.x + (r[0] - pivot.x) * sx,
+        pivot.y + (r[1] - pivot.y) * sy,
+        pivot.x + (r[2] - pivot.x) * sx,
+        pivot.y + (r[3] - pivot.y) * sy,
+    ];
+}
+
+fn rotate_rect_around(r: &mut [f32; 4], rotation_rad: &mut f32, pivot: PagePoint, angle_rad: f32) {
+    let (ca, sa) = (angle_rad.cos(), angle_rad.sin());
+    let (cx, cy) = ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
+    let (dx, dy) = (cx - pivot.x, cy - pivot.y);
+    let shift_x = (pivot.x + dx * ca - dy * sa) - cx;
+    let shift_y = (pivot.y + dx * sa + dy * ca) - cy;
+    translate_rect(r, shift_x, shift_y);
+    *rotation_rad = (*rotation_rad + angle_rad).rem_euclid(std::f32::consts::TAU);
+}
+
 pub fn translate_shapes(shapes: &mut [ShapeObject], ids: &[ObjectId], dx: f32, dy: f32) {
     for s in shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
-        s.rect_pt = [
-            s.rect_pt[0] + dx,
-            s.rect_pt[1] + dy,
-            s.rect_pt[2] + dx,
-            s.rect_pt[3] + dy,
-        ];
+        translate_rect(&mut s.rect_pt, dx, dy);
     }
 }
 
 pub fn translate_texts(texts: &mut [TextObject], ids: &[ObjectId], dx: f32, dy: f32) {
     for t in texts.iter_mut().filter(|t| ids.contains(&t.id)) {
-        t.rect_pt = [
-            t.rect_pt[0] + dx,
-            t.rect_pt[1] + dy,
-            t.rect_pt[2] + dx,
-            t.rect_pt[3] + dy,
-        ];
+        translate_rect(&mut t.rect_pt, dx, dy);
+    }
+}
+
+pub fn translate_images(images: &mut [ImageObject], ids: &[ObjectId], dx: f32, dy: f32) {
+    for img in images.iter_mut().filter(|i| ids.contains(&i.id)) {
+        translate_rect(&mut img.rect_pt, dx, dy);
     }
 }
 
 pub fn scale_shapes_in_box(shapes: &mut [ShapeObject], ids: &[ObjectId], pivot: PagePoint, sx: f32, sy: f32) {
     for s in shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
-        s.rect_pt = [
-            pivot.x + (s.rect_pt[0] - pivot.x) * sx,
-            pivot.y + (s.rect_pt[1] - pivot.y) * sy,
-            pivot.x + (s.rect_pt[2] - pivot.x) * sx,
-            pivot.y + (s.rect_pt[3] - pivot.y) * sy,
-        ];
+        scale_rect(&mut s.rect_pt, pivot, sx, sy);
     }
 }
 
 pub fn scale_texts_in_box(texts: &mut [TextObject], ids: &[ObjectId], pivot: PagePoint, sx: f32, sy: f32) {
     let font_scale = ((sx + sy) * 0.5).clamp(0.25, 6.0);
     for t in texts.iter_mut().filter(|t| ids.contains(&t.id)) {
-        t.rect_pt = [
-            pivot.x + (t.rect_pt[0] - pivot.x) * sx,
-            pivot.y + (t.rect_pt[1] - pivot.y) * sy,
-            pivot.x + (t.rect_pt[2] - pivot.x) * sx,
-            pivot.y + (t.rect_pt[3] - pivot.y) * sy,
-        ];
+        scale_rect(&mut t.rect_pt, pivot, sx, sy);
         t.font_size_pt = (t.font_size_pt * font_scale).clamp(4.0, 400.0);
+    }
+}
+
+pub fn scale_images_in_box(images: &mut [ImageObject], ids: &[ObjectId], pivot: PagePoint, sx: f32, sy: f32) {
+    for img in images.iter_mut().filter(|i| ids.contains(&i.id)) {
+        scale_rect(&mut img.rect_pt, pivot, sx, sy);
     }
 }
 
@@ -604,37 +686,20 @@ pub fn rotate_shapes_around(shapes: &mut [ShapeObject], ids: &[ObjectId], pivot:
                 pivot.y + bx * sa + by * ca,
             ];
         } else {
-            let cx = (s.rect_pt[0] + s.rect_pt[2]) * 0.5;
-            let cy = (s.rect_pt[1] + s.rect_pt[3]) * 0.5;
-            let (dx, dy) = (cx - pivot.x, cy - pivot.y);
-            let shift_x = (pivot.x + dx * ca - dy * sa) - cx;
-            let shift_y = (pivot.y + dx * sa + dy * ca) - cy;
-            s.rect_pt = [
-                s.rect_pt[0] + shift_x,
-                s.rect_pt[1] + shift_y,
-                s.rect_pt[2] + shift_x,
-                s.rect_pt[3] + shift_y,
-            ];
-            s.rotation_rad = (s.rotation_rad + angle_rad).rem_euclid(std::f32::consts::TAU);
+            rotate_rect_around(&mut s.rect_pt, &mut s.rotation_rad, pivot, angle_rad);
         }
     }
 }
 
 pub fn rotate_texts_around(texts: &mut [TextObject], ids: &[ObjectId], pivot: PagePoint, angle_rad: f32) {
-    let (ca, sa) = (angle_rad.cos(), angle_rad.sin());
     for t in texts.iter_mut().filter(|t| ids.contains(&t.id)) {
-        let cx = (t.rect_pt[0] + t.rect_pt[2]) * 0.5;
-        let cy = (t.rect_pt[1] + t.rect_pt[3]) * 0.5;
-        let (dx, dy) = (cx - pivot.x, cy - pivot.y);
-        let shift_x = (pivot.x + dx * ca - dy * sa) - cx;
-        let shift_y = (pivot.y + dx * sa + dy * ca) - cy;
-        t.rect_pt = [
-            t.rect_pt[0] + shift_x,
-            t.rect_pt[1] + shift_y,
-            t.rect_pt[2] + shift_x,
-            t.rect_pt[3] + shift_y,
-        ];
-        t.rotation_rad = (t.rotation_rad + angle_rad).rem_euclid(std::f32::consts::TAU);
+        rotate_rect_around(&mut t.rect_pt, &mut t.rotation_rad, pivot, angle_rad);
+    }
+}
+
+pub fn rotate_images_around(images: &mut [ImageObject], ids: &[ObjectId], pivot: PagePoint, angle_rad: f32) {
+    for img in images.iter_mut().filter(|i| ids.contains(&i.id)) {
+        rotate_rect_around(&mut img.rect_pt, &mut img.rotation_rad, pivot, angle_rad);
     }
 }
 

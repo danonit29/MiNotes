@@ -5,8 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use minote_core::{DocId, ToolKind};
 use minote_engine::{PageBackground, ShapeKind, ShapeStrokeStyle, build_stroke_segments};
+use minote_graphics::rasterize_image_object_straight_rgba;
 use minote_pdf::{
-    ExportCapsule, ExportPageOverlay, ExportShape, ExportShapeKind, ExportShapeStyle,
+    ExportCapsule, ExportImage, ExportPageOverlay, ExportShape, ExportShapeKind, ExportShapeStyle,
     ExportStroke, LopdfEditor, PdfSource, RenderRequest,
 };
 use minote_storage::{CachedTileKey, TileEntry};
@@ -34,6 +35,7 @@ impl MiNoteEngineHandle {
         else {
             return;
         };
+        let assets_dir = self.workspace.doc_dir(doc_id).join("assets");
         let overlays: Vec<ExportPageOverlay> = doc
             .pages
             .iter()
@@ -102,6 +104,24 @@ impl MiNoteEngineHandle {
                         },
                     })
                     .collect();
+                let images = p
+                    .images
+                    .iter()
+                    .filter_map(|img| {
+                        let (width_px, height_px, rgba8) = rasterize_image_object_straight_rgba(
+                            Some(assets_dir.as_path()),
+                            img,
+                            300.0,
+                        )?;
+                        Some(ExportImage {
+                            rect_pt: img.rect_pt,
+                            rotation_rad: img.rotation_rad,
+                            width_px,
+                            height_px,
+                            rgba8,
+                        })
+                    })
+                    .collect();
                 ExportPageOverlay {
                     page_index: i,
                     is_blank_inserted: matches!(p.background, PageBackground::Paper { .. }),
@@ -110,6 +130,7 @@ impl MiNoteEngineHandle {
                     strokes,
                     highlights: Vec::new(),
                     shapes,
+                    images,
                 }
             })
             .collect();

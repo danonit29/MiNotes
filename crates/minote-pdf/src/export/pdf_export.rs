@@ -67,6 +67,16 @@ pub struct ExportAnnotationRect {
     pub text: Option<String>,
 }
 
+/// Rasterized or cropped image overlay for PDF export (straight RGBA8 pixels).
+#[derive(Clone, Debug)]
+pub struct ExportImage {
+    pub rect_pt: [f32; 4],
+    pub rotation_rad: f32,
+    pub width_px: u32,
+    pub height_px: u32,
+    pub rgba8: Vec<u8>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ExportPageOverlay {
     pub page_index: usize,
@@ -76,6 +86,7 @@ pub struct ExportPageOverlay {
     pub strokes: Vec<ExportStroke>,
     pub highlights: Vec<ExportAnnotationRect>,
     pub shapes: Vec<ExportShape>,
+    pub images: Vec<ExportImage>,
 }
 
 pub(crate) const HIGHLIGHT_GS_NAME: &str = "GSMinoteHL";
@@ -365,8 +376,13 @@ fn append_shape_ops(ops: &mut Vec<Operation>, shape: &ExportShape, h: f32) {
     ops.push(Operation::new("Q", vec![]));
 }
 
-/// Registers `/GSMinoteHL` (translucent multiply) in the page resources without touching other pages.
-fn ensure_page_extgstate(doc: &mut Document, page_id: ObjectId, gs_id: ObjectId) {
+/// Registers `/GSMinoteHL` and image XObjects in the page resources without touching other pages.
+fn ensure_page_resources(
+    doc: &mut Document,
+    page_id: ObjectId,
+    gs_id: ObjectId,
+    xobjects: &[(String, ObjectId)],
+) {
     fn resolve_dict(doc: &Document, obj: &Object) -> Option<Dictionary> {
         match obj {
             Object::Dictionary(d) => Some(d.clone()),
@@ -398,9 +414,86 @@ fn ensure_page_extgstate(doc: &mut Document, page_id: ObjectId, gs_id: ObjectId)
         .unwrap_or_default();
     ext.set(HIGHLIGHT_GS_NAME, Object::Reference(gs_id));
     resources.set("ExtGState", Object::Dictionary(ext));
+    if !xobjects.is_empty() {
+        let mut xobj_dict = resources
+            .get(b"XObject")
+            .ok()
+            .and_then(|o| resolve_dict(doc, o))
+            .unwrap_or_default();
+        for (name, id) in xobjects {
+            xobj_dict.set(name.as_bytes(), Object::Reference(*id));
+        }
+        resources.set("XObject", Object::Dictionary(xobj_dict));
+    }
     if let Ok(page_dict) = doc.get_dictionary_mut(page_id) {
         page_dict.set("Resources", Object::Dictionary(resources));
     }
+}
+
+struct PreparedImage {
+    name: String,
+    id: ObjectId,
+    rect_pt: [f32; 4],
+    rotation_rad: f32,
+}
+
+fn prepare_page_images(doc: &mut Document, images: &[ExportImage]) -> Vec<PreparedImage> {
+    let mut out = Vec::new();
+    for (idx, img) in images.iter().enumerate() {
+        let expected_len = (img.width_px as usize)
+            .saturating_mul(img.height_px as usize)
+            .saturating_mul(4);
+        if img.width_px == 0 || img.height_px == 0 || img.rgba8.len() != expected_len {
+            continue;
+        }
+        let px_count = (img.width_px as usize) * (img.height_px as usize);
+        let mut rgb = Vec::with_capacity(px_count * 3);
+        let mut alpha = Vec::with_capacity(px_count);
+        let mut has_alpha = false;
+        for px in img.rgba8.as_chunks::<4>().0 {
+            rgb.extend_from_slice(&px[0..3]);
+            alpha.push(px[3]);
+            if px[3] < 255 {
+                has_alpha = true;
+            }
+        }
+        let smask_id = if has_alpha {
+            let smask_dict = dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Image",
+                "Width" => i64::from(img.width_px),
+                "Height" => i64::from(img.height_px),
+                "ColorSpace" => "DeviceGray",
+                "BitsPerComponent" => 8_i64,
+            };
+            let mut smask_stream = Stream::new(smask_dict, alpha);
+            let _ = smask_stream.compress();
+            Some(doc.add_object(smask_stream))
+        } else {
+            None
+        };
+        let mut img_dict = dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Image",
+            "Width" => i64::from(img.width_px),
+            "Height" => i64::from(img.height_px),
+            "ColorSpace" => "DeviceRGB",
+            "BitsPerComponent" => 8_i64,
+        };
+        if let Some(sm_id) = smask_id {
+            img_dict.set("SMask", sm_id);
+        }
+        let mut img_stream = Stream::new(img_dict, rgb);
+        let _ = img_stream.compress();
+        let img_id = doc.add_object(img_stream);
+        out.push(PreparedImage {
+            name: format!("ImMinote{idx}"),
+            id: img_id,
+            rect_pt: img.rect_pt,
+            rotation_rad: img.rotation_rad,
+        });
+    }
+    out
 }
 
 pub(crate) fn export_annotated_pdf_impl(
@@ -423,6 +516,7 @@ pub(crate) fn export_annotated_pdf_impl(
         let pages_id = doc.new_object_id();
         let mut kids = Vec::new();
         for ov in overlays {
+            let page_images = prepare_page_images(&mut doc, &ov.images);
             let page_id = doc.new_object_id();
             let mut page_dict = Dictionary::new();
             page_dict.set("Type", "Page");
@@ -436,13 +530,18 @@ pub(crate) fn export_annotated_pdf_impl(
                     Object::Real(f64::from(ov.height_pt)),
                 ],
             );
-            page_dict.set(
-                "Resources",
-                dictionary! {
-                    "ExtGState" => dictionary! { HIGHLIGHT_GS_NAME => hl_gs_id },
-                },
-            );
-            let ops = build_overlay_ops(ov);
+            let mut resources = dictionary! {
+                "ExtGState" => dictionary! { HIGHLIGHT_GS_NAME => hl_gs_id },
+            };
+            if !page_images.is_empty() {
+                let mut xobj_dict = Dictionary::new();
+                for img in &page_images {
+                    xobj_dict.set(img.name.as_bytes(), Object::Reference(img.id));
+                }
+                resources.set("XObject", Object::Dictionary(xobj_dict));
+            }
+            page_dict.set("Resources", resources);
+            let ops = build_overlay_ops(ov, &page_images);
             let content = Content { operations: ops };
             let encoded = content.encode().map_err(|e| PdfError::Edit(e.to_string()))?;
             let content_id = doc.add_object(Stream::new(Dictionary::new(), encoded));
@@ -465,11 +564,14 @@ pub(crate) fn export_annotated_pdf_impl(
         for ov in overlays {
             let page_num = (ov.page_index as u32) + 1;
             if let Some(&page_id) = pages.get(&page_num) {
-                let ops = build_overlay_ops(ov);
+                let page_images = prepare_page_images(&mut doc, &ov.images);
+                let ops = build_overlay_ops(ov, &page_images);
                 if ops.is_empty() {
                     continue;
                 }
-                ensure_page_extgstate(&mut doc, page_id, hl_gs_id);
+                let xobjs: Vec<(String, ObjectId)> =
+                    page_images.iter().map(|i| (i.name.clone(), i.id)).collect();
+                ensure_page_resources(&mut doc, page_id, hl_gs_id, &xobjs);
                 doc.add_to_page_content(page_id, Content { operations: ops })
                     .map_err(|e| PdfError::Edit(e.to_string()))?;
             }
@@ -480,7 +582,33 @@ pub(crate) fn export_annotated_pdf_impl(
     Ok(())
 }
 
-fn build_overlay_ops(ov: &ExportPageOverlay) -> Vec<Operation> {
+fn append_image_ops(ops: &mut Vec<Operation>, img: &PreparedImage, page_h: f32) {
+    let x_min = img.rect_pt[0].min(img.rect_pt[2]);
+    let x_max = img.rect_pt[0].max(img.rect_pt[2]);
+    let y_min = img.rect_pt[1].min(img.rect_pt[3]);
+    let y_max = img.rect_pt[1].max(img.rect_pt[3]);
+    let w = (x_max - x_min).max(1.0);
+    let h_box = (y_max - y_min).max(1.0);
+    let cx_pdf = (x_min + x_max) * 0.5;
+    let cy_pdf = page_h - (y_min + y_max) * 0.5;
+    let theta = -img.rotation_rad;
+    let (ca, sa) = (theta.cos(), theta.sin());
+    let a = ca * w;
+    let b = sa * w;
+    let c = -sa * h_box;
+    let d = ca * h_box;
+    let e = cx_pdf - 0.5 * (a + c);
+    let f = cy_pdf - 0.5 * (b + d);
+    ops.push(Operation::new("q", vec![]));
+    ops.push(Operation::new(
+        "cm",
+        vec![real(a), real(b), real(c), real(d), real(e), real(f)],
+    ));
+    ops.push(Operation::new("Do", vec![Object::Name(img.name.as_bytes().to_vec())]));
+    ops.push(Operation::new("Q", vec![]));
+}
+
+fn build_overlay_ops(ov: &ExportPageOverlay, page_images: &[PreparedImage]) -> Vec<Operation> {
     let mut ops = Vec::new();
     let h = ov.height_pt;
 
@@ -528,6 +656,10 @@ fn build_overlay_ops(ov: &ExportPageOverlay) -> Vec<Operation> {
         ops.push(Operation::new("Q", vec![]));
     }
 
+    for img in page_images {
+        append_image_ops(&mut ops, img, h);
+    }
+
     for shape in &ov.shapes {
         append_shape_ops(&mut ops, shape, h);
     }
@@ -567,4 +699,56 @@ fn build_overlay_ops(ov: &ExportPageOverlay) -> Vec<Operation> {
         ops.push(Operation::new("Q", vec![]));
     }
     ops
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exports_rgba_image_with_smask_xobject() {
+        let dir = std::env::temp_dir().join(format!(
+            "minote_pdf_img_export_{}",
+            minote_core::ObjectId::new().0
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out_pdf = dir.join("with_image.pdf");
+        let overlay = ExportPageOverlay {
+            page_index: 0,
+            is_blank_inserted: true,
+            width_pt: 595.0,
+            height_pt: 842.0,
+            strokes: Vec::new(),
+            highlights: Vec::new(),
+            shapes: Vec::new(),
+            images: vec![ExportImage {
+                rect_pt: [50.0, 100.0, 250.0, 200.0],
+                rotation_rad: 0.25,
+                width_px: 2,
+                height_px: 2,
+                rgba8: vec![
+                    211, 50, 64, 255, // opaque red
+                    0, 0, 0, 0, // transparent
+                    30, 144, 255, 180, // semi-transparent blue
+                    255, 255, 255, 255,
+                ],
+            }],
+        };
+
+        export_annotated_pdf_impl(None, &[overlay], &out_pdf).unwrap();
+        let loaded = Document::load(&out_pdf).unwrap();
+        let pages = loaded.get_pages();
+        let page_id = pages.get(&1).copied().unwrap();
+        let res = loaded
+            .get_dictionary(page_id)
+            .unwrap()
+            .get(b"Resources")
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        let xobjs = res.get(b"XObject").unwrap().as_dict().unwrap();
+        assert!(xobjs.get(b"ImMinote0").is_ok());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

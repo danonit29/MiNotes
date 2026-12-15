@@ -3,7 +3,11 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use minote_core::{ObjectId, PenSample, PointerKind, ScreenPoint, ToolKind, pen::PenButtonAction};
-use minote_engine::{LaserTrailPoint, ShapeObject, TapeObject, erase_partial_stroke, recognize_smart_shape};
+use minote_engine::{
+    ImageObject, LaserTrailPoint, PageLayoutMode, ShapeObject, TapeObject, erase_partial_stroke,
+    recognize_smart_shape,
+};
+use minote_graphics::probe_image_natural_size;
 use minote_storage::DocumentCommand;
 
 use crate::input::shape_ops::{
@@ -57,15 +61,17 @@ impl MiNoteEngineHandle {
         let Some(page) = s.doc.pages.get(page_idx) else {
             return;
         };
-        let (removed_strokes, removed_shapes, removed_texts) = selected_content(&self.lasso, page);
+        let sel = selected_content(&self.lasso, page);
         let cmd = DocumentCommand::PatchPageContent {
             page_index: page_idx,
-            removed_strokes,
+            removed_strokes: sel.strokes,
             added_strokes: Vec::new(),
-            removed_shapes,
+            removed_shapes: sel.shapes,
             added_shapes: Vec::new(),
-            removed_texts,
+            removed_texts: sel.texts,
             added_texts: Vec::new(),
+            removed_images: sel.images,
+            added_images: Vec::new(),
         };
         s.history.execute(cmd, &mut s.doc, Some(&jp));
         s.doc.modified_at = chrono::Utc::now();
@@ -96,7 +102,7 @@ impl MiNoteEngineHandle {
         let Some(page) = s.doc.pages.get_mut(tf.page_index) else {
             return;
         };
-        let (added_strokes, added_shapes, added_texts) = selected_content(&self.lasso, page);
+        let added = selected_content(&self.lasso, page);
         let removed_strokes = tf
             .before_strokes
             .iter()
@@ -115,18 +121,27 @@ impl MiNoteEngineHandle {
             .filter(|tx| self.lasso.selected_texts.contains(&tx.id))
             .cloned()
             .collect();
+        let removed_images = tf
+            .before_images
+            .iter()
+            .filter(|img| self.lasso.selected_images.contains(&img.id))
+            .cloned()
+            .collect();
         page.strokes = tf.before_strokes;
         page.shapes = tf.before_shapes;
         page.texts = tf.before_texts;
+        page.images = tf.before_images;
         s.history.execute(
             DocumentCommand::PatchPageContent {
                 page_index: tf.page_index,
                 removed_strokes,
-                added_strokes,
+                added_strokes: added.strokes,
                 removed_shapes,
-                added_shapes,
+                added_shapes: added.shapes,
                 removed_texts,
-                added_texts,
+                added_texts: added.texts,
+                removed_images,
+                added_images: added.images,
             },
             &mut s.doc,
             Some(&jp),
@@ -467,6 +482,8 @@ impl MiNoteEngineHandle {
                                     added_shapes: Vec::new(),
                                     removed_texts: Vec::new(),
                                     added_texts: Vec::new(),
+                                    removed_images: Vec::new(),
+                                    added_images: Vec::new(),
                                 },
                                 &mut session.doc,
                                 Some(&jp),
@@ -556,12 +573,13 @@ impl MiNoteEngineHandle {
                     } else if self.lasso.drawing {
                         self.lasso.drawing = false;
                         if let Some(page) = session.doc.pages.get(page_idx) {
-                            self.lasso.select_on_page(
+                            self.lasso.select_on_page_with_images(
                                 page_idx,
                                 &page.strokes,
                                 &page.spatial_index,
                                 &page.shapes,
                                 &page.texts,
+                                &page.images,
                             );
                         }
                         needs_redraw = true;
@@ -569,6 +587,23 @@ impl MiNoteEngineHandle {
                 }
                 _ => {}
             },
+            ToolKind::ImageTool => {
+                if kind_code == 0 {
+                    let assets_dir = self.workspace.doc_dir(doc_id).join("assets");
+                    if let Some(img) =
+                        insert_image_dialog_at(&assets_dir, &jp, session, page_idx, page_pt)
+                    {
+                        self.lasso.clear();
+                        self.lasso.page_index = Some(page_idx);
+                        self.lasso.selected_images.push(img.id);
+                        self.lasso.selected_bounds = Some(img.rect_pt);
+                        self.active_tool = ToolKind::Lasso;
+                        self.status_message = "Inserted image".to_string();
+                        needs_redraw = true;
+                    }
+                    self.active_pen_xform = None;
+                }
+            }
             _ => {
                 let color = PALETTE[self.active_color_index];
                 match kind_code {
@@ -680,4 +715,58 @@ fn recent_stroke_endpoints(page: &minote_engine::Page) -> Vec<minote_core::PageP
         })
         .flatten()
         .collect()
+}
+
+fn insert_image_dialog_at(
+    assets_dir: &std::path::Path,
+    journal_path: &std::path::Path,
+    session: &mut crate::OpenDocSession,
+    page_idx: usize,
+    page_pt: minote_core::PagePoint,
+) -> Option<ImageObject> {
+    let src_path = rfd::FileDialog::new()
+        .add_filter("Images & SVG", &["png", "jpg", "jpeg", "webp", "svg", "svgz"])
+        .pick_file()?;
+    let ext = src_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|e| matches!(e.as_str(), "png" | "jpg" | "jpeg" | "webp" | "svg" | "svgz"))?;
+    let file_name = format!("{}.{}", uuid::Uuid::new_v4(), ext);
+    std::fs::create_dir_all(assets_dir).ok()?;
+    let dst_path = assets_dir.join(&file_name);
+    std::fs::copy(&src_path, &dst_path).ok()?;
+
+    let (nat_w, nat_h) = probe_image_natural_size(&dst_path).unwrap_or((240.0, 180.0));
+    let page = session.doc.pages.get(page_idx)?;
+    let max_side = (page.width_pt.min(page.height_pt) * 0.45).clamp(120.0, 260.0);
+    let scale = max_side / nat_w.max(nat_h).max(1.0);
+    let w = (nat_w * scale).max(32.0);
+    let h = (nat_h * scale).max(32.0);
+    let mut x0 = page_pt.x - w * 0.5;
+    let mut y0 = page_pt.y - h * 0.5;
+    if session.viewport.layout != PageLayoutMode::Infinite {
+        let max_x = (page.width_pt - w - 8.0).max(8.0);
+        let max_y = (page.height_pt - h - 8.0).max(8.0);
+        x0 = x0.clamp(8.0, max_x);
+        y0 = y0.clamp(8.0, max_y);
+    }
+
+    let img = ImageObject {
+        id: ObjectId::new(),
+        rect_pt: [x0, y0, x0 + w, y0 + h],
+        asset_rel_path: format!("assets/{file_name}"),
+        crop_uv: [0.0, 0.0, 1.0, 1.0],
+        rotation_rad: 0.0,
+    };
+    session.history.execute(
+        DocumentCommand::AddImage {
+            page_index: page_idx,
+            image: img.clone(),
+        },
+        &mut session.doc,
+        Some(journal_path),
+    );
+    session.doc.modified_at = chrono::Utc::now();
+    Some(img)
 }

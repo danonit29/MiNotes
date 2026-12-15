@@ -73,6 +73,28 @@ struct MiNoteArchivePayload {
     manifest: DocumentManifest,
     page_inks: Vec<(PageId, Vec<u8>)>,
     pdf_bytes: Option<Vec<u8>>,
+    #[serde(default)]
+    image_assets: HashMap<String, Vec<u8>>,
+}
+
+fn sanitize_rel_asset_path(raw: &str) -> Option<(String, PathBuf)> {
+    let normalized = raw.trim().replace('\\', "/");
+    if normalized.is_empty() || normalized.starts_with('/') || normalized.contains(':') {
+        return None;
+    }
+    let mut rel_buf = PathBuf::new();
+    let mut parts = Vec::new();
+    for seg in normalized.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return None;
+        }
+        rel_buf.push(seg);
+        parts.push(seg);
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some((parts.join("/"), rel_buf))
 }
 
 /// Lightweight dirty-page payload queued for asynchronous background persistence.
@@ -464,6 +486,29 @@ impl MiNoteWorkspace {
         } else {
             None
         };
+        let doc_dir = self.doc_dir(doc.id);
+        let mut image_assets = HashMap::new();
+        for p in &doc.pages {
+            for img in &p.images {
+                let Some((key, rel_buf)) = sanitize_rel_asset_path(&img.asset_rel_path) else {
+                    continue;
+                };
+                if image_assets.contains_key(&key) {
+                    continue;
+                }
+                let candidate = doc_dir.join(&rel_buf);
+                let src_path = if candidate.exists() {
+                    candidate
+                } else {
+                    doc_dir.join("assets").join(&rel_buf)
+                };
+                if src_path.is_file()
+                    && let Ok(bytes) = fs::read(&src_path)
+                {
+                    image_assets.insert(key, bytes);
+                }
+            }
+        }
         let payload = MiNoteArchivePayload {
             manifest: DocumentManifest {
                 schema_version: 1,
@@ -481,6 +526,7 @@ impl MiNoteWorkspace {
             },
             page_inks,
             pdf_bytes,
+            image_assets,
         };
         let json_bytes = serde_json::to_vec(&payload).map_err(|e| MiNoteError::Serde(e.to_string()))?;
         let mut compressed = Vec::new();
@@ -509,6 +555,16 @@ impl MiNoteWorkspace {
         } else {
             None
         };
+        for (rel_path, bytes) in payload.image_assets {
+            let Some((_, rel_buf)) = sanitize_rel_asset_path(&rel_path) else {
+                continue;
+            };
+            let dst = doc_dir.join(rel_buf);
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            atomic_write_bytes(&dst, &bytes)?;
+        }
 
         let mut pages = Vec::new();
         for (pm, (_, ink_bytes)) in payload.manifest.pages.into_iter().zip(payload.page_inks) {
@@ -590,6 +646,27 @@ mod tests {
         ws.export_minote_archive(&loaded, &archive).unwrap();
         let imported = ws.import_minote_archive(&archive, None).unwrap();
         assert_eq!(imported.pages[0].strokes.len(), 1);
+
+        // Verify .minote archive preserves embedded SVG image assets and rejects path traversal.
+        assert!(sanitize_rel_asset_path("../escape.svg").is_none());
+        let img_rel = "assets/sticker.svg".to_string();
+        let src_asset = ws.doc_dir(doc.id).join("assets").join("sticker.svg");
+        std::fs::create_dir_all(src_asset.parent().unwrap()).unwrap();
+        std::fs::write(&src_asset, b"<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        let mut doc_with_img = ws.load_document(doc.id).unwrap();
+        doc_with_img.pages[0].images.push(ImageObject {
+            id: minote_core::ObjectId::new(),
+            rect_pt: [10.0, 20.0, 110.0, 120.0],
+            asset_rel_path: img_rel.clone(),
+            crop_uv: [0.0, 0.0, 1.0, 1.0],
+            rotation_rad: 0.0,
+        });
+        ws.save_document(&doc_with_img).unwrap();
+        let archive_img = dir.join("export_img.minote");
+        ws.export_minote_archive(&doc_with_img, &archive_img).unwrap();
+        let imported_img = ws.import_minote_archive(&archive_img, None).unwrap();
+        assert_eq!(imported_img.pages[0].images.len(), 1);
+        assert!(ws.doc_dir(imported_img.id).join(&img_rel).is_file());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

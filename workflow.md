@@ -11,9 +11,9 @@ Tài liệu này là **Nguồn Sự Thật Duy Nhất (SSOT)** mô tả đầy �
 - **Thành phần công nghệ chính**:
   - **Desktop UI**: **Flutter** (`3.50.1` / Dart `3.14.0`, `material_ui: ^1.1.0`, `ffi: ^2.1.3`) với custom borderless Win32 Chrome (`WM_NCCALCSIZE`, `WM_NCHITTEST`) tại `minote.desktop.flutter/`.
   - **Rust FFI Bridge**: `crates/minote-ffi` (`cdylib` + `rlib`, xuất `minote_ffi.dll`, JSON command dispatch + binary pixel buffer straight RGBA8).
-  - **PDF Engine**: `hayro` `0.9.0` (render đa luồng, `catch_unwind`, `PageText` và `ReadingColors`), `lopdf` `0.48.0` (Outline, Merge, Split, Rotate, Export Vector PDF), `memmap2` `0.9`, `kurbo` `0.13`.
+  - **PDF Engine**: `hayro` `0.9.0` (render đa luồng, `catch_unwind`, `PageText` và `ReadingColors`), `lopdf` `0.48.0` (Outline, Merge, Split, Rotate, Export Vector PDF + ảnh `/XObject`), `fontique` `0.14.0` (fallback font đa nền tảng), `memmap2` `0.9`, `kurbo` `0.13`.
   - **Ink, Geometry & Spatial Index**: `glam` `0.29`, `rstar` `0.12` (R-Tree cho Lasso & Eraser), `OneEuroFilter`, `catmull_rom_resample`, `MotionPredictor`, `SmartShape`.
-  - **2D Compositor & Shaders**: `tiny-skia` `0.12.0` (6-layer compositor xuất Premultiplied RGBA8, giải premultiply sang straight RGBA8 cho `ui.decodeImageFromPixels`) + bộ shader WGSL tại `shaders/*.wgsl`.
+  - **2D Compositor, Text & Vector SVG**: `tiny-skia` `0.12.0` (6-layer compositor xuất Premultiplied RGBA8, giải premultiply sang straight RGBA8 cho `ui.decodeImageFromPixels`), `parley` `0.14.0` + `fontique` `0.14.0` + `skrifa` `0.50.0` (OpenType shaping & tìm font hệ thống đa nền tảng), `resvg` `0.51.0` + `usvg` `0.51.0` (render SVG/SVGZ sắc nét theo zoom), bộ shader WGSL tại `shaders/*.wgsl`.
   - **Pen Input (Windows)**: `windows-sys` `0.59` (`WM_POINTER*`, `GetPointerPenInfoHistory`, `ScreenToClient`, `GetDpiForWindow`, nạp động `Wintab32.dll`) kết hợp Flutter `PointerEvent` (`stylus`, `invertedStylus`, `pressure`, `tilt`, `orientation`).
   - **Storage & Cache**: `rusqlite` `0.32` (`bundled`, SQLite WAL + FTS5), `zstd` `0.13`, `crc32fast` `1.4`, `serde` / `serde_json` / `toml`.
 
@@ -64,7 +64,7 @@ J:\MiNotes\
 │   │       │   └── sample_pdf.rs               # generate_sample_physics_pdf() tạo PDF mẫu kèm Outline thật
 │   │       └── export/
 │   │           ├── mod.rs                      # Export trait / re-export định dạng xuất
-│   │           └── pdf_export.rs               # Export Vector PDF: capsule thanh đậm, ExtGState Highlighter, hình học
+│   │           └── pdf_export.rs               # Export Vector PDF: capsule thanh đậm, ExtGState Highlighter, hình học, Image XObject + SMask
 │   │
 │   ├── minote-engine/                          # [L2] Lõi nghiệp vụ thống nhất (Document, Ink, Brush, Selection, Viewport)
 │   │   ├── Cargo.toml
@@ -81,8 +81,8 @@ J:\MiNotes\
 │   │       │   ├── behaviors.rs                # BrushTipSpec, compute_stroke_radii(), width_for_point(), TaperProfile
 │   │       │   └── extruder.rs                 # build_stroke_contour(), chisel highlighter, self-intersection clamp & AA mesh
 │   │       ├── smart_shape.rs                  # recognize_smart_shape() nhận diện Line, Rectangle, Ellipse, Triangle
-│   │       ├── selection.rs                    # StrokeSpatialIndex (rstar R-Tree), LassoState, erase_partial_stroke(), translate/scale_rotate/recolor, RulerState
-│   │       ├── document.rs                     # DocumentKind (6 loại), PageBackground (Paper | PdfPage), NoteDocument, Page, TapeObject, create_sample_calculus_notebook()
+│   │       ├── selection/                      # StrokeSpatialIndex (rstar R-Tree), LassoState (stroke/shape/text/image), erase_partial_stroke(), translate/scale_rotate/recolor
+│   │       ├── document.rs                     # DocumentKind (6 loại), PageBackground (Paper | PdfPage), NoteDocument, Page, ImageObject, TapeObject, create_sample_calculus_notebook()
 │   │       ├── viewport.rs                     # ViewportEngine (Continuous/Single/TwoPage, Gapless, FitWidth/FitPage/Actual, reading_anchor, Back/Forward, required_pdf_tiles)
 │   │       └── library.rs                      # LibraryFilter, FolderItem, DocumentSummary
 │   │
@@ -101,10 +101,15 @@ J:\MiNotes\
 │   │   ├── Cargo.toml
 │   │   └── src/
 │   │       ├── lib.rs
-│   │       ├── text_draw.rs                    # draw_text_block() font bitmap 5x7 dựng sẵn cho Canvas
+│   │       ├── text_draw.rs                    # Render Rich Text đa nền tảng bằng parley + fontique + skrifa (fallback bitmap 5x7)
 │   │       ├── cache.rs                        # StaticPageCache & compute_base_content_hash(), stroke_sig()
 │   │       ├── paper.rs                        # draw_paper_pattern() & draw_infinite_paper_pattern()
-│   │       ├── ink_draw.rs                     # Vẽ nét mực, Pencil hạt, hình học, Tape, Ruler & Selection box
+│   │       ├── draw/
+│   │       │   ├── mod.rs                      # Re-export image_draw, overlay_draw, shape_draw, stroke_draw
+│   │       │   ├── image_draw.rs               # Cache LRU + render SVG/SVGZ (resvg/usvg) & PNG/JPEG/WebP + probe/rasterize PDF
+│   │       │   ├── overlay_draw.rs             # Laser trail, Lasso polygon, Selection box, Cursor & Ruler
+│   │       │   ├── shape_draw.rs               # Vẽ Image/Shape/Text/Tape trên Page
+│   │       │   └── stroke_draw.rs              # Vẽ nét mực, Pencil hạt, Highlighter trên Canvas
 │   │       └── compositor.rs                   # render_canvas() ghép 6 lớp & PDF 512x512 tiles + render_thumbnail()
 │   │
 │   ├── minote-platform/                        # [L4] Trừu tượng phần cứng bảng vẽ & OS
@@ -318,9 +323,9 @@ Mọi đợt chỉnh sửa code **bắt buộc** đi qua đầy đủ các bư�
    flutter build windows --release
    Pop-Location
    ```
-3. **Tự kiểm thử khởi chạy `MiNote.exe`**:
+3. **Tự kiểm thử khởi chạy `MiNotes.exe`**:
    ```powershell
-   $p = Start-Process -FilePath "J:\MiNotes\minote.desktop.flutter\build\windows\x64\runner\Release\MiNote.exe" -ArgumentList "--smoke-exit-ms","2000" -WorkingDirectory "J:\MiNotes" -PassThru -Wait
+   $p = Start-Process -FilePath "J:\MiNotes\minote.desktop.flutter\build\windows\x64\runner\Release\MiNotes.exe" -ArgumentList "--smoke-exit-ms","2000" -WorkingDirectory "J:\MiNotes" -PassThru -Wait
    Write-Output "SMOKE_EXIT=$($p.ExitCode)"
    ```
    - Yêu cầu: tồn tại đồng thời `MiNote.exe` và `minote_ffi.dll` trong `J:\MiNotes\minote.desktop.flutter\build\windows\x64\runner\Release\`, thoát sạch `SMOKE_EXIT=0`, khởi tạo `MiNoteData/` và hiển thị UI không crash.

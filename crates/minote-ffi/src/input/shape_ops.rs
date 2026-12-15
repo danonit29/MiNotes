@@ -2,11 +2,11 @@
 
 use minote_core::{ColorRgba, ObjectId, PagePoint, PageTransform};
 use minote_engine::{
-    LassoState, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, Stroke, TextObject,
+    ImageObject, LassoState, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, Stroke, TextObject,
     is_outer_corner_rotate_hit, normalized_rect, point_hits_shape, resolve_lasso_rotate_handle,
-    rotate_shapes_around, rotate_texts_around, scale_rotate_strokes, scale_shapes_in_box,
-    scale_strokes_anisotropic, scale_texts_in_box, translate_shapes, translate_strokes,
-    translate_texts,
+    rotate_images_around, rotate_shapes_around, rotate_texts_around, scale_images_in_box,
+    scale_rotate_strokes, scale_shapes_in_box, scale_strokes_anisotropic, scale_texts_in_box,
+    translate_images, translate_shapes, translate_strokes, translate_texts,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,7 +27,15 @@ pub(crate) struct ActiveLassoTransform {
     pub before_strokes: Vec<Stroke>,
     pub before_shapes: Vec<ShapeObject>,
     pub before_texts: Vec<TextObject>,
+    pub before_images: Vec<ImageObject>,
     pub changed: bool,
+}
+
+pub(crate) struct SelectedContent {
+    pub strokes: Vec<Stroke>,
+    pub shapes: Vec<ShapeObject>,
+    pub texts: Vec<TextObject>,
+    pub images: Vec<ImageObject>,
 }
 
 pub(crate) fn shape_kind_from_str(kind: &str) -> ShapeKind {
@@ -170,6 +178,7 @@ pub(crate) fn begin_lasso_transform(
         before_strokes: page.strokes.clone(),
         before_shapes: page.shapes.clone(),
         before_texts: page.texts.clone(),
+        before_images: page.images.clone(),
         changed: false,
     })
 }
@@ -194,6 +203,7 @@ pub(crate) fn apply_lasso_transform(
     page.strokes.clone_from(&tf.before_strokes);
     page.shapes.clone_from(&tf.before_shapes);
     page.texts.clone_from(&tf.before_texts);
+    page.images.clone_from(&tf.before_images);
     let ib = tf.initial_bounds;
     match tf.mode {
         LassoDragMode::Move => {
@@ -202,6 +212,7 @@ pub(crate) fn apply_lasso_transform(
             translate_strokes(&mut page.strokes, &lasso.selected_strokes, dx, dy);
             translate_shapes(&mut page.shapes, &lasso.selected_shapes, dx, dy);
             translate_texts(&mut page.texts, &lasso.selected_texts, dx, dy);
+            translate_images(&mut page.images, &lasso.selected_images, dx, dy);
         }
         LassoDragMode::Resize => {
             lasso.preview_box = None;
@@ -211,6 +222,7 @@ pub(crate) fn apply_lasso_transform(
             scale_strokes_anisotropic(&mut page.strokes, &lasso.selected_strokes, pivot, sx, sy);
             scale_shapes_in_box(&mut page.shapes, &lasso.selected_shapes, pivot, sx, sy);
             scale_texts_in_box(&mut page.texts, &lasso.selected_texts, pivot, sx, sy);
+            scale_images_in_box(&mut page.images, &lasso.selected_images, pivot, sx, sy);
         }
         LassoDragMode::Rotate => {
             let pivot = PagePoint::new((ib[0] + ib[2]) * 0.5, (ib[1] + ib[3]) * 0.5);
@@ -227,6 +239,7 @@ pub(crate) fn apply_lasso_transform(
             scale_rotate_strokes(&mut page.strokes, &lasso.selected_strokes, pivot, 1.0, snapped);
             rotate_shapes_around(&mut page.shapes, &lasso.selected_shapes, pivot, snapped);
             rotate_texts_around(&mut page.texts, &lasso.selected_texts, pivot, snapped);
+            rotate_images_around(&mut page.images, &lasso.selected_images, pivot, snapped);
             lasso.preview_box = Some([
                 pivot.x,
                 pivot.y,
@@ -237,57 +250,69 @@ pub(crate) fn apply_lasso_transform(
         }
     }
     page.rebuild_spatial_index();
-    lasso.recompute_bounds(&page.strokes, &page.shapes, &page.texts);
+    lasso.recompute_bounds_with_images(&page.strokes, &page.shapes, &page.texts, &page.images);
     tf.changed = true;
 }
 
-/// Extracts only the lasso-selected strokes, shapes, and texts for delta undo/redo commands.
-pub(crate) fn selected_content(
-    lasso: &LassoState,
-    page: &Page,
-) -> (Vec<Stroke>, Vec<ShapeObject>, Vec<TextObject>) {
-    (
-        page.strokes
+/// Extracts only the lasso-selected strokes, shapes, texts, and images for delta undo/redo commands.
+pub(crate) fn selected_content(lasso: &LassoState, page: &Page) -> SelectedContent {
+    SelectedContent {
+        strokes: page
+            .strokes
             .iter()
             .filter(|s| lasso.selected_strokes.contains(&s.id))
             .cloned()
             .collect(),
-        page.shapes
+        shapes: page
+            .shapes
             .iter()
             .filter(|s| lasso.selected_shapes.contains(&s.id))
             .cloned()
             .collect(),
-        page.texts
+        texts: page
+            .texts
             .iter()
             .filter(|t| lasso.selected_texts.contains(&t.id))
             .cloned()
             .collect(),
-    )
+        images: page
+            .images
+            .iter()
+            .filter(|img| lasso.selected_images.contains(&img.id))
+            .cloned()
+            .collect(),
+    }
 }
 
-/// Page content after removing the current lasso selection: `(strokes, shapes, texts)`.
+/// Page content after removing the current lasso selection.
 #[cfg(test)]
-pub(crate) fn content_without_selection(
-    lasso: &LassoState,
-    page: &Page,
-) -> (Vec<Stroke>, Vec<ShapeObject>, Vec<TextObject>) {
-    (
-        page.strokes
+pub(crate) fn content_without_selection(lasso: &LassoState, page: &Page) -> SelectedContent {
+    SelectedContent {
+        strokes: page
+            .strokes
             .iter()
             .filter(|s| !lasso.selected_strokes.contains(&s.id))
             .cloned()
             .collect(),
-        page.shapes
+        shapes: page
+            .shapes
             .iter()
             .filter(|s| !lasso.selected_shapes.contains(&s.id))
             .cloned()
             .collect(),
-        page.texts
+        texts: page
+            .texts
             .iter()
             .filter(|t| !lasso.selected_texts.contains(&t.id))
             .cloned()
             .collect(),
-    )
+        images: page
+            .images
+            .iter()
+            .filter(|img| !lasso.selected_images.contains(&img.id))
+            .cloned()
+            .collect(),
+    }
 }
 
 #[cfg(test)]
@@ -351,7 +376,7 @@ mod tests {
         let mut lasso = LassoState::default();
         lasso.selected_shapes.push(page.shapes[0].id);
         lasso.page_index = Some(0);
-        lasso.recompute_bounds(&page.strokes, &page.shapes, &page.texts);
+        lasso.recompute_bounds_with_images(&page.strokes, &page.shapes, &page.texts, &page.images);
         let xf = PageTransform {
             origin_x: 0.0,
             origin_y: 0.0,
@@ -421,7 +446,7 @@ mod tests {
         assert!(begin_lasso_transform(&mut lasso, &page, 0, PagePoint::new(600.0, 600.0), &xf, 1024.0, 720.0).is_none());
         assert!(begin_lasso_transform(&mut lasso, &page, 1, PagePoint::new(150.0, 150.0), &xf, 1024.0, 720.0).is_none());
 
-        let (_, shapes, _) = content_without_selection(&lasso, &page);
-        assert!(shapes.is_empty());
+        let remaining = content_without_selection(&lasso, &page);
+        assert!(remaining.shapes.is_empty());
     }
 }

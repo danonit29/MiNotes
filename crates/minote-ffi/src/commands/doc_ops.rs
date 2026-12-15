@@ -300,13 +300,29 @@ impl MiNoteEngineHandle {
             doc.title = format!("{} (Copy)", doc.title);
             doc.created_at = now;
             doc.modified_at = now;
-            if let Some(src_pdf) = &doc.pdf_asset_path {
-                let dst_pdf = self.workspace.doc_dir(new_id).join("assets").join("original.pdf");
-                if let Some(parent) = dst_pdf.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+            let src_assets = self.workspace.doc_dir(src_id).join("assets");
+            let dst_assets = self.workspace.doc_dir(new_id).join("assets");
+            if src_assets.is_dir()
+                && std::fs::create_dir_all(&dst_assets).is_ok()
+                && let Ok(entries) = std::fs::read_dir(&src_assets)
+            {
+                for entry in entries.flatten() {
+                    let src_file = entry.path();
+                    if src_file.is_file() {
+                        let dst_file = dst_assets.join(entry.file_name());
+                        let _ = std::fs::copy(&src_file, &dst_file);
+                    }
                 }
-                if std::fs::copy(src_pdf, &dst_pdf).is_ok() {
-                    doc.pdf_asset_path = Some(dst_pdf);
+            }
+            if doc.pdf_asset_path.is_some() {
+                let candidate = dst_assets.join("original.pdf");
+                if candidate.is_file() {
+                    doc.pdf_asset_path = Some(candidate);
+                } else if let Some(src_pdf) = &doc.pdf_asset_path {
+                    let _ = std::fs::create_dir_all(&dst_assets);
+                    if std::fs::copy(src_pdf, &candidate).is_ok() {
+                        doc.pdf_asset_path = Some(candidate);
+                    }
                 }
             }
             if self.workspace.save_document(&doc).is_ok() {

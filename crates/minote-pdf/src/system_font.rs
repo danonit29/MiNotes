@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use fontique::{Attributes, Collection, FontStyle, FontWeight, GenericFamily, QueryFamily, QueryStatus, SourceCache};
 use hayro::hayro_interpret::font::{FallbackFontQuery, FontData, FontQuery, StandardFont};
 
 const MAX_FONT_BYTES: u64 = 96 << 20;
@@ -68,6 +69,36 @@ fn read_font_file(path: &Path) -> Option<FontData> {
     Some(Arc::new(bytes))
 }
 
+fn resolve_fontique_fallback(
+    generic: GenericFamily,
+    bold: bool,
+    italic: bool,
+) -> Option<(FontData, u32)> {
+    static FONTIQUE_COL: OnceLock<Mutex<(Collection, SourceCache)>> = OnceLock::new();
+    let lock = FONTIQUE_COL.get_or_init(|| {
+        Mutex::new((
+            Collection::default(),
+            SourceCache::default(),
+        ))
+    });
+    let mut guard = lock.lock().ok()?;
+    let (collection, source_cache) = &mut *guard;
+    let mut query = collection.query(source_cache);
+    query.set_families([QueryFamily::Generic(generic)]);
+    query.set_attributes(Attributes {
+        weight: if bold { FontWeight::BOLD } else { FontWeight::NORMAL },
+        style: if italic { FontStyle::Italic } else { FontStyle::Normal },
+        ..Attributes::default()
+    });
+    let mut out: Option<(FontData, u32)> = None;
+    query.matches_with(|font| {
+        let bytes: FontData = Arc::new(font.blob.data().to_vec());
+        out = Some((bytes, font.index));
+        QueryStatus::Stop
+    });
+    out
+}
+
 fn resolve_standard(std_font: &StandardFont) -> (FontData, u32) {
     let candidates: &[&str] = match std_font {
         StandardFont::TimesRoman => &["times.ttf", "Times.ttc", "LiberationSerif-Regular.ttf"],
@@ -87,6 +118,24 @@ fn resolve_standard(std_font: &StandardFont) -> (FontData, u32) {
     };
     if let Some(data) = load_cached_font(candidates) {
         return (data, 0);
+    }
+    let (generic, bold, italic) = match std_font {
+        StandardFont::TimesRoman => (GenericFamily::Serif, false, false),
+        StandardFont::TimesBold => (GenericFamily::Serif, true, false),
+        StandardFont::TimesItalic => (GenericFamily::Serif, false, true),
+        StandardFont::TimesBoldItalic => (GenericFamily::Serif, true, true),
+        StandardFont::Helvetica => (GenericFamily::SansSerif, false, false),
+        StandardFont::HelveticaBold => (GenericFamily::SansSerif, true, false),
+        StandardFont::HelveticaOblique => (GenericFamily::SansSerif, false, true),
+        StandardFont::HelveticaBoldOblique => (GenericFamily::SansSerif, true, true),
+        StandardFont::Courier => (GenericFamily::Monospace, false, false),
+        StandardFont::CourierBold => (GenericFamily::Monospace, true, false),
+        StandardFont::CourierOblique => (GenericFamily::Monospace, false, true),
+        StandardFont::CourierBoldOblique => (GenericFamily::Monospace, true, true),
+        StandardFont::Symbol | StandardFont::ZapfDingBats => (GenericFamily::SansSerif, false, false),
+    };
+    if let Some(found) = resolve_fontique_fallback(generic, bold, italic) {
+        return found;
     }
     std_font.get_font_data()
 }

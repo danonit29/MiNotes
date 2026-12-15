@@ -284,6 +284,7 @@ mod tests {
                 stroke_style: crate::export::ExportShapeStyle::Solid,
             })
             .collect(),
+            images: Vec::new(),
         };
         LopdfEditor::export_annotated_pdf(Some(&src), &[overlay], &out).expect("export");
 
@@ -368,6 +369,7 @@ mod tests {
                     fill_color: None,
                     stroke_style: crate::export::ExportShapeStyle::Solid,
                 }],
+                images: Vec::new(),
             }],
             &out_annotated,
         )

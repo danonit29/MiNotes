@@ -8,15 +8,21 @@ use tiny_skia::{
 use minote_core::{ColorRgba, ObjectId, PagePoint, PageTransform};
 use minote_engine::{LassoState, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, TapeObject};
 
+use std::path::Path;
+
+use super::image_draw::draw_image_objects;
 use super::overlay_draw::draw_object_highlight;
 use crate::text_draw::{TextRenderStyle, draw_styled_text_block, draw_text_block};
+
 pub(crate) fn draw_page_objects(
     pixmap: &mut Pixmap,
     page: &Page,
     xf: &PageTransform,
     lasso: &LassoState,
     editing_text_id: Option<ObjectId>,
+    assets_dir: Option<&Path>,
 ) {
+    draw_image_objects(pixmap, &page.images, &lasso.selected_images, xf, assets_dir);
     for shape in &page.shapes {
         if lasso.selected_shapes.contains(&shape.id) {
             draw_object_highlight(pixmap, shape.rect_pt, xf);
