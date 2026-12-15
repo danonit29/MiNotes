@@ -70,7 +70,11 @@ J:\MiNotes\
 │   │   ├── Cargo.toml
 │   │   └── src/
 │   │       ├── lib.rs
-│   │       ├── ink.rs                          # StrokePoint, Stroke, OneEuroFilter, catmull_rom_resample, StrokeBuilder + MotionPredictor
+│   │       ├── ink/
+│   │       │   ├── mod.rs                      # Re-export public types, smoothing & StrokeBuilder
+│   │       │   ├── types.rs                    # StrokePoint, Stroke, LiveStrokeState, LaserTrailPoint
+│   │       │   ├── smoothing.rs                # OneEuroFilter & catmull_rom_resample()
+│   │       │   └── builder.rs                  # StrokeBuilder (Spring Modeler / OneEuro + Draw-and-Hold)
 │   │       ├── brush.rs                        # width_for_point() & build_stroke_contour() (ribbon biến thiên độ dày)
 │   │       ├── smart_shape.rs                  # recognize_smart_shape() nhận diện Line, Rectangle, Ellipse, Triangle
 │   │       ├── selection.rs                    # StrokeSpatialIndex (rstar R-Tree), LassoState, erase_partial_stroke(), translate/scale_rotate/recolor, RulerState
@@ -206,7 +210,7 @@ MiNoteData/
 
 1. **Nguyên tắc Đơn Trách Nhiệm (Cohesion-First — KHÔNG ép ngưỡng số dòng cứng)**:
    - **KHÔNG lấy số dòng (LOC) làm luật cứng để cắt file một cách máy móc.** Một file dài (~1.000 dòng hoặc hơn) nhưng đảm nhiệm **đúng 1 trách nhiệm duy nhất, mạch logic liền khối** (ví dụ: một thuật toán hình học, một bộ máy trạng thái thuần, hay một bộ test đầy đủ) thì **giữ nguyên**, tuyệt đối không chẻ đôi gây đứt mạch đọc.
-   - **KHÔNG tách nhỏ** các file đang gọn (`ink.rs`, `brush.rs`, `viewport.rs`, `selection.rs`) thành nhiều file 30–50 dòng gây phân mảnh (over-engineering).
+   - **KHÔNG tách nhỏ** các file đang gọn (`brush.rs`, `viewport.rs`, `ruler.rs`, `library.rs`) thành nhiều file 30–50 dòng gây phân mảnh (over-engineering).
    - **CHỈ tách file** khi thỏa mãn ít nhất 1 trong 2 điều kiện thực chất:
      - File đang gộp **từ 2–3 trách nhiệm độc lập** có lý do thay đổi khác nhau (ví dụ trộn UI layout với painter GPU, hoặc trộn quản lý Tab/Doc với Export PDF và Zoom/Tool dispatch).
      - Bổ sung một nhánh tính năng mới độc lập (ví dụ thêm `svg_export.rs` bên cạnh `pdf_export.rs`) mà việc nhồi vào file cũ làm lẫn lộn ranh giới.

@@ -1,206 +1,11 @@
 use ink_stroke_modeler_rs::{
     ModelerInput, ModelerInputEventType, ModelerParams, ModelerResult, StrokeModeler,
 };
-use serde::{Deserialize, Serialize};
 
 use minote_core::{ColorRgba, PagePoint, PenConfig, PenSample, PointerKind, StrokeId, ToolKind};
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct StrokePoint {
-    pub x: f32,
-    pub y: f32,
-    pub pressure: f32,
-    pub tilt_x: f32,
-    pub tilt_y: f32,
-    pub dt_ms: u16,
-}
-
-impl StrokePoint {
-    #[must_use]
-    pub fn pos(self) -> PagePoint {
-        PagePoint::new(self.x, self.y)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Stroke {
-    pub id: StrokeId,
-    pub tool: ToolKind,
-    pub color: ColorRgba,
-    pub base_width_pt: f32,
-    pub points: Vec<StrokePoint>,
-    /// Axis-aligned bounding box in Page Coordinates: [min_x, min_y, max_x, max_y].
-    pub bbox: [f32; 4],
-}
-
-impl Stroke {
-    pub fn recompute_bbox(&mut self) {
-        if self.points.is_empty() {
-            self.bbox = [0.0, 0.0, 0.0, 0.0];
-            return;
-        }
-        let pad = (self.base_width_pt * 1.5).max(2.0);
-        let mut min_x = f32::INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-        for p in &self.points {
-            min_x = min_x.min(p.x);
-            min_y = min_y.min(p.y);
-            max_x = max_x.max(p.x);
-            max_y = max_y.max(p.y);
-        }
-        self.bbox = [min_x - pad, min_y - pad, max_x + pad, max_y + pad];
-    }
-
-    #[must_use]
-    pub fn new(id: StrokeId, tool: ToolKind, color: ColorRgba, base_width_pt: f32, points: Vec<StrokePoint>) -> Self {
-        let mut s = Self {
-            id,
-            tool,
-            color,
-            base_width_pt,
-            points,
-            bbox: [0.0; 4],
-        };
-        s.recompute_bbox();
-        s
-    }
-}
-
-/// Low-latency adaptive One Euro Filter with sharp-corner preservation.
-#[derive(Clone, Debug)]
-pub struct OneEuroFilter {
-    min_cutoff: f32,
-    beta: f32,
-    d_cutoff: f32,
-    prev_x: Option<f32>,
-    prev_y: Option<f32>,
-    prev_dx: f32,
-    prev_dy: f32,
-    prev_ts_us: u64,
-}
-
-impl OneEuroFilter {
-    #[must_use]
-    pub fn new(min_cutoff: f32, beta: f32) -> Self {
-        Self {
-            min_cutoff: min_cutoff.max(0.1),
-            beta: beta.max(0.0),
-            d_cutoff: 1.0,
-            prev_x: None,
-            prev_y: None,
-            prev_dx: 0.0,
-            prev_dy: 0.0,
-            prev_ts_us: 0,
-        }
-    }
-
-    fn alpha(cutoff: f32, dt: f32) -> f32 {
-        let tau = 1.0 / (2.0 * std::f32::consts::PI * cutoff.max(0.01));
-        1.0 / (1.0 + tau / dt.max(0.001))
-    }
-
-    pub fn filter(&mut self, x: f32, y: f32, timestamp_us: u64) -> (f32, f32) {
-        let (Some(px), Some(py)) = (self.prev_x, self.prev_y) else {
-            self.prev_x = Some(x);
-            self.prev_y = Some(y);
-            self.prev_ts_us = timestamp_us;
-            return (x, y);
-        };
-
-        let dt = ((timestamp_us.saturating_sub(self.prev_ts_us)) as f32 / 1_000_000.0).clamp(0.001, 0.1);
-        let dx = (x - px) / dt;
-        let dy = (y - py) / dt;
-
-        let ad = Self::alpha(self.d_cutoff, dt);
-        let edx = self.prev_dx + ad * (dx - self.prev_dx);
-        let edy = self.prev_dy + ad * (dy - self.prev_dy);
-        self.prev_dx = edx;
-        self.prev_dy = edy;
-
-        let speed = (edx * edx + edy * edy).sqrt();
-        let cutoff = self.min_cutoff + self.beta * speed;
-        let a = Self::alpha(cutoff, dt);
-
-        let fx = px + a * (x - px);
-        let fy = py + a * (y - py);
-        self.prev_x = Some(fx);
-        self.prev_y = Some(fy);
-        self.prev_ts_us = timestamp_us;
-        (fx, fy)
-    }
-}
-
-/// Catmull-Rom spline resampling for smooth curves without bloated point counts.
-#[must_use]
-pub fn catmull_rom_resample(points: &[StrokePoint], max_segment_pt: f32) -> Vec<StrokePoint> {
-    if points.len() < 3 {
-        return points.to_vec();
-    }
-    let mut out = Vec::with_capacity(points.len() * 2);
-    out.push(points[0]);
-    for i in 0..points.len() - 1 {
-        let p0 = if i == 0 { points[0] } else { points[i - 1] };
-        let p1 = points[i];
-        let p2 = points[i + 1];
-        let p3 = if i + 2 < points.len() {
-            points[i + 2]
-        } else {
-            points[points.len() - 1]
-        };
-
-        let dist = ((p2.x - p1.x).powi(2) + (p2.y - p1.y).powi(2)).sqrt();
-        let steps = (dist / max_segment_pt.max(0.5)).ceil() as usize;
-        let steps = steps.clamp(1, 10);
-
-        for s in 1..=steps {
-            let t = s as f32 / steps as f32;
-            let t2 = t * t;
-            let t3 = t2 * t;
-            let x = 0.5
-                * ((2.0 * p1.x)
-                    + (-p0.x + p2.x) * t
-                    + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2
-                    + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3);
-            let y = 0.5
-                * ((2.0 * p1.y)
-                    + (-p0.y + p2.y) * t
-                    + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2
-                    + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3);
-            let pressure = p1.pressure + (p2.pressure - p1.pressure) * t;
-            let tilt_x = p1.tilt_x + (p2.tilt_x - p1.tilt_x) * t;
-            let tilt_y = p1.tilt_y + (p2.tilt_y - p1.tilt_y) * t;
-            out.push(StrokePoint {
-                x,
-                y,
-                pressure,
-                tilt_x,
-                tilt_y,
-                dt_ms: p2.dt_ms,
-            });
-        }
-    }
-    out
-}
-
-#[derive(Clone, Debug)]
-pub struct LiveStrokeState {
-    pub page_index: usize,
-    pub tool: ToolKind,
-    pub color: ColorRgba,
-    pub base_width_pt: f32,
-    pub raw_points: Vec<StrokePoint>,
-    pub predicted_tip: Option<StrokePoint>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct LaserTrailPoint {
-    pub page_index: usize,
-    pub pos: PagePoint,
-    pub created_ms: u64,
-    pub stroke_seq: u64,
-}
+use super::smoothing::{OneEuroFilter, catmull_rom_resample};
+use super::types::{LiveStrokeState, Stroke, StrokePoint};
 
 const MODELER_MIN_OUTPUT_RATE_HZ: f64 = 120.0;
 const MODELER_MAX_OUTPUTS_PER_CALL: usize = 200;
@@ -307,16 +112,9 @@ impl StrokeBuilder {
         let Some(first) = live.raw_points.first().copied() else {
             return false;
         };
-        let p = live
-            .raw_points
-            .iter()
-            .map(|pt| pt.pressure)
-            .sum::<f32>()
-            / (live.raw_points.len().max(1) as f32);
-        let end_raw = PagePoint::new(
-            self.last_modeler_pos.0 as f32,
-            self.last_modeler_pos.1 as f32,
-        );
+        let p =
+            live.raw_points.iter().map(|pt| pt.pressure).sum::<f32>() / (live.raw_points.len().max(1) as f32);
+        let end_raw = PagePoint::new(self.last_modeler_pos.0 as f32, self.last_modeler_pos.1 as f32);
         if live.tool != ToolKind::Highlighter
             && let Some((kind, shape_pts)) =
                 crate::smart_stroke::straightener::classify_closed_shape_with_kind(&live.raw_points, p)
@@ -333,8 +131,7 @@ impl StrokeBuilder {
             return true;
         }
         if live.tool != ToolKind::Highlighter
-            && let Some(arc_pts) =
-                crate::smart_stroke::straightener::fit_open_arc_points(&live.raw_points, p)
+            && let Some(arc_pts) = crate::smart_stroke::straightener::fit_open_arc_points(&live.raw_points, p)
         {
             self.shape_center = first.pos();
             self.shape_anchor_pt = end_raw;
@@ -350,8 +147,7 @@ impl StrokeBuilder {
         if first.pos().distance_to(end_raw) < 10.0 {
             return false;
         }
-        let snapped_end =
-            crate::smart_stroke::straightener::snap_endpoint_angle(first.pos(), end_raw, 4.5);
+        let snapped_end = crate::smart_stroke::straightener::snap_endpoint_angle(first.pos(), end_raw, 4.5);
         let end_dt = live.raw_points.last().map_or(1, |pt| pt.dt_ms.max(1));
         live.raw_points = crate::smart_stroke::straightener::build_straight_stroke_points(
             first,
@@ -525,8 +321,8 @@ impl StrokeBuilder {
         };
         let pressure = f64::from(config.curve.evaluate(raw_p).clamp(0.01, 1.0));
 
-        let same_pos = (pos.0 - self.last_modeler_pos.0).abs() < 1e-4
-            && (pos.1 - self.last_modeler_pos.1).abs() < 1e-4;
+        let same_pos =
+            (pos.0 - self.last_modeler_pos.0).abs() < 1e-4 && (pos.1 - self.last_modeler_pos.1).abs() < 1e-4;
         if same_pos && (pressure - self.last_modeler_pressure).abs() < 1e-4 && raw_dt_s < 0.002 {
             return;
         }
@@ -602,9 +398,10 @@ impl StrokeBuilder {
                 dt_ms,
             };
             let mut live = self.active.take().unwrap();
-            let should_push = live.raw_points.last().is_none_or(|last| {
-                (pt.x - last.x).powi(2) + (pt.y - last.y).powi(2) >= 0.04
-            });
+            let should_push = live
+                .raw_points
+                .last()
+                .is_none_or(|last| (pt.x - last.x).powi(2) + (pt.y - last.y).powi(2) >= 0.04);
             if should_push {
                 live.raw_points.push(pt);
             }
@@ -622,11 +419,10 @@ impl StrokeBuilder {
 
         let update_res = self.modeler.update(move_input);
         let predicted = if config.stroke_prediction {
-            self.modeler.predict().ok().and_then(|preds| {
-                preds
-                    .last()
-                    .map(|r| self.result_to_stroke_point(r, dt_ms))
-            })
+            self.modeler
+                .predict()
+                .ok()
+                .and_then(|preds| preds.last().map(|r| self.result_to_stroke_point(r, dt_ms)))
         } else {
             None
         };
@@ -645,9 +441,10 @@ impl StrokeBuilder {
                     tilt_y: sample.tilt_y,
                     dt_ms,
                 };
-                let should_push = live.raw_points.last().is_none_or(|last| {
-                    (fallback.x - last.x).powi(2) + (fallback.y - last.y).powi(2) >= 0.05
-                });
+                let should_push = live
+                    .raw_points
+                    .last()
+                    .is_none_or(|last| (fallback.x - last.x).powi(2) + (fallback.y - last.y).powi(2) >= 0.05);
                 if should_push {
                     live.raw_points.push(fallback);
                 }
@@ -776,13 +573,7 @@ impl StrokeBuilder {
         } else {
             catmull_rom_resample(&live.raw_points, 1.2)
         };
-        let stroke = Stroke::new(
-            StrokeId::new(),
-            live.tool,
-            live.color,
-            live.base_width_pt,
-            points,
-        );
+        let stroke = Stroke::new(StrokeId::new(), live.tool, live.color, live.base_width_pt, points);
         Some((live.page_index, stroke))
     }
 }
@@ -898,14 +689,28 @@ mod tests {
             ..s0
         };
         builder.push(PagePoint::new(100.0, 0.0), &s_fast, &cfg);
-        let fast_p = builder.active.as_ref().unwrap().raw_points.last().unwrap().pressure;
+        let fast_p = builder
+            .active
+            .as_ref()
+            .unwrap()
+            .raw_points
+            .last()
+            .unwrap()
+            .pressure;
         // Slow movement -> pressure should rise toward slow target
         let s_slow = PenSample {
             timestamp_us: 220_000,
             ..s0
         };
         builder.push(PagePoint::new(102.0, 0.0), &s_slow, &cfg);
-        let slow_p = builder.active.as_ref().unwrap().raw_points.last().unwrap().pressure;
+        let slow_p = builder
+            .active
+            .as_ref()
+            .unwrap()
+            .raw_points
+            .last()
+            .unwrap()
+            .pressure;
         assert!(slow_p > fast_p);
     }
 
@@ -964,7 +769,12 @@ mod tests {
             &cfg,
         );
         // Draw a closed triangle-like loop with intermediate samples along each edge
-        let verts = [(100.0_f32, 100.0_f32), (180.0, 100.0), (140.0, 180.0), (102.0, 103.0)];
+        let verts = [
+            (100.0_f32, 100.0_f32),
+            (180.0, 100.0),
+            (140.0, 180.0),
+            (102.0, 103.0),
+        ];
         let mut ts = 20_000_u64;
         for seg in verts.windows(2) {
             for s in 1..=5 {
