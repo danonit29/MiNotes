@@ -331,6 +331,9 @@ extension MiNotePenHandlers on MiNoteController {
     }
 
     if (kindCode == 2) {
+      if (activeTool == 'laser') {
+        _armPdfWatch(const Duration(seconds: 3));
+      }
       _applyHud(_ffi.getHud());
       requestCanvasRender();
       final pageToRefresh = currentPage;
@@ -341,6 +344,9 @@ extension MiNotePenHandlers on MiNoteController {
         }
       });
     } else if (dirty && liveStroke == null) {
+      if (activeTool == 'laser') {
+        _armPdfWatch(const Duration(seconds: 3));
+      }
       requestCanvasRender();
     }
   }

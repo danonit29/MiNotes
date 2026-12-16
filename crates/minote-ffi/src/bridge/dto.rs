@@ -166,7 +166,6 @@ pub(crate) struct StateSnapshotDto {
     pub live_pen_hover: bool,
     pub editing_text: Option<EditingTextDto>,
     pub selected_text_box: Option<EditingTextDto>,
-    pub viewport_anchor: Option<[f32; 4]>,
     pub status_message: String,
 }
 
@@ -455,5 +454,4 @@ pub(crate) struct HudSnapshotDto {
     pub live_pen_hover: bool,
     pub live_snap_label: Option<String>,
     pub editing_text_rect: Option<[f32; 5]>,
-    pub viewport_anchor: Option<[f32; 4]>,
 }

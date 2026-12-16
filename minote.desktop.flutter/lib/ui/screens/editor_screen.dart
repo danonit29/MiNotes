@@ -710,8 +710,6 @@ class _EditorScreenState extends State<EditorScreen> {
                           painter: _CanvasScenePainter(
                             image: c.canvasImage,
                             devicePixelRatio: dpr,
-                            imageAnchor: c.canvasImageAnchor,
-                            liveAnchor: c.viewportAnchor,
                           ),
                         ),
                       ),

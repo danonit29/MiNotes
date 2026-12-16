@@ -131,10 +131,8 @@ class MiNoteController extends ChangeNotifier {
 
   // Canvas & Thumbnail Images
   ui.Image? canvasImage;
-  List<double>? viewportAnchor;
-  List<double>? canvasImageAnchor;
-  String? _canvasImageDocId;
-  final Map<int, List<double>> _pendingRenderAnchors = {};
+  List<double>? _latestHudEditRect;
+  final Map<int, List<double>> _pendingEditRects = {};
   final Map<int, ui.Image> pageThumbs = {};
   final Map<String, int> _coverThumbRevs = {};
   String? _thumbsDocId;
@@ -480,18 +478,13 @@ class MiNoteController extends ChangeNotifier {
     selectedLassoText =
         rawLassoTx is Map<String, dynamic> ? EditingTextModel.fromJson(rawLassoTx) : null;
     textEditorNotifier.emit();
-    final rawAnchor = s['viewport_anchor'];
-    viewportAnchor = rawAnchor is List && rawAnchor.length >= 4
-        ? rawAnchor.map((e) => (e as num).toDouble()).toList()
-        : null;
     statusMessage = s['status_message'] as String? ?? 'Ready';
 
     if (activeDocId != prevDoc) {
       _lastCanvasW = 0.0;
       _lastCanvasH = 0.0;
-      _pendingRenderAnchors.clear();
-      canvasImageAnchor = null;
-      _canvasImageDocId = null;
+      _latestHudEditRect = null;
+      _pendingEditRects.clear();
       liveStroke?.dispose();
       liveStroke = null;
       for (final st in pendingCommittedStrokes) {
@@ -509,8 +502,6 @@ class MiNoteController extends ChangeNotifier {
         updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
         canvasImage?.dispose();
         canvasImage = null;
-        canvasImageAnchor = null;
-        _canvasImageDocId = null;
         canvasNotifier.emit();
       }
     }
@@ -542,25 +533,9 @@ class MiNoteController extends ChangeNotifier {
     livePenHover = h['live_pen_hover'] as bool? ?? livePenHover;
     final rawEditRect = h['editing_text_rect'];
     if (editingText != null && rawEditRect is List && rawEditRect.length >= 5) {
-      editingText = editingText!.copyWith(
-        screenRect: rawEditRect.map((e) => (e as num).toDouble()).toList(),
-      );
-      textEditorNotifier.emit();
-    }
-
-    final rawAnchor = h['viewport_anchor'];
-    if (rawAnchor is List && rawAnchor.length >= 4) {
-      final nextAnchor = rawAnchor.map((e) => (e as num).toDouble()).toList();
-      final prevA = viewportAnchor;
-      final changed = prevA == null ||
-          prevA[0] != nextAnchor[0] ||
-          (prevA[1] - nextAnchor[1]).abs() > 0.25 ||
-          (prevA[2] - nextAnchor[2]).abs() > 0.25 ||
-          (prevA[3] - nextAnchor[3]).abs() > 1e-4;
-      viewportAnchor = nextAnchor;
-      if (changed && canvasImage != null && _canvasImageDocId == activeDocId) {
-        canvasNotifier.emit();
-      }
+      _latestHudEditRect = rawEditRect.map((e) => (e as num).toDouble()).toList();
+    } else {
+      _latestHudEditRect = null;
     }
 
     if (prevUndo != canUndo ||
@@ -725,11 +700,6 @@ class MiNoteController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final rawAnchor = snap['viewport_anchor'];
-    final targetAnchor = rawAnchor is List && rawAnchor.length >= 4
-        ? rawAnchor.map((e) => (e as num).toDouble()).toList()
-        : viewportAnchor;
-    final targetDocId = snap['active_doc_id'] as String? ?? activeDocId;
     final buf = _ffi.renderFrame();
     if (buf == null) {
       _applySnapshot(snap);
@@ -750,8 +720,6 @@ class MiNoteController extends ChangeNotifier {
         }
         final old = canvasImage;
         canvasImage = img;
-        canvasImageAnchor = targetAnchor;
-        _canvasImageDocId = targetDocId;
         old?.dispose();
         _applySnapshot(snap);
         canvasNotifier.emit();
@@ -1003,8 +971,8 @@ class MiNoteController extends ChangeNotifier {
     final gen = _ffi.requestRenderAsync();
     if (gen > 0) {
       _activeAsyncRenderGen = gen;
-      if (viewportAnchor != null) {
-        _pendingRenderAnchors[gen] = List<double>.of(viewportAnchor!);
+      if (editingText != null && _latestHudEditRect != null) {
+        _pendingEditRects[gen] = _latestHudEditRect!;
       }
       if (pendingCommittedStrokes.isNotEmpty) {
         for (final s in pendingCommittedStrokes) {
@@ -1025,7 +993,6 @@ class MiNoteController extends ChangeNotifier {
     if (_disposed || _rendering || liveStroke != null) return;
     final buf = _ffi.pollRenderedFrameZeroCopy();
     if (buf == null) return;
-    final targetDocId = activeDocId;
     _rendering = true;
     ui.decodeImageFromPixels(
       buf.rgba,
@@ -1039,12 +1006,14 @@ class MiNoteController extends ChangeNotifier {
         }
         final old = canvasImage;
         canvasImage = img;
-        final matchedAnchor = _pendingRenderAnchors.remove(buf.generation);
-        _pendingRenderAnchors.removeWhere((k, _) => k < buf.generation);
-        canvasImageAnchor = matchedAnchor ?? viewportAnchor;
-        _canvasImageDocId = targetDocId;
         old?.dispose();
         _rendering = false;
+        final syncedEditRect = _pendingEditRects.remove(buf.generation);
+        _pendingEditRects.removeWhere((k, _) => k < buf.generation);
+        if (editingText != null && syncedEditRect != null) {
+          editingText = editingText!.copyWith(screenRect: syncedEditRect);
+          textEditorNotifier.emit();
+        }
         if (buf.generation >= _activeAsyncRenderGen) {
           _activeAsyncRenderGen = 0;
         }
