@@ -281,7 +281,7 @@ impl MiNoteEngineHandle {
 
     pub(crate) fn poll_pdf(&mut self) -> bool {
         let mut changed = false;
-        let _ = self.pdf_wakeup.swap(false, Ordering::AcqRel);
+        let woken = self.pdf_wakeup.swap(false, Ordering::AcqRel);
         while let Some(job) = self.pdf_pool.try_recv() {
             if let Ok(res) = job.result {
                 let quant = (res.scale * 100.0).round() as u32;
@@ -329,6 +329,6 @@ impl MiNoteEngineHandle {
             self.pdf_epoch = self.pdf_epoch.wrapping_add(1);
             self.dirty_canvas = true;
         }
-        changed
+        changed || (self.active_doc_id.is_none() && woken)
     }
 }

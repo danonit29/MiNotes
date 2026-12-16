@@ -10,7 +10,9 @@ use minote_core::{ColorRgba, ObjectId};
 use minote_engine::{
     DocumentKind, NoteDocument, PageBackground, TextObject, ViewportEngine,
 };
-use minote_graphics::{render_cover_thumbnail_with_assets, render_viewport_cover_thumbnail_with_assets};
+use minote_graphics::{
+    render_viewport_cover_thumbnail_with_assets, try_render_cover_thumbnail_with_assets,
+};
 use minote_pdf::{AutoPdfBackend, PdfBackend, PdfHandle, PdfSource, RenderRequest};
 use minote_storage::{CachedTileKey, LruTileCache, MiNoteWorkspace, TileEntry};
 
@@ -76,7 +78,7 @@ pub(crate) fn write_cover_thumbnail(
         }
     } else if let Some(p0) = doc_for_render.pages.first()
         && let PageBackground::PdfPage { pdf_page_index, .. } = p0.background
-        && !ensure_pdf_backdrop_cached(
+        && ensure_pdf_backdrop_cached(
             doc_for_render,
             &doc_key,
             pdf_page_index,
@@ -85,6 +87,7 @@ pub(crate) fn write_cover_thumbnail(
             pdf_backend,
             open_pdf_handle,
         )
+        .is_none()
     {
         return;
     }
@@ -107,7 +110,7 @@ pub(crate) fn write_cover_thumbnail(
         let Some(p0) = doc_for_render.pages.first() else {
             return;
         };
-        render_cover_thumbnail_with_assets(
+        let Some(bytes) = try_render_cover_thumbnail_with_assets(
             p0,
             &doc_key,
             &mut tc,
@@ -115,7 +118,10 @@ pub(crate) fn write_cover_thumbnail(
             COVER_THUMB_W,
             COVER_THUMB_H,
             Some(assets_dir.as_path()),
-        )
+        ) else {
+            return;
+        };
+        bytes
     };
     drop(tc);
 
@@ -144,8 +150,9 @@ pub(crate) fn write_cover_thumbnail(
     }
 }
 
-/// Ensures PDF backdrops are warm on the calling thread, then renders, PNG-encodes,
-/// and atomically writes `cover_thumb_v2.png` on a background thread without blocking UI.
+/// Captures/renders required PDF backdrops synchronously on the calling thread, then renders,
+/// PNG-encodes, and atomically writes `cover_thumb_v2.png` on a background thread without blocking UI
+/// or racing against `LruTileCache::invalidate_doc`.
 pub(crate) fn spawn_cover_thumbnail_update(
     ws: &MiNoteWorkspace,
     doc: &NoteDocument,
@@ -157,10 +164,28 @@ pub(crate) fn spawn_cover_thumbnail_update(
 ) {
     let doc_key = doc.id.as_str_hyphenated();
     let preset = doc.reading_colors.preset as u8;
-    if viewport_ctx.is_none()
-        && let Some(p0) = doc.pages.first()
+    let mut snapshot_tiles: Vec<(CachedTileKey, TileEntry)> = Vec::new();
+    if let Some((ref vp, _)) = viewport_ctx {
+        for placed in vp.visible_pages(&doc.pages) {
+            if let Some(page) = doc.pages.get(placed.page_index)
+                && let PageBackground::PdfPage { pdf_page_index, .. } = page.background
+                && let Some(item) = ensure_pdf_backdrop_cached(
+                    doc,
+                    &doc_key,
+                    pdf_page_index,
+                    preset,
+                    tile_cache,
+                    pdf_backend,
+                    open_pdf_handle,
+                )
+            {
+                snapshot_tiles.push(item);
+            }
+        }
+    } else if let Some(p0) = doc.pages.first()
         && let PageBackground::PdfPage { pdf_page_index, .. } = p0.background
-        && !ensure_pdf_backdrop_cached(
+    {
+        if let Some(item) = ensure_pdf_backdrop_cached(
             doc,
             &doc_key,
             pdf_page_index,
@@ -168,15 +193,16 @@ pub(crate) fn spawn_cover_thumbnail_update(
             tile_cache,
             pdf_backend,
             open_pdf_handle,
-        )
-    {
-        return;
+        ) {
+            snapshot_tiles.push(item);
+        } else {
+            return;
+        }
     }
 
     let doc_cloned = doc.clone();
     let target = ws.cover_thumb_path(doc.id);
     let assets_dir = ws.doc_dir(doc.id).join("assets");
-    let tile_cache_bg = Arc::clone(tile_cache);
     let wakeup_bg = Arc::clone(wakeup);
 
     std::thread::spawn(move || {
@@ -218,14 +244,15 @@ pub(crate) fn spawn_cover_thumbnail_update(
                 &doc_cloned
             };
 
-        let Ok(mut tc) = tile_cache_bg.lock() else {
-            return;
-        };
+        let mut local_tc = LruTileCache::new(16 * 1024 * 1024);
+        for (k, v) in snapshot_tiles {
+            local_tc.insert(k, v);
+        }
         let mut rgba = if let Some((ref vp, canvas_bg)) = viewport_ctx {
             render_viewport_cover_thumbnail_with_assets(
                 doc_for_render,
                 vp,
-                &mut tc,
+                &mut local_tc,
                 canvas_bg,
                 COVER_THUMB_W,
                 COVER_THUMB_H,
@@ -235,17 +262,19 @@ pub(crate) fn spawn_cover_thumbnail_update(
             let Some(p0) = doc_for_render.pages.first() else {
                 return;
             };
-            render_cover_thumbnail_with_assets(
+            let Some(bytes) = try_render_cover_thumbnail_with_assets(
                 p0,
                 &doc_key,
-                &mut tc,
+                &mut local_tc,
                 preset,
                 COVER_THUMB_W,
                 COVER_THUMB_H,
                 Some(assets_dir.as_path()),
-            )
+            ) else {
+                return;
+            };
+            bytes
         };
-        drop(tc);
 
         unpremultiply_rgba_in_place(&mut rgba);
         let mut png_bytes = Vec::with_capacity(32 * 1024);
@@ -278,33 +307,32 @@ fn ensure_pdf_backdrop_cached(
     tile_cache: &Arc<Mutex<LruTileCache>>,
     pdf_backend: &mut AutoPdfBackend,
     open_pdf_handle: Option<PdfHandle>,
-) -> bool {
-    let already_cached = tile_cache.lock().is_ok_and(|mut tc| {
-        [60u32, 100, 150].iter().any(|&q| {
-            tc.get(&CachedTileKey {
+) -> Option<(CachedTileKey, TileEntry)> {
+    if let Ok(mut tc) = tile_cache.lock() {
+        for q in [60u32, 100, 150] {
+            let key = CachedTileKey {
                 doc_key: doc_key.to_string(),
                 page_index: pdf_page_index,
                 scale_quantized: q,
                 tile: None,
                 reading_preset: preset,
                 revision_tag: 0,
-            })
-            .is_some()
-        })
-    });
-    if already_cached {
-        return true;
+            };
+            if let Some(entry) = tc.get(&key) {
+                return Some((key, entry.clone()));
+            }
+        }
     }
 
     let (handle, owned) = if let Some(h) = open_pdf_handle {
         (h, false)
     } else if let Some(pdf_path) = &doc.pdf_asset_path {
         let Ok(h) = pdf_backend.open(PdfSource::Path(pdf_path.clone())) else {
-            return false;
+            return None;
         };
         (h, true)
     } else {
-        return false;
+        return None;
     };
 
     let req = RenderRequest {
@@ -315,29 +343,28 @@ fn ensure_pdf_backdrop_cached(
         revision_tag: 0,
         preview: true,
     };
-    let mut cached_ok = false;
-    if let Ok(res) = pdf_backend.render(handle, req)
-        && let Ok(mut tc) = tile_cache.lock()
-    {
-        tc.insert(
-            CachedTileKey {
-                doc_key: doc_key.to_string(),
-                page_index: pdf_page_index,
-                scale_quantized: 60,
-                tile: None,
-                reading_preset: preset,
-                revision_tag: 0,
-            },
-            TileEntry {
-                width: res.width,
-                height: res.height,
-                rgba_premul: res.rgba_premul,
-            },
-        );
-        cached_ok = true;
+    let mut out = None;
+    if let Ok(res) = pdf_backend.render(handle, req) {
+        let key = CachedTileKey {
+            doc_key: doc_key.to_string(),
+            page_index: pdf_page_index,
+            scale_quantized: 60,
+            tile: None,
+            reading_preset: preset,
+            revision_tag: 0,
+        };
+        let entry = TileEntry {
+            width: res.width,
+            height: res.height,
+            rgba_premul: res.rgba_premul,
+        };
+        if let Ok(mut tc) = tile_cache.lock() {
+            tc.insert(key.clone(), entry.clone());
+        }
+        out = Some((key, entry));
     }
     if owned {
         pdf_backend.close(handle);
     }
-    cached_ok
+    out
 }

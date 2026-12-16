@@ -192,7 +192,7 @@ pub fn render_canvas_cached_into(
             }
 
             if !reused_ok && let Some(mut page_pm) = Pixmap::new(pw_px, ph_px) {
-                draw_page_background_and_pdf(
+                let _ = draw_page_background_and_pdf(
                     &mut page_pm,
                     page,
                     &local_xf,
@@ -328,6 +328,7 @@ pub fn render_thumbnail_with_assets(
         false,
         assets_dir,
     )
+    .0
 }
 
 /// Renders a full-bleed cover thumbnail (no outer gray margins) for Library cards.
@@ -371,6 +372,31 @@ pub fn render_cover_thumbnail_with_assets(
         true,
         assets_dir,
     )
+    .0
+}
+
+/// Renders a full-bleed cover thumbnail, returning `None` if a PDF page had no rendered backdrop yet.
+pub fn try_render_cover_thumbnail_with_assets(
+    page: &Page,
+    doc_key: &str,
+    tile_cache: &mut LruTileCache,
+    reading_preset: u8,
+    thumb_w: u32,
+    thumb_h: u32,
+    assets_dir: Option<&std::path::Path>,
+) -> Option<Vec<u8>> {
+    let (rgba, has_bg) = render_thumbnail_inner(
+        page,
+        doc_key,
+        tile_cache,
+        reading_preset,
+        thumb_w,
+        thumb_h,
+        0.0,
+        true,
+        assets_dir,
+    );
+    has_bg.then_some(rgba)
 }
 
 /// Renders a Library cover thumbnail matching the user's exact current viewport pan and zoom.
@@ -456,7 +482,7 @@ pub fn render_viewport_cover_thumbnail_with_assets(
                 th,
             );
         } else {
-            draw_page_background_and_pdf(
+            let _ = draw_page_background_and_pdf(
                 &mut pixmap,
                 page,
                 &xf,
@@ -485,7 +511,7 @@ fn render_thumbnail_inner(
     pad_px: f32,
     cover_fit: bool,
     assets_dir: Option<&std::path::Path>,
-) -> Vec<u8> {
+) -> (Vec<u8>, bool) {
     let tw = thumb_w.clamp(32, 400);
     let th = thumb_h.clamp(32, 400);
     let mut pixmap = Pixmap::new(tw, th).expect("thumb pixmap");
@@ -516,7 +542,7 @@ fn render_thumbnail_inner(
         },
     };
     pixmap.fill(Color::from_rgba8(245, 245, 248, 255));
-    draw_page_background_and_pdf(
+    let has_bg = draw_page_background_and_pdf(
         &mut pixmap,
         page,
         &xf,
@@ -528,7 +554,7 @@ fn render_thumbnail_inner(
     );
     draw_page_objects(&mut pixmap, page, &xf, &LassoState::default(), None, assets_dir);
     draw_strokes_layered(&mut pixmap, &page.strokes, &xf, &[], None);
-    pixmap.take()
+    (pixmap.take(), has_bg)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -594,10 +620,10 @@ fn draw_page_background_and_pdf(
     tile_cache: &mut LruTileCache,
     search_hits: &[SearchHit],
     show_pending_label: bool,
-) {
+) -> bool {
     let (dw, dh) = xf.displayed_size_px();
     let Some(page_rect) = Rect::from_xywh(xf.origin_x, xf.origin_y, dw.max(1.0), dh.max(1.0)) else {
-        return;
+        return false;
     };
 
     match &page.background {
@@ -611,6 +637,7 @@ fn draw_page_background_and_pdf(
             p.set_color(Color::from_rgba8(bg.r, bg.g, bg.b, 255));
             pixmap.fill_rect(page_rect, &p, Transform::identity(), None);
             draw_paper_pattern(pixmap, *template, *color, *spacing_pt, xf);
+            true
         }
         PageBackground::PdfPage { pdf_page_index, .. } => {
             let mut p = Paint::default();
@@ -761,6 +788,7 @@ fn draw_page_background_and_pdf(
                     }
                 }
             }
+            drew_backdrop
         }
     }
 }
@@ -943,6 +971,24 @@ mod tests {
             i16::from(rgba[center_idx]) > i16::from(rgba[center_idx + 1]) + 40,
             "expected crimson stroke pixel at thumbnail center, got {:?}",
             &rgba[center_idx..center_idx + 4]
+        );
+    }
+
+    #[test]
+    fn try_render_cover_thumbnail_returns_none_when_pdf_backdrop_missing() {
+        let pdf_page = Page::new_pdf(0, 595.0, 842.0);
+        let mut tile_cache = LruTileCache::new(8 * 1024 * 1024);
+        assert!(
+            try_render_cover_thumbnail_with_assets(
+                &pdf_page,
+                "missing-doc",
+                &mut tile_cache,
+                0,
+                240,
+                320,
+                None,
+            )
+            .is_none()
         );
     }
 }
