@@ -41,6 +41,7 @@ pub(crate) struct OpenDocSession {
     pub pdf_handle: Option<PdfHandle>,
     pub outline: Vec<OutlineItem>,
     pub search_hits: Vec<SearchHit>,
+    pub unhydrated_page_ids: HashSet<minote_core::PageId>,
     pub saved_page_tags: HashMap<minote_core::PageId, u64>,
     pub saved_page_count: usize,
     pub saved_modified_at: chrono::DateTime<chrono::Utc>,
@@ -204,7 +205,8 @@ impl MiNoteEngineHandle {
                     .iter()
                     .enumerate()
                     .filter_map(|(idx, p)| {
-                        (s.saved_page_tags.get(&p.id) != Some(&s.doc.revisions.tag_for(idx)))
+                        (!s.unhydrated_page_ids.contains(&p.id)
+                            && s.saved_page_tags.get(&p.id) != Some(&s.doc.revisions.tag_for(idx)))
                             .then_some(p.id)
                     })
                     .collect();
@@ -235,7 +237,9 @@ impl MiNoteEngineHandle {
         minote_storage::flush_background_saves();
         for (id, s) in &self.sessions {
             if session_has_unsaved_doc(s) {
-                let _ = self.workspace.save_document(&s.doc);
+                let _ = self
+                    .workspace
+                    .save_document_selective(&s.doc, &s.unhydrated_page_ids);
             }
             let pos_key = reading_pos_key(&s.viewport);
             if s.saved_reading_pos != Some(pos_key) {
@@ -250,6 +254,51 @@ impl MiNoteEngineHandle {
             }
         }
         let _ = self.workspace.save_settings(&self.settings);
+    }
+
+    pub(crate) fn hydrate_pages_by_indices(&mut self, doc_id: DocId, indices: &[usize]) {
+        let Some(s) = self.sessions.get_mut(&doc_id) else {
+            return;
+        };
+        if s.unhydrated_page_ids.is_empty() {
+            return;
+        }
+        for &idx in indices {
+            let Some(page) = s.doc.pages.get_mut(idx) else {
+                continue;
+            };
+            if s.unhydrated_page_ids.remove(&page.id)
+                && let Ok(strokes) = self.workspace.load_page_ink(doc_id, page.id)
+                && !strokes.is_empty()
+            {
+                page.strokes = strokes;
+                page.rebuild_spatial_index();
+            }
+        }
+    }
+
+    pub(crate) fn hydrate_visible_pages(&mut self, doc_id: DocId) {
+        let indices: Vec<usize> = match self.sessions.get(&doc_id) {
+            Some(s) if !s.unhydrated_page_ids.is_empty() => s
+                .viewport
+                .visible_pages(&s.doc.pages)
+                .into_iter()
+                .map(|p| p.page_index)
+                .collect(),
+            _ => return,
+        };
+        if !indices.is_empty() {
+            self.hydrate_pages_by_indices(doc_id, &indices);
+        }
+    }
+
+    pub(crate) fn hydrate_all_pages(&mut self, doc_id: DocId) {
+        let len = match self.sessions.get(&doc_id) {
+            Some(s) if !s.unhydrated_page_ids.is_empty() => s.doc.pages.len(),
+            _ => return,
+        };
+        let all: Vec<usize> = (0..len).collect();
+        self.hydrate_pages_by_indices(doc_id, &all);
     }
 
     pub(crate) fn update_cover_thumb(&mut self, doc_id: DocId) {

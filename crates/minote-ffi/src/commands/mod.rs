@@ -164,7 +164,9 @@ impl MiNoteEngineHandle {
                     let _ = self.workspace.db.rename_document(doc_id, trimmed);
                     if let Some(s) = self.sessions.get_mut(&doc_id) {
                         s.doc.title = trimmed.to_string();
-                        let _ = self.workspace.save_document(&s.doc);
+                        let _ = self
+                            .workspace
+                            .save_document_selective(&s.doc, &s.unhydrated_page_ids);
                     }
                 }
             }
@@ -411,8 +413,9 @@ impl MiNoteEngineHandle {
                 }
             }
             EngineCommand::DuplicatePage => {
-                if let Some(id) = self.active_doc_id
-                    && let Some(s) = self.sessions.get_mut(&id)
+                if let Some(id) = self.active_doc_id {
+                    self.hydrate_visible_pages(id);
+                    if let Some(s) = self.sessions.get_mut(&id)
                 {
                     let cur = s.viewport.current_page;
                     if let Some(src) = s.doc.pages.get(cur) {
@@ -433,6 +436,7 @@ impl MiNoteEngineHandle {
                         self.request_visible_pdf_tiles();
                         self.dirty_canvas = true;
                     }
+                }
                 }
             }
             EngineCommand::RotateCurrentPage => {

@@ -160,6 +160,7 @@ impl MiNoteEngineHandle {
         let Some(doc_id) = self.active_doc_id else {
             return false;
         };
+        self.hydrate_visible_pages(doc_id);
         let Some(session) = self.sessions.get(&doc_id) else {
             return false;
         };
@@ -248,6 +249,7 @@ impl MiNoteEngineHandle {
         let Some(doc_id) = self.active_doc_id else {
             return false;
         };
+        self.hydrate_visible_pages(doc_id);
         let Some(session) = self.sessions.get_mut(&doc_id) else {
             return false;
         };

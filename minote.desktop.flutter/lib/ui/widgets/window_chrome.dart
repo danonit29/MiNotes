@@ -6,6 +6,90 @@ import '../../core/state/app_state.dart';
 import '../../core/theme/design_tokens.dart';
 import 'lucide_icons.dart';
 
+Duration miMotionDuration(BuildContext context, int milliseconds) =>
+    MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : Duration(milliseconds: milliseconds);
+
+class MiAccessibleTap extends StatefulWidget {
+  final String label;
+  final bool enabled;
+  final bool selected;
+  final bool? toggled;
+  final VoidCallback? onTap;
+  final Color focusColor;
+  final BorderRadius borderRadius;
+  final Widget Function(BuildContext context, bool hovered, bool focused) builder;
+
+  const MiAccessibleTap({
+    super.key,
+    required this.label,
+    required this.focusColor,
+    required this.builder,
+    this.enabled = true,
+    this.selected = false,
+    this.toggled,
+    this.onTap,
+    this.borderRadius = const BorderRadius.all(Radius.circular(8)),
+  });
+
+  @override
+  State<MiAccessibleTap> createState() => _MiAccessibleTapState();
+}
+
+class _MiAccessibleTapState extends State<MiAccessibleTap> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final child = widget.builder(context, _hovered, _focused);
+    return Semantics(
+      button: true,
+      enabled: widget.enabled,
+      selected: widget.selected,
+      toggled: widget.toggled,
+      label: widget.label,
+      child: FocusableActionDetector(
+        enabled: widget.enabled,
+        mouseCursor: widget.enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onShowHoverHighlight: (v) {
+          if (_hovered != v) setState(() => _hovered = v);
+        },
+        onShowFocusHighlight: (v) {
+          if (_focused != v) setState(() => _focused = v);
+        },
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              if (widget.enabled) widget.onTap?.call();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.enabled ? widget.onTap : null,
+          child: _focused
+              ? DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: BoxDecoration(
+                    borderRadius: widget.borderRadius,
+                    border: Border.all(color: widget.focusColor, width: 1.8),
+                  ),
+                  child: child,
+                )
+              : child,
+        ),
+      ),
+    );
+  }
+}
+
 class MiNoteBrandMark extends StatelessWidget {
   final double size;
   final MiNoteTokens tokens;
@@ -67,17 +151,20 @@ class WindowControlsBar extends StatelessWidget {
       children: [
         _WinCtrlBtn(
           icon: Icons.remove_rounded,
+          label: 'Minimize window',
           tokens: tokens,
           onTap: Win32WindowControls.minimize,
         ),
         _WinCtrlBtn(
           icon: Icons.crop_square_rounded,
           size: 14,
+          label: 'Maximize or restore window',
           tokens: tokens,
           onTap: Win32WindowControls.toggleMaximize,
         ),
         _WinCtrlBtn(
           icon: Icons.close_rounded,
+          label: 'Close window',
           tokens: tokens,
           isClose: true,
           onTap: Win32WindowControls.close,
@@ -87,15 +174,17 @@ class WindowControlsBar extends StatelessWidget {
   }
 }
 
-class _WinCtrlBtn extends StatefulWidget {
+class _WinCtrlBtn extends StatelessWidget {
   final IconData icon;
   final double size;
+  final String label;
   final MiNoteTokens tokens;
   final bool isClose;
   final VoidCallback onTap;
 
   const _WinCtrlBtn({
     required this.icon,
+    required this.label,
     required this.tokens,
     required this.onTap,
     this.size = 16,
@@ -103,35 +192,31 @@ class _WinCtrlBtn extends StatefulWidget {
   });
 
   @override
-  State<_WinCtrlBtn> createState() => _WinCtrlBtnState();
-}
-
-class _WinCtrlBtnState extends State<_WinCtrlBtn> {
-  bool _hovered = false;
-
-  @override
   Widget build(BuildContext context) {
-    final bg = _hovered
-        ? (widget.isClose ? const Color(0xFFD33240) : widget.tokens.hover)
-        : Colors.transparent;
-    final fg = _hovered && widget.isClose ? Colors.white : widget.tokens.textSecondary;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 130),
-          width: 34,
-          height: 28,
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          alignment: Alignment.center,
-          child: Icon(widget.icon, size: widget.size, color: fg),
-        ),
+    return Tooltip(
+      message: label,
+      child: MiAccessibleTap(
+        label: label,
+        focusColor: tokens.accent,
+        borderRadius: BorderRadius.circular(6),
+        onTap: onTap,
+        builder: (ctx, hovered, _) {
+          final bg = hovered
+              ? (isClose ? const Color(0xFFD33240) : tokens.hover)
+              : Colors.transparent;
+          final fg = hovered && isClose ? Colors.white : tokens.textSecondary;
+          return AnimatedContainer(
+            duration: miMotionDuration(ctx, 130),
+            width: 34,
+            height: 32,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            alignment: Alignment.center,
+            child: Icon(icon, size: size, color: fg),
+          );
+        },
       ),
     );
   }
@@ -151,15 +236,20 @@ class ThemePillToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
+    final dur = miMotionDuration(context, 220);
+    return Tooltip(
+      message: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+      child: MiAccessibleTap(
+        label: isDark ? 'Dark mode enabled, switch to Light mode' : 'Light mode enabled, switch to Dark mode',
+        toggled: isDark,
+        focusColor: tokens.accent,
+        borderRadius: BorderRadius.circular(16),
         onTap: onToggle,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
+        builder: (ctx, _, _) => AnimatedContainer(
+          duration: dur,
           curve: Curves.easeOutCubic,
           width: 64,
-          height: 30,
+          height: 32,
           padding: const EdgeInsets.all(3),
           decoration: BoxDecoration(
             color: tokens.surface,
@@ -169,12 +259,12 @@ class ThemePillToggle extends StatelessWidget {
           child: Stack(
             children: [
               AnimatedAlign(
-                duration: const Duration(milliseconds: 220),
+                duration: dur,
                 curve: Curves.easeOutCubic,
                 alignment: isDark ? Alignment.centerRight : Alignment.centerLeft,
                 child: Container(
                   width: 26,
-                  height: 22,
+                  height: 24,
                   decoration: BoxDecoration(
                     color: tokens.accent,
                     borderRadius: BorderRadius.circular(12),
@@ -211,7 +301,7 @@ class ThemePillToggle extends StatelessWidget {
   }
 }
 
-class AnimatedIconBtn extends StatefulWidget {
+class AnimatedIconBtn extends StatelessWidget {
   final IconData? icon;
   final MiIcon? lucideIcon;
   final String? tooltip;
@@ -236,53 +326,47 @@ class AnimatedIconBtn extends StatefulWidget {
   }) : assert(icon != null || lucideIcon != null);
 
   @override
-  State<AnimatedIconBtn> createState() => _AnimatedIconBtnState();
-}
-
-class _AnimatedIconBtnState extends State<AnimatedIconBtn> {
-  bool _hovered = false;
-
-  @override
   Widget build(BuildContext context) {
-    final t = widget.tokens;
+    final t = tokens;
     final lightRedHover = t.isDark
         ? t.accent.withValues(alpha: 0.22)
         : t.accent.withValues(alpha: 0.14);
-    final bg = widget.active
-        ? t.accent
-        : (_hovered && widget.enabled ? lightRedHover : Colors.transparent);
-    final fg = !widget.enabled
-        ? t.textSecondary.withValues(alpha: 0.45)
-        : (widget.active
-            ? Colors.white
-            : (_hovered ? t.accent : t.textPrimary));
+    final hitSize = size < 32 ? 32.0 : size;
 
-    final child = MouseRegion(
-      cursor: widget.enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.enabled ? widget.onTap : null,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
+    final child = MiAccessibleTap(
+      label: tooltip ?? 'Button',
+      enabled: enabled,
+      selected: active,
+      focusColor: t.accent,
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      builder: (ctx, hovered, _) {
+        final bg = active
+            ? t.accent
+            : (hovered && enabled ? lightRedHover : Colors.transparent);
+        final fg = !enabled
+            ? t.textSecondary.withValues(alpha: 0.45)
+            : (active ? Colors.white : (hovered ? t.accent : t.textPrimary));
+        return AnimatedContainer(
+          duration: miMotionDuration(ctx, 140),
           curve: Curves.easeOutCubic,
-          width: widget.size,
-          height: widget.size,
+          width: hitSize,
+          height: hitSize,
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(8),
-            border: widget.active ? Border.all(color: t.accent) : null,
+            border: active ? Border.all(color: t.accent) : null,
           ),
           alignment: Alignment.center,
-          child: widget.lucideIcon != null
-              ? LucideIcon(widget.lucideIcon!, size: widget.iconSize, color: fg)
-              : Icon(widget.icon, size: widget.iconSize, color: fg),
-        ),
-      ),
+          child: lucideIcon != null
+              ? LucideIcon(lucideIcon!, size: iconSize, color: fg)
+              : Icon(icon, size: iconSize, color: fg),
+        );
+      },
     );
 
-    if (widget.tooltip != null) {
-      return Tooltip(message: widget.tooltip!, child: child);
+    if (tooltip != null) {
+      return Tooltip(message: tooltip!, child: child);
     }
     return child;
   }
@@ -336,33 +420,36 @@ class MiNoteBrowserTabStrip extends StatelessWidget {
             const SizedBox(width: 6),
           Tooltip(
             message: 'Library Home',
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                onTap: onHomeTap,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  curve: Curves.easeOutCubic,
-                  width: 44,
-                  height: 36,
-                  margin: const EdgeInsets.only(top: 6),
-                  decoration: BoxDecoration(
-                    color: homeActive ? t.surface : Colors.transparent,
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
-                    border: homeActive
-                        ? Border(
-                            top: BorderSide(color: t.border),
-                            left: BorderSide(color: t.border),
-                            right: BorderSide(color: t.border),
-                          )
-                        : null,
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    Icons.home_outlined,
-                    size: 20,
-                    color: homeActive ? t.textPrimary : t.textSecondary,
-                  ),
+            child: MiAccessibleTap(
+              label: 'Library Home',
+              selected: homeActive,
+              focusColor: t.accent,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+              onTap: onHomeTap,
+              builder: (ctx, hovered, _) => AnimatedContainer(
+                duration: miMotionDuration(ctx, 160),
+                curve: Curves.easeOutCubic,
+                width: 44,
+                height: 36,
+                margin: const EdgeInsets.only(top: 6),
+                decoration: BoxDecoration(
+                  color: homeActive
+                      ? t.surface
+                      : (hovered ? t.hover.withValues(alpha: 0.6) : Colors.transparent),
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+                  border: homeActive
+                      ? Border(
+                          top: BorderSide(color: t.border),
+                          left: BorderSide(color: t.border),
+                          right: BorderSide(color: t.border),
+                        )
+                      : null,
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.home_outlined,
+                  size: 20,
+                  color: homeActive ? t.textPrimary : t.textSecondary,
                 ),
               ),
             ),
@@ -617,15 +704,18 @@ class _BrowserTabTileState extends State<_BrowserTabTile> {
         : (_hovered ? t.hover.withValues(alpha: 0.7) : Colors.transparent);
     final fg = active ? t.textPrimary : t.textSecondary;
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: _editing ? null : widget.onTap,
-        onSecondaryTapDown: (d) => _showTabMenu(context, d.globalPosition),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
+    return Semantics(
+      selected: active,
+      label: widget.tab.title,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: _editing ? null : widget.onTap,
+          onSecondaryTapDown: (d) => _showTabMenu(context, d.globalPosition),
+          child: AnimatedContainer(
+            duration: miMotionDuration(context, 150),
           curve: Curves.easeOutCubic,
           constraints: const BoxConstraints(minWidth: 175, maxWidth: 245),
           height: 36,
@@ -709,13 +799,21 @@ class _BrowserTabTileState extends State<_BrowserTabTile> {
                     ),
                   ),
                 ),
-              GestureDetector(
-                onTap: widget.onClose,
-                child: Icon(Icons.close_rounded, size: 15, color: fg),
+              Semantics(
+                button: true,
+                label: 'Close tab ${widget.tab.title}',
+                child: GestureDetector(
+                  onTap: widget.onClose,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(Icons.close_rounded, size: 15, color: fg),
+                  ),
+                ),
               ),
             ],
           ),
         ),
+      ),
       ),
     );
   }

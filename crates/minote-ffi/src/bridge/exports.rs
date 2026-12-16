@@ -109,7 +109,10 @@ pub unsafe extern "C" fn minote_dispatch_json(
         // SAFETY: Null-terminated UTF-8 JSON command string.
         let raw = unsafe { CStr::from_ptr(cmd_json) }.to_string_lossy();
         if let Ok(cmd) = serde_json::from_str::<EngineCommand>(&raw) {
-            if matches!(cmd, EngineCommand::SaveAllQuiet) {
+            if matches!(
+                cmd,
+                EngineCommand::SaveAllQuiet | EngineCommand::UpdateTextDocBody { .. }
+            ) {
                 engine.execute(cmd);
                 return CString::new("{}")
                     .map(CString::into_raw)
@@ -300,6 +303,7 @@ pub unsafe extern "C" fn minote_get_hud_json(handle: *mut MiNoteEngineHandle) ->
         live_pen_hover: engine.last_pen_hover,
         live_snap_label: engine.stroke_builder.snapped_label.map(str::to_string),
         editing_text_rect: engine.editing_text_screen_rect(),
+        viewport_anchor: engine.viewport_anchor(),
     };
     let out = serde_json::to_string(&hud).unwrap_or_else(|_| "{}".to_string());
     CString::new(out)
@@ -337,6 +341,7 @@ pub unsafe extern "C" fn minote_render_frame(
     let Some(doc_id) = engine.active_doc_id else {
         return std::ptr::null();
     };
+    engine.hydrate_visible_pages(doc_id);
     let Some(session) = engine.sessions.get(&doc_id) else {
         return std::ptr::null();
     };
@@ -405,6 +410,7 @@ pub unsafe extern "C" fn minote_render_thumbnail(
     let Some(doc_id) = engine.active_doc_id else {
         return std::ptr::null();
     };
+    engine.hydrate_pages_by_indices(doc_id, &[page_index as usize]);
     let Some(session) = engine.sessions.get(&doc_id) else {
         return std::ptr::null();
     };
@@ -658,6 +664,7 @@ pub unsafe extern "C" fn minote_request_render_async(handle: *mut MiNoteEngineHa
     let Some(doc_id) = engine.active_doc_id else {
         return 0;
     };
+    engine.hydrate_visible_pages(doc_id);
     let Some(session) = engine.sessions.get(&doc_id) else {
         return 0;
     };

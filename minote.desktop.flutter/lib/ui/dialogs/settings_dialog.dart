@@ -28,6 +28,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
       builder: (context, _) {
         final c = widget.controller;
         final t = c.tokens;
+        final viewportSz = MediaQuery.sizeOf(context);
+        final dlgW = math.min(660.0, viewportSz.width * 0.88);
+        final dlgH = math.min(620.0, viewportSz.height * 0.88);
         return Dialog(
           backgroundColor: t.surface,
           shape: RoundedRectangleBorder(
@@ -35,8 +38,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
             side: BorderSide(color: t.border),
           ),
           child: SizedBox(
-            width: 640,
-            height: 540,
+            width: dlgW,
+            height: dlgH,
             child: Padding(
               padding: const EdgeInsets.all(22),
               child: Column(
@@ -46,15 +49,17 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     children: [
                       Icon(Icons.tune_rounded, color: t.accent, size: 22),
                       const SizedBox(width: 10),
-                      Text(
-                        'Settings & XP-Pen Calibration',
-                        style: TextStyle(
-                          color: t.textPrimary,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
+                      Expanded(
+                        child: Text(
+                          'Settings & XP-Pen Calibration',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: t.textPrimary,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
-                      const Spacer(),
                       TextButton(
                         onPressed: () => Navigator.of(context).pop(),
                         child: Text('Close', style: TextStyle(color: t.accent)),
@@ -62,6 +67,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     ],
                   ),
                   Divider(color: t.border, height: 22),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                   _SettingRow(
                     label: 'Theme Engine',
                     tokens: t,
@@ -414,83 +424,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      Expanded(
-                        child: SwitchListTile.adaptive(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            'Draw & Hold (Snap Line / Shape)',
-                            style: TextStyle(
-                              color: t.textPrimary,
-                              fontSize: 13,
-                            ),
-                          ),
-                          value: c.drawAndHoldEnabled,
-                          activeTrackColor: t.accent,
-                          onChanged: (v) =>
-                              c.updatePenConfig(drawAndHoldEnabled: v),
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: SwitchListTile.adaptive(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            'Auto-Fix Shapes on Lift',
-                            style: TextStyle(
-                              color: t.textPrimary,
-                              fontSize: 13,
-                            ),
-                          ),
-                          value: c.autoFixShapesOnLift,
-                          activeTrackColor: t.accent,
-                          onChanged: (v) =>
-                              c.updatePenConfig(autoFixShapesOnLift: v),
-                        ),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      SizedBox(
-                        width: 150,
-                        child: Text(
-                          'Hold Delay (${c.drawAndHoldMs} ms)',
-                          style: TextStyle(
-                            color: c.drawAndHoldEnabled
-                                ? t.textPrimary
-                                : t.textSecondary,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          value: c.drawAndHoldMs.toDouble().clamp(500.0, 1000.0),
-                          min: 500.0,
-                          max: 1000.0,
-                          divisions: 10,
-                          label:
-                              '${(c.drawAndHoldMs / 1000.0).toStringAsFixed(2)}s',
-                          activeColor: t.accent,
-                          onChanged: c.drawAndHoldEnabled
-                              ? (v) => c.updatePenConfig(
-                                    drawAndHoldMs: v.round(),
-                                  )
-                              : null,
-                        ),
-                      ),
-                      Text(
-                        '0.50s – 1.00s',
-                        style: TextStyle(color: t.textSecondary, fontSize: 11.5),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
                       Text(
                         'XP-Pen Live Pressure & Tilt Test Pad',
                         style: TextStyle(
@@ -512,7 +445,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
                       ),
                     ],
                   ),
-                  Expanded(
+                  SizedBox(
+                    height: 128,
                     child: Listener(
                       onPointerDown: (e) => _recordPen(e, false),
                       onPointerMove: (e) => _recordPen(e, false),
@@ -546,6 +480,49 @@ class _SettingsDialogState extends State<SettingsDialog> {
                             ),
                           ],
                         ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'UX & Interaction Latency Telemetry (P50 / P95)',
+                    style: TextStyle(
+                      color: t.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final m in c.metrics.snapshot())
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: t.appBg,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: m.count > 0 && m.p95 > m.slaMs
+                                  ? const Color(0xFFEF4444)
+                                  : t.border,
+                            ),
+                          ),
+                          child: Text(
+                            m.count == 0
+                                ? '${m.id}: —'
+                                : '${m.id}: ${m.p50.toStringAsFixed(1)} / ${m.p95.toStringAsFixed(1)} ms (n=${m.count})',
+                            style: TextStyle(
+                              color: m.count == 0 ? t.textSecondary : t.textPrimary,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                        ],
                       ),
                     ),
                   ),

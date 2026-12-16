@@ -22,6 +22,7 @@ impl MiNoteEngineHandle {
             return;
         };
         let doc_id = DocId::from_uuid(uuid);
+        self.hydrate_all_pages(doc_id);
         let doc = if let Some(s) = self.sessions.get(&doc_id) {
             s.doc.clone()
         } else if let Ok(loaded) = self.workspace.load_document(doc_id) {
@@ -161,6 +162,7 @@ impl MiNoteEngineHandle {
             return;
         };
         let doc_id = DocId::from_uuid(uuid);
+        self.hydrate_all_pages(doc_id);
         let doc = if let Some(s) = self.sessions.get(&doc_id) {
             s.doc.clone()
         } else if let Ok(loaded) = self.workspace.load_document(doc_id) {
@@ -234,6 +236,7 @@ impl MiNoteEngineHandle {
         let Some(doc_id) = self.active_doc_id else {
             return;
         };
+        self.hydrate_visible_pages(doc_id);
         let Some(session) = self.sessions.get(&doc_id) else {
             return;
         };

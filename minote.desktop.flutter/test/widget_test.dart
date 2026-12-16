@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -138,5 +139,49 @@ void main() {
 
     expect(renamedId, '1');
     expect(renamedTitle, 'Renamed Notes');
+  });
+
+  test('UxMetricsCollector computes P50 and P95 across 6 interaction KPIs', () {
+    final metrics = UxMetricsCollector();
+    for (final v in [4.0, 8.0, 12.0, 20.0, 40.0]) {
+      metrics.recordTtfc(v);
+    }
+    metrics.recordImeK2p(2.5);
+    metrics.recordToolSwitch(1.2);
+
+    final snap = metrics.snapshot();
+    expect(snap.length, 6);
+    final ttfc = snap.firstWhere((m) => m.id == 'TTFC');
+    expect(ttfc.count, 5);
+    expect(ttfc.p50, 12.0);
+    expect(ttfc.p95, 40.0);
+  });
+
+  testWidgets('AnimatedIconBtn exposes Semantics label and activates via keyboard',
+      (WidgetTester tester) async {
+    var tapped = 0;
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AnimatedIconBtn(
+            icon: Icons.edit_rounded,
+            tooltip: 'Edit Note',
+            active: true,
+            tokens: MiNoteTokens.dark,
+            onTap: () => tapped++,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.bySemanticsLabel('Edit Note'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(tapped, 1);
+    handle.dispose();
   });
 }

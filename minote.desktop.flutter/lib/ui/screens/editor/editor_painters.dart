@@ -3,19 +3,66 @@ part of '../editor_screen.dart';
 class _CanvasScenePainter extends CustomPainter {
   final ui.Image? image;
   final double devicePixelRatio;
-  _CanvasScenePainter({required this.image, required this.devicePixelRatio});
+  final List<double>? imageAnchor;
+  final List<double>? liveAnchor;
+
+  _CanvasScenePainter({
+    required this.image,
+    required this.devicePixelRatio,
+    this.imageAnchor,
+    this.liveAnchor,
+  });
+
+  static bool _anchorDiffers(List<double>? a, List<double>? b) {
+    if (a == null || b == null || a.length < 4 || b.length < 4) return a != b;
+    return a[0] != b[0] ||
+        (a[1] - b[1]).abs() > 0.25 ||
+        (a[2] - b[2]).abs() > 0.25 ||
+        (a[3] - b[3]).abs() > 1e-4;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     if (image != null) {
-      final exact1to1 = image!.width == (size.width * devicePixelRatio).round() &&
-          image!.height == (size.height * devicePixelRatio).round();
       final src = Rect.fromLTWH(
         0,
         0,
         image!.width.toDouble(),
         image!.height.toDouble(),
       );
+      final imgA = imageAnchor;
+      final liveA = liveAnchor;
+      final canTransientTransform = imgA != null &&
+          liveA != null &&
+          imgA.length >= 4 &&
+          liveA.length >= 4 &&
+          imgA[0] == liveA[0] &&
+          imgA[3] > 1e-4 &&
+          ((liveA[3] - imgA[3]).abs() > 1e-4 ||
+              (liveA[1] - imgA[1]).abs() > 0.25 ||
+              (liveA[2] - imgA[2]).abs() > 0.25);
+
+      if (canTransientTransform) {
+        final ratio = (liveA[3] / imgA[3]).clamp(0.15, 6.0);
+        final logicalW = image!.width / devicePixelRatio.clamp(1.0, 3.0);
+        final logicalH = image!.height / devicePixelRatio.clamp(1.0, 3.0);
+        canvas.save();
+        canvas.clipRect(Offset.zero & size);
+        canvas.translate(liveA[1], liveA[2]);
+        canvas.scale(ratio);
+        canvas.translate(-imgA[1], -imgA[2]);
+        canvas.drawImageRect(
+          image!,
+          src,
+          Rect.fromLTWH(0, 0, logicalW, logicalH),
+          Paint()..filterQuality = FilterQuality.medium,
+        );
+        canvas.restore();
+        return;
+      }
+
+      final exact1to1 = image!.width == (size.width * devicePixelRatio).round() &&
+          image!.height == (size.height * devicePixelRatio).round();
       canvas.drawImageRect(
         image!,
         src,
@@ -27,7 +74,10 @@ class _CanvasScenePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CanvasScenePainter oldDelegate) =>
-      oldDelegate.image != image || oldDelegate.devicePixelRatio != devicePixelRatio;
+      oldDelegate.image != image ||
+      oldDelegate.devicePixelRatio != devicePixelRatio ||
+      _anchorDiffers(oldDelegate.imageAnchor, imageAnchor) ||
+      _anchorDiffers(oldDelegate.liveAnchor, liveAnchor);
 }
 
 class _LiveOverlayPainter extends CustomPainter {

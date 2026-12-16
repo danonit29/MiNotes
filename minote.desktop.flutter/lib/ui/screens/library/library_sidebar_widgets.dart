@@ -24,12 +24,9 @@ class _SidebarNavItem extends StatefulWidget {
 }
 
 class _SidebarNavItemState extends State<_SidebarNavItem> {
-  bool _hovered = false;
-
   @override
   Widget build(BuildContext context) {
     final t = widget.tokens;
-    final bg = widget.selected ? t.selection : (_hovered ? t.hover : Colors.transparent);
     final fg = widget.selected
         ? (t.isDark ? Colors.white : t.accent)
         : t.textPrimary;
@@ -37,14 +34,16 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
         ? (t.isDark ? Colors.white : t.accent)
         : t.textSecondary;
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
+    return MiAccessibleTap(
+      label: widget.label,
+      selected: widget.selected,
+      focusColor: t.accent,
+      borderRadius: BorderRadius.circular(9),
+      onTap: widget.onTap,
+      builder: (ctx, hovered, _) {
+        final bg = widget.selected ? t.selection : (hovered ? t.hover : Colors.transparent);
+        return AnimatedContainer(
+          duration: miMotionDuration(ctx, 140),
           height: 38,
           padding: EdgeInsets.symmetric(horizontal: widget.collapsed ? 0 : 12),
           decoration: BoxDecoration(
@@ -74,8 +73,8 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
               ],
             ],
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -105,28 +104,25 @@ class _FolderNavRow extends StatefulWidget {
 }
 
 class _FolderNavRowState extends State<_FolderNavRow> {
-  bool _hovered = false;
-
   @override
   Widget build(BuildContext context) {
     final t = widget.tokens;
-    final bg = widget.selected ? t.selection : (_hovered ? t.hover : Colors.transparent);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
-          child: GestureDetector(
-            onTap: widget.onTap,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
+        MiAccessibleTap(
+          label: 'Folder ${widget.folder.name}, ${widget.folder.count} items',
+          selected: widget.selected,
+          focusColor: t.accent,
+          borderRadius: BorderRadius.circular(8),
+          onTap: widget.onTap,
+          builder: (ctx, hovered, _) => AnimatedContainer(
+              duration: miMotionDuration(ctx, 140),
               height: 36,
               margin: const EdgeInsets.symmetric(vertical: 1),
               padding: EdgeInsets.symmetric(horizontal: widget.collapsed ? 0 : 10),
               decoration: BoxDecoration(
-                color: bg,
+                color: widget.selected ? t.selection : (hovered ? t.hover : Colors.transparent),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Row(
@@ -157,7 +153,6 @@ class _FolderNavRowState extends State<_FolderNavRow> {
                   ],
                 ],
               ),
-            ),
           ),
         ),
         if (!widget.collapsed)

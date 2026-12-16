@@ -617,10 +617,7 @@ class _EditorScreenState extends State<EditorScreen> {
               hintText: 'Start typing notes (Full Vietnamese IME supported)...',
               hintStyle: TextStyle(color: t.textSecondary),
             ),
-            onChanged: (txt) => c.dispatch(
-              {'cmd': 'update_text_doc_body', 'body': txt},
-              refreshCanvas: false,
-            ),
+            onChanged: c.updateTextDocBody,
           ),
         ),
       ),
@@ -713,6 +710,8 @@ class _EditorScreenState extends State<EditorScreen> {
                           painter: _CanvasScenePainter(
                             image: c.canvasImage,
                             devicePixelRatio: dpr,
+                            imageAnchor: c.canvasImageAnchor,
+                            liveAnchor: c.viewportAnchor,
                           ),
                         ),
                       ),

@@ -347,6 +347,12 @@ extension MiNotePenHandlers on MiNoteController {
 
   void handleScroll(double dx, double dy, bool ctrl, Offset pos) {
     if (_ffi.scroll(dx: dx, dy: dy, ctrl: ctrl, x: pos.dx, y: pos.dy)) {
+      if (ctrl) {
+        _pendingZoomWatch ??= Stopwatch()..start();
+        _pendingZoomWatch!.reset();
+        _pendingZoomWatch!.start();
+      }
+      _armPdfWatch();
       _applyHud(_ffi.getHud());
       requestCanvasRender();
     }

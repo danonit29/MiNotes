@@ -289,10 +289,30 @@ impl MiNoteEngineHandle {
             live_pen_hover: self.last_pen_hover,
             editing_text: self.editing_text_dto(),
             selected_text_box: self.selected_lasso_text_dto(),
+            viewport_anchor: self.viewport_anchor(),
             status_message: self.status_message.clone(),
         };
 
         serde_json::to_string(&dto).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    pub(crate) fn viewport_anchor(&self) -> Option<[f32; 4]> {
+        let s = self.active_doc_id.and_then(|id| self.sessions.get(&id))?;
+        let visible = s.viewport.visible_pages(&s.doc.pages);
+        let preferred_idx = self
+            .editing_text
+            .map(|(p, _, _)| p)
+            .unwrap_or(s.viewport.current_page);
+        let placed = visible
+            .iter()
+            .find(|p| p.page_index == preferred_idx)
+            .or_else(|| visible.first())?;
+        Some([
+            placed.page_index as f32,
+            placed.xform.origin_x,
+            placed.xform.origin_y,
+            placed.xform.scale,
+        ])
     }
     pub(crate) fn editing_text_screen_rect(&self) -> Option<[f32; 5]> {
         let (page_idx, _, rect_pt) = self.editing_text?;

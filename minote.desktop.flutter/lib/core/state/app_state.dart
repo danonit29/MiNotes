@@ -15,14 +15,22 @@ import '../theme/design_tokens.dart';
 
 part 'pdf_models.dart';
 part 'pen_state.dart';
+part 'ux_metrics.dart';
 
 class MiNoteController extends ChangeNotifier {
+  final UxMetricsCollector metrics = UxMetricsCollector();
   late final MiNoteFfi _ffi;
   Ticker? _vsyncTicker;
+  int _activeAsyncRenderGen = 0;
+  DateTime _pdfWatchUntil = DateTime.now().add(const Duration(seconds: 4));
+  Stopwatch? _pendingZoomWatch;
   Timer? _autosaveTimer;
   Timer? _resizeDebounceTimer;
+  Timer? _textDocSyncTimer;
   Timer? _thumbDelayTimer;
   Timer? _thumbSingleTimer;
+  String? _pendingTextDocId;
+  String? _pendingTextDocBody;
   bool _rendering = false;
   bool _overlayScheduled = false;
   bool _disposed = false;
@@ -123,6 +131,10 @@ class MiNoteController extends ChangeNotifier {
 
   // Canvas & Thumbnail Images
   ui.Image? canvasImage;
+  List<double>? viewportAnchor;
+  List<double>? canvasImageAnchor;
+  String? _canvasImageDocId;
+  final Map<int, List<double>> _pendingRenderAnchors = {};
   final Map<int, ui.Image> pageThumbs = {};
   final Map<String, int> _coverThumbRevs = {};
   String? _thumbsDocId;
@@ -158,15 +170,28 @@ class MiNoteController extends ChangeNotifier {
           activeDocId != null &&
           liveStroke == null &&
           pendingCommittedStrokes.isEmpty) {
+        flushPendingTextDocBody();
         _ffi.dispatch({'cmd': 'save_all_quiet'});
       }
     });
   }
 
+  void _armPdfWatch([Duration duration = const Duration(milliseconds: 1600)]) {
+    final target = DateTime.now().add(duration);
+    if (target.isAfter(_pdfWatchUntil)) {
+      _pdfWatchUntil = target;
+    }
+    _syncVsyncTicker();
+  }
+
   void _syncVsyncTicker() {
     final ticker = _vsyncTicker;
     if (ticker == null || _disposed) return;
-    if (_windowFocused) {
+    final hasWork = _windowFocused &&
+        (_activeAsyncRenderGen > 0 ||
+            _rendering ||
+            DateTime.now().isBefore(_pdfWatchUntil));
+    if (hasWork) {
       if (!ticker.isActive) {
         ticker.start();
       }
@@ -176,9 +201,13 @@ class MiNoteController extends ChangeNotifier {
   }
 
   void _onVsyncTick(Duration _) {
-    if (_disposed || !_windowFocused) return;
+    if (_disposed || !_windowFocused) {
+      _syncVsyncTicker();
+      return;
+    }
     if (activeDocId != null && !activeIsTextDoc && liveStroke == null) {
       if (_ffi.pollPdf()) {
+        _armPdfWatch();
         requestCanvasRender();
         if (inEditor) {
           _scheduleThumbnails(immediate: false);
@@ -186,9 +215,11 @@ class MiNoteController extends ChangeNotifier {
       }
       _pollAsyncRenderedFrame();
     } else if (activeDocId == null && _ffi.pollPdf()) {
+      _armPdfWatch(const Duration(seconds: 3));
       _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
       libraryNotifier.emit();
     }
+    _syncVsyncTicker();
   }
 
   void handleAppLifecycleState(AppLifecycleState state) {
@@ -210,6 +241,7 @@ class MiNoteController extends ChangeNotifier {
         }
         _syncVsyncTicker();
         if (activeDocId != null) {
+          flushPendingTextDocBody();
           _ffi.dispatch({'cmd': 'save_all_quiet'});
         }
       }
@@ -237,12 +269,67 @@ class MiNoteController extends ChangeNotifier {
 
   bool get inEditor => activeDocId != null;
 
+  static const Set<String> _commitTextBeforeCommands = {
+    'select_tool',
+    'select_shape_tool',
+    'insert_image',
+    'switch_tab',
+    'close_tab',
+    'go_home',
+    'open_document',
+    'create_new',
+    'undo',
+    'redo',
+    'delete_selection',
+    'insert_blank_page',
+    'duplicate_page',
+  };
+
+  void updateTextDocBody(String body) {
+    final sw = Stopwatch()..start();
+    textDocBody = body;
+    _pendingTextDocId = activeDocId;
+    _pendingTextDocBody = body;
+    _textDocSyncTimer?.cancel();
+    _textDocSyncTimer = Timer(const Duration(milliseconds: 200), flushPendingTextDocBody);
+    metrics.recordImeK2p(sw.elapsedMicroseconds / 1000.0);
+  }
+
+  void flushPendingTextDocBody() {
+    _textDocSyncTimer?.cancel();
+    _textDocSyncTimer = null;
+    final body = _pendingTextDocBody;
+    final docId = _pendingTextDocId;
+    _pendingTextDocBody = null;
+    _pendingTextDocId = null;
+    if (_disposed || body == null || docId == null) return;
+    if (activeDocId == docId) {
+      _ffi.dispatch({'cmd': 'update_text_doc_body', 'body': body});
+    }
+  }
+
   void dispatch(
     Map<String, dynamic> cmd, {
     bool refreshCanvas = true,
     bool refreshThumbs = false,
   }) {
     try {
+      final cmdName = cmd['cmd'] as String?;
+      final opWatch = (cmdName == 'select_tool' ||
+              cmdName == 'select_shape_tool' ||
+              cmdName == 'open_document')
+          ? (Stopwatch()..start())
+          : null;
+      if (cmdName != 'update_text_doc_body') {
+        flushPendingTextDocBody();
+      }
+      if (editingText != null &&
+          cmdName != null &&
+          _commitTextBeforeCommands.contains(cmdName)) {
+        _ffi.dispatch(_textPayload('commit_text_object', editingText!));
+        editingText = null;
+        textEditorNotifier.emit();
+      }
       final prevInEditor = inEditor;
       final prevIsDark = isDark;
       final prevThemeMode = themeMode;
@@ -254,6 +341,25 @@ class MiNoteController extends ChangeNotifier {
       }
       if (refreshCanvas && inEditor && !activeIsTextDoc) {
         requestCanvasRender();
+      }
+
+      if (cmdName == 'open_document' ||
+          cmdName == 'go_home' ||
+          cmdName == 'close_tab' ||
+          cmdName == 'create_new' ||
+          cmdName == 'go_to_page' ||
+          cmdName == 'zoom_fit_page' ||
+          cmdName == 'zoom_fit_width' ||
+          cmdName == 'toggle_reading_mode') {
+        _armPdfWatch(const Duration(seconds: 3));
+      }
+      if (opWatch != null) {
+        final elapsedMs = opWatch.elapsedMicroseconds / 1000.0;
+        if (cmdName == 'open_document') {
+          metrics.recordTtiDoc(elapsedMs);
+        } else {
+          metrics.recordToolSwitch(elapsedMs);
+        }
       }
 
       if (prevInEditor != inEditor || prevIsDark != isDark || prevThemeMode != themeMode) {
@@ -374,11 +480,18 @@ class MiNoteController extends ChangeNotifier {
     selectedLassoText =
         rawLassoTx is Map<String, dynamic> ? EditingTextModel.fromJson(rawLassoTx) : null;
     textEditorNotifier.emit();
+    final rawAnchor = s['viewport_anchor'];
+    viewportAnchor = rawAnchor is List && rawAnchor.length >= 4
+        ? rawAnchor.map((e) => (e as num).toDouble()).toList()
+        : null;
     statusMessage = s['status_message'] as String? ?? 'Ready';
 
     if (activeDocId != prevDoc) {
       _lastCanvasW = 0.0;
       _lastCanvasH = 0.0;
+      _pendingRenderAnchors.clear();
+      canvasImageAnchor = null;
+      _canvasImageDocId = null;
       liveStroke?.dispose();
       liveStroke = null;
       for (final st in pendingCommittedStrokes) {
@@ -396,6 +509,8 @@ class MiNoteController extends ChangeNotifier {
         updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
         canvasImage?.dispose();
         canvasImage = null;
+        canvasImageAnchor = null;
+        _canvasImageDocId = null;
         canvasNotifier.emit();
       }
     }
@@ -431,6 +546,21 @@ class MiNoteController extends ChangeNotifier {
         screenRect: rawEditRect.map((e) => (e as num).toDouble()).toList(),
       );
       textEditorNotifier.emit();
+    }
+
+    final rawAnchor = h['viewport_anchor'];
+    if (rawAnchor is List && rawAnchor.length >= 4) {
+      final nextAnchor = rawAnchor.map((e) => (e as num).toDouble()).toList();
+      final prevA = viewportAnchor;
+      final changed = prevA == null ||
+          prevA[0] != nextAnchor[0] ||
+          (prevA[1] - nextAnchor[1]).abs() > 0.25 ||
+          (prevA[2] - nextAnchor[2]).abs() > 0.25 ||
+          (prevA[3] - nextAnchor[3]).abs() > 1e-4;
+      viewportAnchor = nextAnchor;
+      if (changed && canvasImage != null && _canvasImageDocId == activeDocId) {
+        canvasNotifier.emit();
+      }
     }
 
     if (prevUndo != canUndo ||
@@ -582,11 +712,24 @@ class MiNoteController extends ChangeNotifier {
   void _dispatchWithAtomicFrameSwap(Map<String, dynamic> cmd, {bool refreshThumbs = false}) {
     if (_disposed) return;
     final snap = _ffi.dispatch(cmd);
+    _finishAtomicFrameSwap(snap, refreshThumbs: refreshThumbs);
+  }
+
+  void _finishAtomicFrameSwap(
+    Map<String, dynamic> snap, {
+    bool refreshThumbs = false,
+  }) {
+    if (_disposed) return;
     if (!inEditor || activeIsTextDoc) {
       _applySnapshot(snap);
       notifyListeners();
       return;
     }
+    final rawAnchor = snap['viewport_anchor'];
+    final targetAnchor = rawAnchor is List && rawAnchor.length >= 4
+        ? rawAnchor.map((e) => (e as num).toDouble()).toList()
+        : viewportAnchor;
+    final targetDocId = snap['active_doc_id'] as String? ?? activeDocId;
     final buf = _ffi.renderFrame();
     if (buf == null) {
       _applySnapshot(snap);
@@ -607,6 +750,8 @@ class MiNoteController extends ChangeNotifier {
         }
         final old = canvasImage;
         canvasImage = img;
+        canvasImageAnchor = targetAnchor;
+        _canvasImageDocId = targetDocId;
         old?.dispose();
         _applySnapshot(snap);
         canvasNotifier.emit();
@@ -621,17 +766,40 @@ class MiNoteController extends ChangeNotifier {
 
   void openTextAt(Offset localPos, {bool onlyExisting = false}) {
     if (readOnly || !inEditor || activeIsTextDoc) return;
-    _dispatchWithAtomicFrameSwap({
+    final sw = Stopwatch()..start();
+    final snap = _ffi.dispatch({
       'cmd': 'open_text_at',
       'x': localPos.dx,
       'y': localPos.dy,
       'only_existing': onlyExisting,
     });
+    final rawEdit = snap['editing_text'];
+    if (rawEdit == null || (rawEdit is Map<String, dynamic> && (rawEdit['is_new'] as bool? ?? false))) {
+      _applySnapshot(snap);
+      hudNotifier.emit();
+      notifyListeners();
+      if (rawEdit != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!_disposed) metrics.recordTtfc(sw.elapsedMicroseconds / 1000.0);
+        });
+      }
+      return;
+    }
+    _finishAtomicFrameSwap(snap);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed) metrics.recordTtfc(sw.elapsedMicroseconds / 1000.0);
+    });
   }
 
-  void updateEditingTextLocal(EditingTextModel next, {bool syncBounds = false}) {
+  void updateEditingTextLocal(
+    EditingTextModel next, {
+    bool syncBounds = false,
+    bool notify = true,
+  }) {
     editingText = next;
-    textEditorNotifier.emit();
+    if (notify) {
+      textEditorNotifier.emit();
+    }
     if (syncBounds) {
       _ffi.dispatch({
         'cmd': 'set_editing_text_bounds',
@@ -833,11 +1001,18 @@ class MiNoteController extends ChangeNotifier {
   void requestCanvasRender() {
     if (_disposed) return;
     final gen = _ffi.requestRenderAsync();
-    if (gen > 0 && pendingCommittedStrokes.isNotEmpty) {
-      for (final s in pendingCommittedStrokes) {
-        s.committedAtGen ??= gen;
+    if (gen > 0) {
+      _activeAsyncRenderGen = gen;
+      if (viewportAnchor != null) {
+        _pendingRenderAnchors[gen] = List<double>.of(viewportAnchor!);
+      }
+      if (pendingCommittedStrokes.isNotEmpty) {
+        for (final s in pendingCommittedStrokes) {
+          s.committedAtGen ??= gen;
+        }
       }
     }
+    _syncVsyncTicker();
     _pollAsyncRenderedFrame();
     SchedulerBinding.instance.scheduleFrameCallback((_) {
       if (!_disposed) {
@@ -850,6 +1025,7 @@ class MiNoteController extends ChangeNotifier {
     if (_disposed || _rendering || liveStroke != null) return;
     final buf = _ffi.pollRenderedFrameZeroCopy();
     if (buf == null) return;
+    final targetDocId = activeDocId;
     _rendering = true;
     ui.decodeImageFromPixels(
       buf.rgba,
@@ -863,8 +1039,19 @@ class MiNoteController extends ChangeNotifier {
         }
         final old = canvasImage;
         canvasImage = img;
+        final matchedAnchor = _pendingRenderAnchors.remove(buf.generation);
+        _pendingRenderAnchors.removeWhere((k, _) => k < buf.generation);
+        canvasImageAnchor = matchedAnchor ?? viewportAnchor;
+        _canvasImageDocId = targetDocId;
         old?.dispose();
         _rendering = false;
+        if (buf.generation >= _activeAsyncRenderGen) {
+          _activeAsyncRenderGen = 0;
+        }
+        if (_pendingZoomWatch != null) {
+          metrics.recordZoomSettle(_pendingZoomWatch!.elapsedMicroseconds / 1000.0);
+          _pendingZoomWatch = null;
+        }
         if (pendingCommittedStrokes.isNotEmpty) {
           final before = pendingCommittedStrokes.length;
           pendingCommittedStrokes.removeWhere((s) {
@@ -881,6 +1068,7 @@ class MiNoteController extends ChangeNotifier {
         }
         canvasNotifier.emit();
         _pollAsyncRenderedFrame();
+        _syncVsyncTicker();
       },
     );
   }
@@ -954,10 +1142,12 @@ class MiNoteController extends ChangeNotifier {
 
   @override
   void dispose() {
+    flushPendingTextDocBody();
     _disposed = true;
     _vsyncTicker?.dispose();
     _autosaveTimer?.cancel();
     _resizeDebounceTimer?.cancel();
+    _textDocSyncTimer?.cancel();
     _thumbDelayTimer?.cancel();
     _thumbSingleTimer?.cancel();
     _holdSnapTimer?.cancel();

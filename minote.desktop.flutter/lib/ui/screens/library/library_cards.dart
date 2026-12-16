@@ -23,37 +23,36 @@ class _DocumentGridCard extends StatefulWidget {
 }
 
 class _DocumentGridCardState extends State<_DocumentGridCard> {
-  bool _hovered = false;
-
   @override
   Widget build(BuildContext context) {
     final t = widget.tokens;
     final d = widget.doc;
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.selectionMode ? widget.onToggleSelect : widget.onOpen,
-        child: AnimatedScale(
-          scale: widget.selected ? 0.96 : (_hovered && !widget.selectionMode ? 1.015 : 1.0),
-          duration: const Duration(milliseconds: 180),
+    return MiAccessibleTap(
+      label: '${d.title}, ${d.subtitle}',
+      selected: widget.selected,
+      focusColor: t.accent,
+      borderRadius: BorderRadius.circular(14),
+      onTap: widget.selectionMode ? widget.onToggleSelect : widget.onOpen,
+      builder: (ctx, hovered, _) {
+        return AnimatedScale(
+          scale: widget.selected ? 0.96 : (hovered && !widget.selectionMode ? 1.015 : 1.0),
+          duration: miMotionDuration(ctx, 180),
           curve: Curves.easeOutCubic,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
+                  duration: miMotionDuration(ctx, 160),
                   curve: Curves.easeOutCubic,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
                       color: widget.selected
                           ? t.accent
-                          : (_hovered ? t.accent.withValues(alpha: 0.72) : t.border),
-                      width: widget.selected ? 2.2 : (_hovered ? 1.5 : 1),
+                          : (hovered ? t.accent.withValues(alpha: 0.72) : t.border),
+                      width: widget.selected ? 2.2 : (hovered ? 1.5 : 1),
                     ),
                     boxShadow: const [
                       BoxShadow(
@@ -64,7 +63,7 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
                     ],
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: _buildCoverStack(t, d),
+                  child: _buildCoverStack(t, d, hovered),
                 ),
               ),
               const SizedBox(height: 8),
@@ -187,12 +186,12 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
             ),
           ],
         ),
-        ),
-      ),
+        );
+      },
     );
   }
 
-  Widget _buildCoverStack(MiNoteTokens t, DocCardModel d) {
+  Widget _buildCoverStack(MiNoteTokens t, DocCardModel d, bool hovered) {
     final fallbackCover = d.isPdf
         ? _PdfMountainCover(title: d.title, accent: t.accent)
         : _NotebookSpineCover(title: d.title, spineColor: d.spineColor);
@@ -258,7 +257,7 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
               ),
             ),
           ),
-        if (!widget.selectionMode && (d.isFavorite || _hovered))
+        if (!widget.selectionMode && (d.isFavorite || hovered))
           Positioned(
             right: 7,
             top: 7,
@@ -583,32 +582,29 @@ class _FolderGridCard extends StatefulWidget {
 }
 
 class _FolderGridCardState extends State<_FolderGridCard> {
-  bool _hovered = false;
-
   @override
   Widget build(BuildContext context) {
     final t = widget.tokens;
     final f = widget.folder;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onOpen,
-        child: AnimatedScale(
-          scale: _hovered ? 1.015 : 1.0,
-          duration: const Duration(milliseconds: 180),
+    return MiAccessibleTap(
+      label: 'Folder ${f.name}, ${f.count} ${f.count == 1 ? "note" : "notes"}',
+      focusColor: t.accent,
+      borderRadius: BorderRadius.circular(16),
+      onTap: widget.onOpen,
+      builder: (ctx, hovered, _) => AnimatedScale(
+          scale: hovered ? 1.015 : 1.0,
+          duration: miMotionDuration(ctx, 180),
           curve: Curves.easeOutCubic,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
+            duration: miMotionDuration(ctx, 160),
             curve: Curves.easeOutCubic,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: t.surface,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: _hovered ? f.color.withValues(alpha: 0.78) : t.border,
-                width: _hovered ? 1.4 : 1,
+                color: hovered ? f.color.withValues(alpha: 0.78) : t.border,
+                width: hovered ? 1.4 : 1,
               ),
               boxShadow: const [
                 BoxShadow(
@@ -623,7 +619,7 @@ class _FolderGridCardState extends State<_FolderGridCard> {
                 _HorizontalFolderPreview(
                   base: f.color,
                   docs: widget.previewDocs,
-                  hovered: _hovered,
+                  hovered: hovered,
                 ),
               const SizedBox(width: 14),
               Expanded(
@@ -762,7 +758,7 @@ class _FolderGridCardState extends State<_FolderGridCard> {
                       height: 26,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: _hovered ? t.hover : Colors.transparent,
+                        color: hovered ? t.hover : Colors.transparent,
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Icon(
@@ -776,7 +772,6 @@ class _FolderGridCardState extends State<_FolderGridCard> {
               ),
             ],
           ),
-        ),
         ),
       ),
     );

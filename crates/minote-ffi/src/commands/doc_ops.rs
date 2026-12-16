@@ -19,7 +19,13 @@ impl MiNoteEngineHandle {
         };
         let doc_id = DocId::from_uuid(uuid);
         if !self.sessions.contains_key(&doc_id) {
-            let Ok(doc) = self.workspace.load_document(doc_id) else {
+            let saved_pos = self.workspace.db.load_reading_position(doc_id).ok().flatten();
+            let focus_page = saved_pos.as_ref().map_or(0, |p| p.page_index);
+            let initial_pages: Vec<usize> =
+                (focus_page.saturating_sub(2)..=focus_page.saturating_add(2)).collect();
+            let Ok((doc, unhydrated_page_ids)) =
+                self.workspace.load_document_lazy(doc_id, &initial_pages)
+            else {
                 self.status_message = "Failed to load document".into();
                 return;
             };
@@ -28,10 +34,10 @@ impl MiNoteEngineHandle {
                 viewport.layout = PageLayoutMode::Infinite;
                 viewport.fit = ZoomFit::ActualSize;
                 viewport.set_viewport_size(&doc.pages, self.last_canvas_w, self.last_canvas_h);
-                if let Ok(Some(saved_pos)) = self.workspace.db.load_reading_position(doc_id) {
-                    viewport.zoom = saved_pos.zoom.clamp(0.05, 10.0);
+                if let Some(pos) = saved_pos {
+                    viewport.zoom = pos.zoom.clamp(0.05, 10.0);
                     viewport.scroll_x = -viewport.viewport_w * 0.5;
-                    viewport.scroll_y = saved_pos.scroll_y;
+                    viewport.scroll_y = pos.scroll_y;
                 } else {
                     viewport.reset_origin();
                 }
@@ -40,10 +46,10 @@ impl MiNoteEngineHandle {
                     viewport.fit = ZoomFit::FitPage;
                 }
                 viewport.set_viewport_size(&doc.pages, self.last_canvas_w, self.last_canvas_h);
-                if let Ok(Some(saved_pos)) = self.workspace.db.load_reading_position(doc_id) {
-                    viewport.go_to_page(&doc.pages, saved_pos.page_index, false);
-                    viewport.zoom = saved_pos.zoom.clamp(0.2, 6.0);
-                    viewport.scroll_y = saved_pos.scroll_y.max(0.0);
+                if let Some(pos) = saved_pos {
+                    viewport.go_to_page(&doc.pages, pos.page_index, false);
+                    viewport.zoom = pos.zoom.clamp(0.2, 6.0);
+                    viewport.scroll_y = pos.scroll_y.max(0.0);
                 }
             }
 
@@ -69,6 +75,7 @@ impl MiNoteEngineHandle {
                     pdf_handle,
                     outline,
                     search_hits: Vec::new(),
+                    unhydrated_page_ids,
                     saved_page_tags,
                     saved_page_count,
                     saved_modified_at,
@@ -95,7 +102,9 @@ impl MiNoteEngineHandle {
         if let Some(session) = self.sessions.remove(&doc_id) {
             minote_storage::flush_background_saves();
             if session_has_unsaved_doc(&session) {
-                let _ = self.workspace.save_document(&session.doc);
+                let _ = self
+                    .workspace
+                    .save_document_selective(&session.doc, &session.unhydrated_page_ids);
             }
             let pos_key = reading_pos_key(&session.viewport);
             if session.saved_reading_pos != Some(pos_key) {
@@ -275,7 +284,9 @@ impl MiNoteEngineHandle {
             let _ = self.workspace.db.set_folder(doc_id, target_folder);
             if let Some(s) = self.sessions.get_mut(&doc_id) {
                 s.doc.folder_id = target_folder;
-                let _ = self.workspace.save_document(&s.doc);
+                let _ = self
+                    .workspace
+                    .save_document_selective(&s.doc, &s.unhydrated_page_ids);
             }
         }
     }
@@ -286,6 +297,7 @@ impl MiNoteEngineHandle {
                 continue;
             };
             let src_id = DocId::from_uuid(u);
+            self.hydrate_all_pages(src_id);
             let mut doc = if let Some(s) = self.sessions.get(&src_id) {
                 s.doc.clone()
             } else if let Ok(loaded) = self.workspace.load_document(src_id) {

@@ -113,6 +113,7 @@ class _TextBoxOverlayState extends State<TextBoxOverlay> {
   final _RichSpanTextController _textCtrl = _RichSpanTextController();
   final FocusNode _focusNode = FocusNode();
   final ValueNotifier<Offset> _dragOffset = ValueNotifier<Offset>(Offset.zero);
+  final ValueNotifier<List<double>?> _liveBoxOverride = ValueNotifier<List<double>?>(null);
   String? _syncedId;
   String _prevText = '';
   TextSelection _lastValidSelection = const TextSelection.collapsed(offset: 0);
@@ -135,6 +136,7 @@ class _TextBoxOverlayState extends State<TextBoxOverlay> {
     _textCtrl.dispose();
     _focusNode.dispose();
     _dragOffset.dispose();
+    _liveBoxOverride.dispose();
     super.dispose();
   }
 
@@ -290,6 +292,7 @@ class _TextBoxOverlayState extends State<TextBoxOverlay> {
   }
 
   void _applyResizeEdge(bool isLeft, double dxScreen) {
+    final sw = Stopwatch()..start();
     final latest = widget.controller.editingText;
     if (latest == null) return;
     final scale = latest.screenRect[4].clamp(0.25, 10.0);
@@ -315,7 +318,10 @@ class _TextBoxOverlayState extends State<TextBoxOverlay> {
         rectPt: [x0, latest.rectPt[1], x1, latest.rectPt[1] + newH / scale],
         screenRect: [newSx, latest.screenRect[1], newW, newH, scale],
       ),
+      notify: false,
     );
+    _liveBoxOverride.value = [newSx, latest.screenRect[1], newW, newH];
+    widget.controller.metrics.recordDragSlip(sw.elapsedMicroseconds / 1000.0);
   }
 
   static List<TextRunModel> _shiftSpansOnTextEdit(
@@ -589,6 +595,7 @@ class _TextBoxOverlayState extends State<TextBoxOverlay> {
         if (e == null) {
           _syncedId = null;
           _dragOffset.value = Offset.zero;
+          _liveBoxOverride.value = null;
           return const SizedBox.shrink();
         }
         final scale = e.screenRect[4].clamp(0.25, 10.0);
@@ -600,6 +607,7 @@ class _TextBoxOverlayState extends State<TextBoxOverlay> {
           _syncedId = e.id;
           _prevText = e.text;
           _dragOffset.value = Offset.zero;
+          _liveBoxOverride.value = null;
           _textCtrl.value = TextEditingValue(
             text: e.text,
             selection: TextSelection.collapsed(offset: e.text.length),
@@ -621,6 +629,7 @@ class _TextBoxOverlayState extends State<TextBoxOverlay> {
         final baseSy = e.screenRect[1];
         final sw = e.screenRect[2].clamp(72.0, 2400.0);
         final boxH = _measureBoxHeight(e, sw, scale);
+        _liveBoxOverride.value = null;
         final hasCard = e.bgColor != null || e.borderColor != null;
         final (padX, padY) = _boxPaddings(e, scale);
         final (dispColor, dispPt, dispBold, dispItalic, dispFont) = _activeSelectionStyle(e);
@@ -636,209 +645,96 @@ class _TextBoxOverlayState extends State<TextBoxOverlay> {
         const pillH = 54.0;
         final maxW = widget.viewportSize.width;
 
-        return ValueListenableBuilder<Offset>(
-          valueListenable: _dragOffset,
-          builder: (context, dragOff, _) {
-            final sx = baseSx + dragOff.dx;
-            final sy = baseSy + dragOff.dy;
-            final pillLeft = (sx + sw * 0.5 - pillEstimatedW * 0.5)
-                .clamp(10.0, math.max(10.0, maxW - pillEstimatedW - 10.0))
-                .toDouble();
-            final flipPillBelow = sy < 78.0;
-            final pillTop = flipPillBelow ? (sy + boxH + 14.0) : (sy - pillH - 14.0);
-            final subMenuTop =
-                (flipPillBelow ? (pillTop + pillH + 6.0) : (pillTop - 54.0).clamp(6.0, 9999.0))
-                    .toDouble();
-
-            return Stack(
-              clipBehavior: Clip.none,
-              children: [
-                // Red selection box + top drag bar + left/right midpoint circular handles
-                Positioned(
-                  left: sx - handlePad,
-                  top: sy - topGrabPad,
-                  width: sw + handlePad * 2,
-                  height: boxH + topGrabPad + 10.0,
-                  child: Transform.rotate(
-                    angle: e.rotationRad,
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Positioned(
-                          left: handlePad,
-                          top: topGrabPad,
-                          width: sw,
-                          height: boxH,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: e.bgColor ?? Colors.transparent,
-                              borderRadius: hasCard ? BorderRadius.circular(6) : BorderRadius.zero,
-                              border: Border.all(color: redAccent, width: 1.6),
-                            ),
-                            padding: EdgeInsets.symmetric(horizontal: padX, vertical: padY),
-                            child: Focus(
-                              onKeyEvent: _handleBoxKeyEvent,
-                              child: CallbackShortcuts(
-                                bindings: {
-                                  const SingleActivator(LogicalKeyboardKey.escape): () =>
-                                      c.commitEditingText(),
-                                },
-                                child: TextField(
-                                  controller: _textCtrl,
-                                  focusNode: _focusNode,
-                                  maxLines: null,
-                                  textAlign: _flutterAlign(e.align),
-                                  cursorColor: redAccent,
-                                  style: TextStyle(
-                                    fontFamily: _resolveFontFamily(e.fontFamily),
-                                    color: e.color,
-                                    fontSize: (e.fontSizePt * scale).clamp(8.0, 144.0),
-                                    fontWeight: e.bold ? FontWeight.w700 : FontWeight.w400,
-                                    fontStyle: e.italic ? FontStyle.italic : FontStyle.normal,
-                                    height: 1.25,
-                                  ),
-                                  decoration: InputDecoration(
-                                    hintText: 'Type text...',
-                                    hintStyle: TextStyle(
-                                      color: e.color.withValues(alpha: 0.35),
-                                    ),
-                                    isDense: true,
-                                    contentPadding: EdgeInsets.zero,
-                                    border: InputBorder.none,
-                                  ),
-                                  onChanged: (val) {
-                                    _closeSubMenus();
-                                    final cur = c.editingText ?? e;
-                                    final shifted = _shiftSpansOnTextEdit(_prevText, val, cur.spans);
-                                    _prevText = val;
-                                    final next = cur.copyWith(text: val, spans: shifted);
-                                    _textCtrl.model = next;
-                                    final h = _measureBoxHeight(next, sw, scale);
-                                    final nextRectPt = [
-                                      next.rectPt[0],
-                                      next.rectPt[1],
-                                      next.rectPt[2],
-                                      next.rectPt[1] + h / scale,
-                                    ];
-                                    c.updateEditingTextLocal(
-                                      next.copyWith(
-                                        rectPt: nextRectPt,
-                                        screenRect: [baseSx, baseSy, sw, h, scale],
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        // Top Drag Bar + Visual Red Grab Pill (144 FPS zero-rebuild drag)
-                        Positioned(
-                          left: handlePad,
-                          top: 0,
-                          width: sw,
-                          height: topGrabPad + 5.0,
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.move,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onPanStart: (_) => _closeSubMenus(),
-                              onPanUpdate: (d) => _dragOffset.value += d.delta,
-                              onPanEnd: (_) => _commitDragMove(),
-                              child: Align(
-                                alignment: Alignment.bottomCenter,
-                                child: Container(
-                                  width: 34,
-                                  height: 5,
-                                  margin: const EdgeInsets.only(bottom: 3),
-                                  decoration: BoxDecoration(
-                                    color: redAccent,
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        // Bottom border drag strip
-                        Positioned(
-                          left: handlePad,
-                          bottom: 0,
-                          width: sw,
-                          height: 13,
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.move,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onPanStart: (_) => _closeSubMenus(),
-                              onPanUpdate: (d) => _dragOffset.value += d.delta,
-                              onPanEnd: (_) => _commitDragMove(),
-                            ),
-                          ),
-                        ),
-                        // Left midpoint circular handle (Red + white border)
-                        Positioned(
-                          left: handlePad - 12,
-                          top: topGrabPad + boxH * 0.5 - 12,
-                          width: 24,
-                          height: 24,
-                          child: _SideResizeHandle(
-                            accent: redAccent,
-                            onDragDelta: (dx) => _applyResizeEdge(true, dx),
-                            onDragEnd: () {
-                              final latest = c.editingText;
-                              if (latest != null) {
-                                c.updateEditingTextLocal(latest, syncBounds: true);
-                              }
-                            },
-                          ),
-                        ),
-                        // Right midpoint circular handle (Red + white border)
-                        Positioned(
-                          left: handlePad + sw - 12,
-                          top: topGrabPad + boxH * 0.5 - 12,
-                          width: 24,
-                          height: 24,
-                          child: _SideResizeHandle(
-                            accent: redAccent,
-                            onDragDelta: (dx) => _applyResizeEdge(false, dx),
-                            onDragEnd: () {
-                              final latest = c.editingText;
-                              if (latest != null) {
-                                c.updateEditingTextLocal(latest, syncBounds: true);
-                              }
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+        final textFieldChild = Container(
+          decoration: BoxDecoration(
+            color: e.bgColor ?? Colors.transparent,
+            borderRadius: hasCard ? BorderRadius.circular(6) : BorderRadius.zero,
+            border: Border.all(color: redAccent, width: 1.6),
+          ),
+          padding: EdgeInsets.symmetric(horizontal: padX, vertical: padY),
+          child: Focus(
+            onKeyEvent: _handleBoxKeyEvent,
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.escape): () => c.commitEditingText(),
+              },
+              child: TextField(
+                controller: _textCtrl,
+                focusNode: _focusNode,
+                maxLines: null,
+                textAlign: _flutterAlign(e.align),
+                cursorColor: redAccent,
+                style: TextStyle(
+                  fontFamily: _resolveFontFamily(e.fontFamily),
+                  color: e.color,
+                  fontSize: (e.fontSizePt * scale).clamp(8.0, 144.0),
+                  fontWeight: e.bold ? FontWeight.w700 : FontWeight.w400,
+                  fontStyle: e.italic ? FontStyle.italic : FontStyle.normal,
+                  height: 1.25,
                 ),
-
-                // Larger Contextual Floating Pill Toolbar right above the Text Box
-                Positioned(
-                  left: pillLeft,
-                  top: pillTop.clamp(6.0, math.max(6.0, widget.viewportSize.height - 62.0)),
-                  child: Container(
-                    height: pillH,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: pillBg,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: t.isDark ? const Color(0xFF3A3A42) : const Color(0xFFE4E4EA),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: t.isDark ? 0.44 : 0.16),
-                          blurRadius: 18,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
+                decoration: InputDecoration(
+                  hintText: 'Type text...',
+                  hintStyle: TextStyle(
+                    color: e.color.withValues(alpha: 0.35),
+                  ),
+                  isDense: true,
+                  contentPadding: EdgeInsets.zero,
+                  border: InputBorder.none,
+                ),
+                onChanged: (val) {
+                  final swIme = Stopwatch()..start();
+                  _closeSubMenus();
+                  final cur = c.editingText ?? e;
+                  final curRect = _liveBoxOverride.value;
+                  final curSx = curRect != null ? curRect[0] : baseSx;
+                  final curSy = curRect != null ? curRect[1] : baseSy;
+                  final curSw = curRect != null ? curRect[2] : sw;
+                  final shifted = _shiftSpansOnTextEdit(_prevText, val, cur.spans);
+                  _prevText = val;
+                  final next = cur.copyWith(text: val, spans: shifted);
+                  _textCtrl.model = next;
+                  final h = _measureBoxHeight(next, curSw, scale);
+                  final nextRectPt = [
+                    next.rectPt[0],
+                    next.rectPt[1],
+                    next.rectPt[2],
+                    next.rectPt[1] + h / scale,
+                  ];
+                  c.updateEditingTextLocal(
+                    next.copyWith(
+                      rectPt: nextRectPt,
+                      screenRect: [curSx, curSy, curSw, h, scale],
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
+                    notify: false,
+                  );
+                  _liveBoxOverride.value = [curSx, curSy, curSw, h];
+                  c.metrics.recordImeK2p(swIme.elapsedMicroseconds / 1000.0);
+                },
+              ),
+            ),
+          ),
+        );
+
+        final floatingPillWidget = Container(
+          height: pillH,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: pillBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: t.isDark ? const Color(0xFF3A3A42) : const Color(0xFFE4E4EA),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: t.isDark ? 0.44 : 0.16),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
                         // 1. Style Preset
                         _BarIconBtn(
                           tooltip: 'Text Presets',
@@ -1161,7 +1057,138 @@ class _TextBoxOverlayState extends State<TextBoxOverlay> {
                         ),
                       ],
                     ),
+                  );
+
+        return ListenableBuilder(
+          listenable: Listenable.merge([_dragOffset, _liveBoxOverride]),
+          builder: (context, _) {
+            final dragOff = _dragOffset.value;
+            final ov = _liveBoxOverride.value;
+            final activeSx = (ov != null ? ov[0] : baseSx) + dragOff.dx;
+            final activeSy = (ov != null ? ov[1] : baseSy) + dragOff.dy;
+            final activeSw = ov != null ? ov[2] : sw;
+            final activeBoxH = ov != null ? ov[3] : boxH;
+            final pillLeft = (activeSx + activeSw * 0.5 - pillEstimatedW * 0.5)
+                .clamp(10.0, math.max(10.0, maxW - pillEstimatedW - 10.0))
+                .toDouble();
+            final flipPillBelow = activeSy < 78.0;
+            final pillTop =
+                flipPillBelow ? (activeSy + activeBoxH + 14.0) : (activeSy - pillH - 14.0);
+            final subMenuTop =
+                (flipPillBelow ? (pillTop + pillH + 6.0) : (pillTop - 54.0).clamp(6.0, 9999.0))
+                    .toDouble();
+
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                // Red selection box + top drag bar + left/right midpoint circular handles
+                Positioned(
+                  left: activeSx - handlePad,
+                  top: activeSy - topGrabPad,
+                  width: activeSw + handlePad * 2,
+                  height: activeBoxH + topGrabPad + 10.0,
+                  child: Transform.rotate(
+                    angle: e.rotationRad,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Positioned(
+                          left: handlePad,
+                          top: topGrabPad,
+                          width: activeSw,
+                          height: activeBoxH,
+                          child: textFieldChild,
+                        ),
+                        // Top Drag Bar + Visual Red Grab Pill (144 FPS zero-rebuild drag)
+                        Positioned(
+                          left: handlePad,
+                          top: 0,
+                          width: activeSw,
+                          height: topGrabPad + 5.0,
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.move,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onPanStart: (_) => _closeSubMenus(),
+                              onPanUpdate: (d) => _dragOffset.value += d.delta,
+                              onPanEnd: (_) => _commitDragMove(),
+                              child: Align(
+                                alignment: Alignment.bottomCenter,
+                                child: Container(
+                                  width: 34,
+                                  height: 5,
+                                  margin: const EdgeInsets.only(bottom: 3),
+                                  decoration: BoxDecoration(
+                                    color: redAccent,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        // Bottom border drag strip
+                        Positioned(
+                          left: handlePad,
+                          bottom: 0,
+                          width: activeSw,
+                          height: 13,
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.move,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onPanStart: (_) => _closeSubMenus(),
+                              onPanUpdate: (d) => _dragOffset.value += d.delta,
+                              onPanEnd: (_) => _commitDragMove(),
+                            ),
+                          ),
+                        ),
+                        // Left midpoint circular handle (Red + white border)
+                        Positioned(
+                          left: handlePad - 12,
+                          top: topGrabPad + activeBoxH * 0.5 - 12,
+                          width: 24,
+                          height: 24,
+                          child: _SideResizeHandle(
+                            accent: redAccent,
+                            onDragDelta: (dx) => _applyResizeEdge(true, dx),
+                            onDragEnd: () {
+                              _liveBoxOverride.value = null;
+                              final latest = c.editingText;
+                              if (latest != null) {
+                                c.updateEditingTextLocal(latest, syncBounds: true);
+                              }
+                            },
+                          ),
+                        ),
+                        // Right midpoint circular handle (Red + white border)
+                        Positioned(
+                          left: handlePad + activeSw - 12,
+                          top: topGrabPad + activeBoxH * 0.5 - 12,
+                          width: 24,
+                          height: 24,
+                          child: _SideResizeHandle(
+                            accent: redAccent,
+                            onDragDelta: (dx) => _applyResizeEdge(false, dx),
+                            onDragEnd: () {
+                              _liveBoxOverride.value = null;
+                              final latest = c.editingText;
+                              if (latest != null) {
+                                c.updateEditingTextLocal(latest, syncBounds: true);
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                ),
+
+                // Larger Contextual Floating Pill Toolbar right above the Text Box
+                Positioned(
+                  left: pillLeft,
+                  top: pillTop.clamp(6.0, math.max(6.0, widget.viewportSize.height - 62.0)),
+                  child: floatingPillWidget,
                 ),
 
                 // Popovers above/below the Pill

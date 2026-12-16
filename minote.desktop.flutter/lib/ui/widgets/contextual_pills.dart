@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/design_tokens.dart';
 import 'lucide_icons.dart';
+import 'window_chrome.dart';
 
 /// Shared pill shell matching the floating contextual sub-bar style.
 class _PillShell extends StatelessWidget {
@@ -61,15 +62,20 @@ class _PillBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: InkWell(
+      child: MiAccessibleTap(
+        label: tooltip,
+        selected: active,
+        focusColor: accent,
         borderRadius: BorderRadius.circular(radius),
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
+        builder: (ctx, hovered, _) => AnimatedContainer(
+          duration: miMotionDuration(ctx, 140),
           width: size,
           height: size,
           decoration: BoxDecoration(
-            color: active ? accent.withValues(alpha: 0.28) : Colors.transparent,
+            color: active
+                ? accent.withValues(alpha: 0.28)
+                : (hovered ? Colors.white12 : Colors.transparent),
             borderRadius: BorderRadius.circular(radius),
             border: active ? Border.all(color: accent, width: 1.2) : null,
           ),

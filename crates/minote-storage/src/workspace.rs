@@ -370,6 +370,16 @@ impl MiNoteWorkspace {
     }
 
     pub fn save_document(&self, doc: &NoteDocument) -> Result<()> {
+        self.save_document_selective(doc, &HashSet::new())
+    }
+
+    /// Saves document metadata, database summary, and `.ink` files except pages in `skip_ink_page_ids`
+    /// (used to avoid overwriting untouched unhydrated pages on disk).
+    pub fn save_document_selective(
+        &self,
+        doc: &NoteDocument,
+        skip_ink_page_ids: &HashSet<PageId>,
+    ) -> Result<()> {
         let doc_dir = self.doc_dir(doc.id);
         let pages_dir = doc_dir.join("pages");
         let assets_dir = doc_dir.join("assets");
@@ -387,6 +397,9 @@ impl MiNoteWorkspace {
         }
 
         for p in &doc.pages {
+            if skip_ink_page_ids.contains(&p.id) {
+                continue;
+            }
             let ink_bytes = encode_page_ink(&p.strokes)?;
             atomic_write_bytes(
                 &pages_dir.join(format!("{}.ink", p.id.as_str_hyphenated())),
@@ -404,7 +417,42 @@ impl MiNoteWorkspace {
         Ok(())
     }
 
+    pub fn load_page_ink(&self, doc_id: DocId, page_id: PageId) -> Result<Vec<minote_engine::Stroke>> {
+        let ink_path = self
+            .doc_dir(doc_id)
+            .join("pages")
+            .join(format!("{}.ink", page_id.as_str_hyphenated()));
+        match fs::read(&ink_path) {
+            Ok(bytes) => decode_page_ink(&bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(MiNoteError::Io(e)),
+        }
+    }
+
     pub fn load_document(&self, id: DocId) -> Result<NoteDocument> {
+        let (doc, _) = self.load_document_with_scope(id, None)?;
+        Ok(doc)
+    }
+
+    /// Loads document metadata immediately while hydrating `.ink` + R-Tree only for `initial_pages`.
+    /// Falls back to full hydration when a crash-recovery journal is present.
+    pub fn load_document_lazy(
+        &self,
+        id: DocId,
+        initial_pages: &[usize],
+    ) -> Result<(NoteDocument, HashSet<PageId>)> {
+        if self.journal_path(id).exists() {
+            let (doc, _) = self.load_document_with_scope(id, None)?;
+            return Ok((doc, HashSet::new()));
+        }
+        self.load_document_with_scope(id, Some(initial_pages))
+    }
+
+    fn load_document_with_scope(
+        &self,
+        id: DocId,
+        initial_pages: Option<&[usize]>,
+    ) -> Result<(NoteDocument, HashSet<PageId>)> {
         let doc_dir = self.doc_dir(id);
         let manifest_raw = fs::read(doc_dir.join("manifest.json"))?;
         let manifest: DocumentManifest =
@@ -412,11 +460,18 @@ impl MiNoteWorkspace {
 
         let pages_dir = doc_dir.join("pages");
         let mut pages = Vec::with_capacity(manifest.pages.len());
-        for pm in manifest.pages {
-            let ink_path = pages_dir.join(format!("{}.ink", pm.id.as_str_hyphenated()));
-            let strokes = if ink_path.exists() {
-                decode_page_ink(&fs::read(&ink_path)?)?
+        let mut unhydrated_ids = HashSet::new();
+        for (idx, pm) in manifest.pages.into_iter().enumerate() {
+            let should_load = initial_pages.is_none_or(|list| list.contains(&idx));
+            let strokes = if should_load {
+                let ink_path = pages_dir.join(format!("{}.ink", pm.id.as_str_hyphenated()));
+                match fs::read(&ink_path) {
+                    Ok(bytes) => decode_page_ink(&bytes)?,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                    Err(e) => return Err(MiNoteError::Io(e)),
+                }
             } else {
+                unhydrated_ids.insert(pm.id);
                 Vec::new()
             };
             let mut page = Page {
@@ -432,7 +487,9 @@ impl MiNoteWorkspace {
                 bookmarked: pm.bookmarked,
                 spatial_index: Default::default(),
             };
-            page.rebuild_spatial_index();
+            if !page.strokes.is_empty() {
+                page.rebuild_spatial_index();
+            }
             pages.push(page);
         }
 
@@ -459,7 +516,7 @@ impl MiNoteWorkspace {
         if replayed > 0 {
             log::info!("Recovered {replayed} pending journal operations for doc {}", doc.id);
         }
-        Ok(doc)
+        Ok((doc, unhydrated_ids))
     }
 
     pub fn export_minote_archive(&self, doc: &NoteDocument, output_path: &Path) -> Result<()> {
@@ -722,6 +779,53 @@ mod tests {
         assert_eq!(reloaded.pages[0].strokes.len(), 0);
         assert_eq!(reloaded.pages[1].strokes.len(), 1);
         assert_eq!(reloaded.pages[2].strokes.len(), 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lazy_document_load_preserves_unhydrated_ink_on_selective_save() {
+        let dir = std::env::temp_dir()
+            .join(format!("minote_lazy_test_{}", uuid::Uuid::new_v4().simple()));
+        let ws = MiNoteWorkspace::open(dir.clone()).unwrap();
+        let mut doc = NoteDocument::new_notebook(
+            "LazyBook".into(),
+            PaperSize::A4Portrait,
+            PaperTemplate::Blank,
+            PaperColor::PureWhite,
+            ColorRgba::BLACK,
+            None,
+        );
+        for _ in 0..3 {
+            doc.pages.push(Page::new_paper(
+                PaperSize::A4Portrait,
+                PaperTemplate::Blank,
+                PaperColor::PureWhite,
+            ));
+        }
+        let sample_stroke = Stroke::new(
+            StrokeId::new(),
+            ToolKind::BallpointPen,
+            ColorRgba::CRIMSON,
+            2.0,
+            vec![
+                StrokePoint { x: 10.0, y: 10.0, pressure: 0.6, tilt_x: 0.0, tilt_y: 0.0, dt_ms: 0 },
+                StrokePoint { x: 30.0, y: 30.0, pressure: 0.8, tilt_x: 0.0, tilt_y: 0.0, dt_ms: 8 },
+            ],
+        );
+        doc.pages[3].strokes.push(sample_stroke);
+        ws.save_document(&doc).unwrap();
+
+        let (mut lazy_doc, unhydrated) = ws.load_document_lazy(doc.id, &[0, 1]).unwrap();
+        assert!(unhydrated.contains(&doc.pages[3].id));
+        assert_eq!(lazy_doc.pages[3].strokes.len(), 0);
+
+        lazy_doc.title = "LazyBook Renamed".into();
+        ws.save_document_selective(&lazy_doc, &unhydrated).unwrap();
+
+        let full_reload = ws.load_document(doc.id).unwrap();
+        assert_eq!(full_reload.title, "LazyBook Renamed");
+        assert_eq!(full_reload.pages[3].strokes.len(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
