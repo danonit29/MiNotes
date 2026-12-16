@@ -200,6 +200,7 @@ pub fn render_canvas_cached_into(
                     reading_preset,
                     input.tile_cache,
                     input.search_hits,
+                    true,
                 );
                 draw_page_objects(
                     &mut page_pm,
@@ -463,6 +464,7 @@ pub fn render_viewport_cover_thumbnail_with_assets(
                 reading_preset,
                 tile_cache,
                 &[],
+                false,
             );
             draw_page_objects(&mut pixmap, page, &xf, &empty_lasso, None, assets_dir);
             draw_strokes_layered(&mut pixmap, &page.strokes, &xf, &[], None);
@@ -514,7 +516,16 @@ fn render_thumbnail_inner(
         },
     };
     pixmap.fill(Color::from_rgba8(245, 245, 248, 255));
-    draw_page_background_and_pdf(&mut pixmap, page, &xf, doc_key, reading_preset, tile_cache, &[]);
+    draw_page_background_and_pdf(
+        &mut pixmap,
+        page,
+        &xf,
+        doc_key,
+        reading_preset,
+        tile_cache,
+        &[],
+        false,
+    );
     draw_page_objects(&mut pixmap, page, &xf, &LassoState::default(), None, assets_dir);
     draw_strokes_layered(&mut pixmap, &page.strokes, &xf, &[], None);
     pixmap.take()
@@ -573,6 +584,7 @@ fn render_infinite_board_page(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_page_background_and_pdf(
     pixmap: &mut Pixmap,
     page: &Page,
@@ -581,6 +593,7 @@ fn draw_page_background_and_pdf(
     reading_preset: u8,
     tile_cache: &mut LruTileCache,
     search_hits: &[SearchHit],
+    show_pending_label: bool,
 ) {
     let (dw, dh) = xf.displayed_size_px();
     let Some(page_rect) = Rect::from_xywh(xf.origin_x, xf.origin_y, dw.max(1.0), dh.max(1.0)) else {
@@ -718,7 +731,7 @@ fn draw_page_background_and_pdf(
                     }
                 }
             }
-            if !drew_backdrop {
+            if !drew_backdrop && show_pending_label {
                 draw_text_block(
                     pixmap,
                     xf.origin_x + 24.0,

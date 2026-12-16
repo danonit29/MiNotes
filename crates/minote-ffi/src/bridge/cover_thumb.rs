@@ -2,14 +2,13 @@
 
 use std::fs;
 use std::io::Cursor;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use minote_core::{ColorRgba, ObjectId};
 use minote_engine::{
-    DocumentKind, LibraryFilter, NoteDocument, PageBackground, TextObject, ViewportEngine,
+    DocumentKind, NoteDocument, PageBackground, TextObject, ViewportEngine,
 };
 use minote_graphics::{render_cover_thumbnail_with_assets, render_viewport_cover_thumbnail_with_assets};
 use minote_pdf::{AutoPdfBackend, PdfBackend, PdfHandle, PdfSource, RenderRequest};
@@ -77,8 +76,7 @@ pub(crate) fn write_cover_thumbnail(
         }
     } else if let Some(p0) = doc_for_render.pages.first()
         && let PageBackground::PdfPage { pdf_page_index, .. } = p0.background
-    {
-        ensure_pdf_backdrop_cached(
+        && !ensure_pdf_backdrop_cached(
             doc_for_render,
             &doc_key,
             pdf_page_index,
@@ -86,7 +84,9 @@ pub(crate) fn write_cover_thumbnail(
             tile_cache,
             pdf_backend,
             open_pdf_handle,
-        );
+        )
+    {
+        return;
     }
 
     let assets_dir = ws.doc_dir(doc.id).join("assets");
@@ -160,8 +160,7 @@ pub(crate) fn spawn_cover_thumbnail_update(
     if viewport_ctx.is_none()
         && let Some(p0) = doc.pages.first()
         && let PageBackground::PdfPage { pdf_page_index, .. } = p0.background
-    {
-        ensure_pdf_backdrop_cached(
+        && !ensure_pdf_backdrop_cached(
             doc,
             &doc_key,
             pdf_page_index,
@@ -169,7 +168,9 @@ pub(crate) fn spawn_cover_thumbnail_update(
             tile_cache,
             pdf_backend,
             open_pdf_handle,
-        );
+        )
+    {
+        return;
     }
 
     let doc_cloned = doc.clone();
@@ -277,7 +278,7 @@ fn ensure_pdf_backdrop_cached(
     tile_cache: &Arc<Mutex<LruTileCache>>,
     pdf_backend: &mut AutoPdfBackend,
     open_pdf_handle: Option<PdfHandle>,
-) {
+) -> bool {
     let already_cached = tile_cache.lock().is_ok_and(|mut tc| {
         [60u32, 100, 150].iter().any(|&q| {
             tc.get(&CachedTileKey {
@@ -292,18 +293,18 @@ fn ensure_pdf_backdrop_cached(
         })
     });
     if already_cached {
-        return;
+        return true;
     }
 
     let (handle, owned) = if let Some(h) = open_pdf_handle {
         (h, false)
     } else if let Some(pdf_path) = &doc.pdf_asset_path {
         let Ok(h) = pdf_backend.open(PdfSource::Path(pdf_path.clone())) else {
-            return;
+            return false;
         };
         (h, true)
     } else {
-        return;
+        return false;
     };
 
     let req = RenderRequest {
@@ -314,6 +315,7 @@ fn ensure_pdf_backdrop_cached(
         revision_tag: 0,
         preview: true,
     };
+    let mut cached_ok = false;
     if let Ok(res) = pdf_backend.render(handle, req)
         && let Ok(mut tc) = tile_cache.lock()
     {
@@ -332,38 +334,10 @@ fn ensure_pdf_backdrop_cached(
                 rgba_premul: res.rgba_premul,
             },
         );
+        cached_ok = true;
     }
     if owned {
         pdf_backend.close(handle);
     }
-}
-
-/// Spawns a low-overhead background task to generate missing `cover_thumb.png` files at startup.
-pub(crate) fn spawn_missing_cover_thumbs(
-    root_dir: PathBuf,
-    tile_cache: Arc<Mutex<LruTileCache>>,
-    wakeup: Arc<AtomicBool>,
-) {
-    std::thread::spawn(move || {
-        let Ok(ws) = MiNoteWorkspace::open(root_dir) else {
-            return;
-        };
-        let Ok(docs) = ws.db.list_documents(LibraryFilter::AllDocuments, "") else {
-            return;
-        };
-        let mut backend = AutoPdfBackend::new();
-        let mut generated_any = false;
-        for summary in docs {
-            if ws.cover_thumb_path(summary.id).exists() {
-                continue;
-            }
-            if let Ok(doc) = ws.load_document(summary.id) {
-                write_cover_thumbnail(&ws, &doc, &tile_cache, &mut backend, None, None);
-                generated_any = true;
-            }
-        }
-        if generated_any {
-            wakeup.store(true, Ordering::Release);
-        }
-    });
+    cached_ok
 }

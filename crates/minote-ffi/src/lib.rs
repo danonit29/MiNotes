@@ -139,11 +139,6 @@ impl MiNoteEngineHandle {
 
         let tile_cache = Arc::new(Mutex::new(LruTileCache::new(128 * 1024 * 1024)));
         let render_worker = FrameRenderWorker::new(tile_cache.clone());
-        bridge::cover_thumb::spawn_missing_cover_thumbs(
-            workspace.root_dir.clone(),
-            tile_cache.clone(),
-            wakeup.clone(),
-        );
 
         Ok(Self {
             workspace,

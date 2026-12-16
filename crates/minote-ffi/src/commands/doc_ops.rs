@@ -88,9 +88,6 @@ impl MiNoteEngineHandle {
         self.active_doc_id = Some(doc_id);
         self.dirty_canvas = true;
         self.request_visible_pdf_tiles();
-        if !self.workspace.cover_thumb_path(doc_id).exists() {
-            self.update_cover_thumb(doc_id);
-        }
     }
 
     pub(super) fn close_tab_by_str(&mut self, id_str: &str) {
