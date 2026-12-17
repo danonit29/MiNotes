@@ -6,10 +6,10 @@ use minote_core::{ColorRgba, PagePoint, PageTransform, ScreenPoint, StrokeId, To
 use minote_engine::{
     LaserTrailPoint, LassoState, LiveStrokeState, NoteDocument, Page, PageBackground, PageLayoutMode,
     PlacedPage, RulerState, ShapeObject, ViewportEngine,
-    viewport::{BASE_BACKDROP_SIDE, TILE_SIZE_PX, TILE_THRESHOLD_PX},
+    viewport::{TILE_SIZE_PX, TILE_THRESHOLD_PX, pdf_backdrop_scale},
 };
 use minote_pdf::{SearchHit, Tile};
-use minote_storage::{CachedTileKey, LruTileCache};
+use minote_storage::{CachedTileKey, LruTileCache, TileEntry};
 
 use crate::cache::{CachedPageEntry, PageCacheKey, StaticPageCache, compute_base_content_hash, stroke_sig};
 use crate::draw::{
@@ -610,6 +610,55 @@ fn render_infinite_board_page(
     );
 }
 
+fn draw_cached_backdrop_entry(
+    pixmap: &mut Pixmap,
+    xf: &PageTransform,
+    dw: f32,
+    dh: f32,
+    pw_px: u32,
+    ph_px: u32,
+    entry: &TileEntry,
+) -> bool {
+    let Some(tile_pm) =
+        tiny_skia::PixmapRef::from_bytes(&entry.rgba_premul, entry.width, entry.height)
+    else {
+        return false;
+    };
+    let exact_px = entry.width == pw_px && entry.height == ph_px;
+    let near_1to1 = entry.width.abs_diff(pw_px) <= 1 && entry.height.abs_diff(ph_px) <= 1;
+    let paint = PixmapPaint {
+        opacity: 1.0,
+        blend_mode: BlendMode::SourceOver,
+        quality: if exact_px || near_1to1 {
+            tiny_skia::FilterQuality::Nearest
+        } else {
+            tiny_skia::FilterQuality::Bicubic
+        },
+    };
+    if exact_px {
+        pixmap.draw_pixmap(
+            xf.origin_x.round() as i32,
+            xf.origin_y.round() as i32,
+            tile_pm,
+            &paint,
+            Transform::identity(),
+            None,
+        );
+    } else {
+        let sx = dw / entry.width as f32;
+        let sy = dh / entry.height as f32;
+        pixmap.draw_pixmap(
+            0,
+            0,
+            tile_pm,
+            &paint,
+            Transform::from_translate(xf.origin_x.round(), xf.origin_y.round()).pre_scale(sx, sy),
+            None,
+        );
+    }
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_page_background_and_pdf(
     pixmap: &mut Pixmap,
@@ -646,9 +695,7 @@ fn draw_page_background_and_pdf(
 
             // Find best cached backdrop or tile for this PDF page
             let target_quant = (xf.scale * 100.0).round() as u32;
-            let backdrop_scale = (BASE_BACKDROP_SIDE / page.width_pt.max(page.height_pt))
-                .min(xf.scale)
-                .max(0.3);
+            let backdrop_scale = pdf_backdrop_scale(page.width_pt, page.height_pt, xf.scale);
             let backdrop_quant = (backdrop_scale * 100.0).round() as u32;
             let pw_px = dw.ceil().max(1.0) as u32;
             let ph_px = dh.ceil().max(1.0) as u32;
@@ -664,45 +711,23 @@ fn draw_page_background_and_pdf(
                     revision_tag: 0,
                 };
                 if let Some(entry) = tile_cache.get(&key)
-                    && let Some(tile_pm) =
-                        tiny_skia::PixmapRef::from_bytes(&entry.rgba_premul, entry.width, entry.height)
+                    && draw_cached_backdrop_entry(pixmap, xf, dw, dh, pw_px, ph_px, entry)
                 {
-                    let exact_px = entry.width == pw_px && entry.height == ph_px;
-                    let near_1to1 = entry.width.abs_diff(pw_px) <= 1 && entry.height.abs_diff(ph_px) <= 1;
-                    let paint = PixmapPaint {
-                        opacity: 1.0,
-                        blend_mode: BlendMode::SourceOver,
-                        quality: if exact_px || near_1to1 {
-                            tiny_skia::FilterQuality::Nearest
-                        } else {
-                            tiny_skia::FilterQuality::Bicubic
-                        },
-                    };
-                    if exact_px {
-                        pixmap.draw_pixmap(
-                            xf.origin_x.round() as i32,
-                            xf.origin_y.round() as i32,
-                            tile_pm,
-                            &paint,
-                            Transform::identity(),
-                            None,
-                        );
-                    } else {
-                        let sx = dw / entry.width as f32;
-                        let sy = dh / entry.height as f32;
-                        pixmap.draw_pixmap(
-                            0,
-                            0,
-                            tile_pm,
-                            &paint,
-                            Transform::from_translate(xf.origin_x.round(), xf.origin_y.round())
-                                .pre_scale(sx, sy),
-                            None,
-                        );
-                    }
                     drew_backdrop = true;
                     break;
                 }
+            }
+            if !drew_backdrop
+                && let Some(entry) = tile_cache.get_nearest_backdrop(
+                    doc_key,
+                    *pdf_page_index,
+                    target_quant,
+                    reading_preset,
+                    0,
+                )
+            {
+                drew_backdrop =
+                    draw_cached_backdrop_entry(pixmap, xf, dw, dh, pw_px, ph_px, entry);
             }
 
             // Composite crisp 1:1 high-DPI 512x512 tiles over the backdrop when zoomed in

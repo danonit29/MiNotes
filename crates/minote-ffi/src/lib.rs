@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use minote_core::{
     ColorRgba, DocId, PagePoint, PageTransform, ScreenPoint, ToolKind,
@@ -99,6 +100,9 @@ pub struct MiNoteEngineHandle {
     pub(crate) pdf_backend: AutoPdfBackend,
     pub(crate) pdf_pool: PdfRenderPool,
     pub(crate) pdf_wakeup: Arc<AtomicBool>,
+    pub(crate) last_zoom_at: Option<Instant>,
+    pub(crate) pending_high_res_tiles: bool,
+    pub(crate) active_zoom_gen: u64,
     pub(crate) dirty_canvas: bool,
     pub(crate) last_drag_screen: Option<ScreenPoint>,
     pub(crate) last_canvas_w: f32,
@@ -164,6 +168,9 @@ impl MiNoteEngineHandle {
             pdf_backend: AutoPdfBackend::new(),
             pdf_pool,
             pdf_wakeup: wakeup,
+            last_zoom_at: None,
+            pending_high_res_tiles: false,
+            active_zoom_gen: 0,
             dirty_canvas: true,
             last_drag_screen: None,
             last_canvas_w: 1024.0,

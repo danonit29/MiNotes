@@ -1,7 +1,7 @@
 //! PDF/MiNote export, merge/split, and asynchronous PDF tile polling handlers.
 
 use std::sync::atomic::Ordering;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use minote_core::{DocId, ToolKind};
 use minote_engine::{PageBackground, ShapeKind, ShapeStrokeStyle, build_stroke_segments};
@@ -245,10 +245,21 @@ impl MiNoteEngineHandle {
         };
         let doc_key = doc_id.as_str_hyphenated();
         let preset = session.doc.reading_colors.preset as u8;
+        let reading_colors = session.doc.reading_colors;
+        let pdf_path = pdf_path.clone();
         let specs = session
             .viewport
             .required_pdf_tiles(&session.doc.pages, self.dpi_scale);
+        let zoom_active = self
+            .last_zoom_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(110));
+        let mut deferred_tiles = false;
+        let zoom_gen = (self.active_zoom_gen > 0).then_some(self.active_zoom_gen);
         for spec in specs {
+            if zoom_active && spec.tile.is_some() {
+                deferred_tiles = true;
+                continue;
+            }
             let quant = (spec.scale * 100.0).round() as u32;
             let key = CachedTileKey {
                 doc_key: doc_key.clone(),
@@ -263,25 +274,35 @@ impl MiNoteEngineHandle {
                 .lock()
                 .map_or(true, |mut tc| tc.get(&key).is_none());
             if missing {
-                self.pdf_pool.submit(
+                self.pdf_pool.submit_with_zoom_gen(
                     doc_key.clone(),
                     PdfSource::Path(pdf_path.clone()),
                     RenderRequest {
                         page: spec.pdf_page_index,
                         scale: spec.scale,
                         tile: spec.tile,
-                        reading_colors: session.doc.reading_colors,
+                        reading_colors,
                         revision_tag: 0,
                         preview: spec.tile.is_none(),
                     },
+                    zoom_gen,
                 );
             }
         }
+        self.pending_high_res_tiles = deferred_tiles;
     }
 
     pub(crate) fn poll_pdf(&mut self) -> bool {
         let mut changed = false;
         let woken = self.pdf_wakeup.swap(false, Ordering::AcqRel);
+        if self.pending_high_res_tiles
+            && self
+                .last_zoom_at
+                .is_some_and(|t| t.elapsed() >= Duration::from_millis(110))
+        {
+            self.pending_high_res_tiles = false;
+            self.request_visible_pdf_tiles();
+        }
         while let Some(job) = self.pdf_pool.try_recv() {
             if let Ok(res) = job.result {
                 let quant = (res.scale * 100.0).round() as u32;

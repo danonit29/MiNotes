@@ -36,6 +36,11 @@ class MiNoteController extends ChangeNotifier {
   bool _disposed = false;
   bool _hwndAttached = false;
   bool _windowFocused = true;
+  double _pendingPanDx = 0.0;
+  double _pendingPanDy = 0.0;
+  int _pendingZoomSteps = 0;
+  Offset _pendingScrollPos = Offset.zero;
+  bool _hasPendingPan = false;
   DateTime _suppressAutosaveUntil = DateTime.fromMillisecondsSinceEpoch(0);
   final Map<String, UndoHistoryController> _textDocUndoCtrls = {};
   double _boundX = 0.0;
@@ -188,6 +193,8 @@ class MiNoteController extends ChangeNotifier {
     final hasWork = _windowFocused &&
         (_activeAsyncRenderGen > 0 ||
             _rendering ||
+            _hasPendingPan ||
+            _pendingZoomSteps != 0 ||
             DateTime.now().isBefore(_pdfWatchUntil));
     if (hasWork) {
       if (!ticker.isActive) {
@@ -198,11 +205,50 @@ class MiNoteController extends ChangeNotifier {
     }
   }
 
+  void _flushPendingScroll() {
+    if (!_hasPendingPan && _pendingZoomSteps == 0) return;
+    final doPan = _hasPendingPan;
+    final panDx = _pendingPanDx;
+    final panDy = _pendingPanDy;
+    final zoomSteps = _pendingZoomSteps;
+    final pos = _pendingScrollPos;
+    _hasPendingPan = false;
+    _pendingPanDx = 0.0;
+    _pendingPanDy = 0.0;
+    _pendingZoomSteps = 0;
+    if (_disposed || !inEditor || activeIsTextDoc) return;
+
+    var anyChanged = false;
+    if (doPan && (panDx != 0.0 || panDy != 0.0)) {
+      if (_ffi.scroll(dx: panDx, dy: panDy, ctrl: false, x: pos.dx, y: pos.dy)) {
+        anyChanged = true;
+      }
+    }
+    if (zoomSteps != 0) {
+      final dy = zoomSteps > 0 ? -120.0 : 120.0;
+      final steps = zoomSteps.abs().clamp(1, 8);
+      for (var i = 0; i < steps; i++) {
+        if (_ffi.scroll(dx: 0.0, dy: dy, ctrl: true, x: pos.dx, y: pos.dy)) {
+          anyChanged = true;
+        }
+      }
+      _pendingZoomWatch ??= Stopwatch()..start();
+      _pendingZoomWatch!.reset();
+      _pendingZoomWatch!.start();
+    }
+    if (anyChanged) {
+      _armPdfWatch();
+      _applyHud(_ffi.getHud());
+      requestCanvasRender();
+    }
+  }
+
   void _onVsyncTick(Duration _) {
     if (_disposed || !_windowFocused) {
       _syncVsyncTicker();
       return;
     }
+    _flushPendingScroll();
     if (activeDocId != null && !activeIsTextDoc && liveStroke == null) {
       if (_ffi.pollPdf()) {
         _armPdfWatch();
@@ -481,6 +527,10 @@ class MiNoteController extends ChangeNotifier {
     statusMessage = s['status_message'] as String? ?? 'Ready';
 
     if (activeDocId != prevDoc) {
+      _hasPendingPan = false;
+      _pendingPanDx = 0.0;
+      _pendingPanDy = 0.0;
+      _pendingZoomSteps = 0;
       _lastCanvasW = 0.0;
       _lastCanvasH = 0.0;
       _latestHudEditRect = null;

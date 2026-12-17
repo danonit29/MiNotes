@@ -352,16 +352,18 @@ extension MiNotePenHandlers on MiNoteController {
   }
 
   void handleScroll(double dx, double dy, bool ctrl, Offset pos) {
-    if (_ffi.scroll(dx: dx, dy: dy, ctrl: ctrl, x: pos.dx, y: pos.dy)) {
-      if (ctrl) {
-        _pendingZoomWatch ??= Stopwatch()..start();
-        _pendingZoomWatch!.reset();
-        _pendingZoomWatch!.start();
+    if (_disposed || !inEditor || activeIsTextDoc) return;
+    _pendingScrollPos = pos;
+    if (ctrl) {
+      if (dy != 0.0) {
+        _pendingZoomSteps += dy < 0.0 ? 1 : -1;
       }
-      _armPdfWatch();
-      _applyHud(_ffi.getHud());
-      requestCanvasRender();
+    } else {
+      _pendingPanDx += dx;
+      _pendingPanDy += dy;
+      _hasPendingPan = true;
     }
+    _syncVsyncTicker();
   }
 
   bool _isInkTool(String t) =>

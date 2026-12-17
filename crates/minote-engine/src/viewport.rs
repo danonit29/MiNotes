@@ -7,6 +7,20 @@ use crate::document::Page;
 pub const BASE_BACKDROP_SIDE: f32 = 2560.0;
 pub const TILE_THRESHOLD_PX: f32 = 2400.0;
 pub const TILE_SIZE_PX: u32 = 512;
+const PDF_BACKDROP_BUCKETS: &[f32] = &[0.35, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0];
+
+/// Snaps the PDF backdrop scale to discrete quality tiers so continuous zoom reuses cached pages.
+#[must_use]
+pub fn pdf_backdrop_scale(width_pt: f32, height_pt: f32, target_scale: f32) -> f32 {
+    let max_backdrop = (BASE_BACKDROP_SIDE / width_pt.max(height_pt).max(1.0)).max(0.3);
+    let desired = target_scale.min(max_backdrop).max(0.3);
+    let snapped = PDF_BACKDROP_BUCKETS
+        .iter()
+        .copied()
+        .find(|&b| b + 1e-4 >= desired)
+        .unwrap_or(max_backdrop);
+    snapped.min(max_backdrop).max(0.3)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum PageLayoutMode {
@@ -691,10 +705,8 @@ impl ViewportEngine {
             let full_w = page.width_pt * target_scale;
             let full_h = page.height_pt * target_scale;
 
-            // Always request a crisp backdrop matched to target_scale down to 0.3x, capped at BASE_BACKDROP_SIDE
-            let backdrop_scale = (BASE_BACKDROP_SIDE / page.width_pt.max(page.height_pt))
-                .min(target_scale)
-                .max(0.3);
+            // Always request a crisp backdrop snapped to discrete quality tiers, capped at BASE_BACKDROP_SIDE
+            let backdrop_scale = pdf_backdrop_scale(page.width_pt, page.height_pt, target_scale);
             specs.push(TileRequestSpec {
                 page_index: placed.page_index,
                 pdf_page_index,
@@ -837,5 +849,15 @@ mod tests {
         assert!((vp.scroll_x).abs() < 1e-3);
         assert!((vp.scroll_y).abs() < 1e-3);
         assert_eq!(vp.visible_pages(&pages).len(), 1);
+    }
+
+    #[test]
+    fn pdf_backdrop_scale_snaps_to_buckets_and_caps_by_base_side() {
+        let s1 = pdf_backdrop_scale(595.0, 842.0, 1.08);
+        let s2 = pdf_backdrop_scale(595.0, 842.0, 1.19);
+        assert_eq!(s1, 1.25);
+        assert_eq!(s2, 1.25);
+        let capped = pdf_backdrop_scale(595.0, 842.0, 5.0);
+        assert!((capped - (BASE_BACKDROP_SIDE / 842.0)).abs() < 1e-4);
     }
 }

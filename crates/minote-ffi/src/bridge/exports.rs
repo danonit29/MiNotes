@@ -225,6 +225,8 @@ pub unsafe extern "C" fn minote_scroll(
         let target = s.viewport.zoom * factor;
         s.viewport
             .zoom_at_screen_point(&s.doc.pages, target, ScreenPoint { x, y });
+        engine.last_zoom_at = Some(std::time::Instant::now());
+        engine.active_zoom_gen = engine.pdf_pool.bump_zoom_generation();
     } else {
         s.viewport.scroll_by(&s.doc.pages, dx, dy);
     }
