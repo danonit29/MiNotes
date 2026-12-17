@@ -136,6 +136,10 @@ class MiNoteController extends ChangeNotifier {
 
   // Canvas & Thumbnail Images
   ui.Image? canvasImage;
+  PageScreenXform? _snapAnchor;
+  double gpuPreviewDx = 0.0;
+  double gpuPreviewDy = 0.0;
+  double gpuPreviewScale = 1.0;
   List<double>? _latestHudEditRect;
   final Map<int, List<double>> _pendingEditRects = {};
   final Map<int, ui.Image> pageThumbs = {};
@@ -239,8 +243,31 @@ class MiNoteController extends ChangeNotifier {
     if (anyChanged) {
       _armPdfWatch();
       _applyHud(_ffi.getHud());
+      _updateGpuPreviewTransform();
+      canvasNotifier.emit();
       requestCanvasRender();
     }
+  }
+
+  void _updateGpuPreviewTransform() {
+    final anchor = _snapAnchor;
+    if (canvasImage == null || anchor == null || !inEditor || activeIsTextDoc || anchor.scale <= 1e-4) {
+      gpuPreviewDx = 0.0;
+      gpuPreviewDy = 0.0;
+      gpuPreviewScale = 1.0;
+      return;
+    }
+    final nowXform = _ffi.getPageScreenXform(anchor.pageIndex);
+    if (nowXform == null) {
+      gpuPreviewDx = 0.0;
+      gpuPreviewDy = 0.0;
+      gpuPreviewScale = 1.0;
+      return;
+    }
+    final ratio = nowXform.scale / anchor.scale;
+    gpuPreviewScale = ratio;
+    gpuPreviewDx = nowXform.originX - anchor.originX * ratio;
+    gpuPreviewDy = nowXform.originY - anchor.originY * ratio;
   }
 
   void _onVsyncTick(Duration _) {
@@ -531,6 +558,10 @@ class MiNoteController extends ChangeNotifier {
       _pendingPanDx = 0.0;
       _pendingPanDy = 0.0;
       _pendingZoomSteps = 0;
+      _snapAnchor = null;
+      gpuPreviewDx = 0.0;
+      gpuPreviewDy = 0.0;
+      gpuPreviewScale = 1.0;
       _lastCanvasW = 0.0;
       _lastCanvasH = 0.0;
       _latestHudEditRect = null;
@@ -1056,8 +1087,10 @@ class MiNoteController extends ChangeNotifier {
         }
         final old = canvasImage;
         canvasImage = img;
+        _snapAnchor = buf.anchor;
         old?.dispose();
         _rendering = false;
+        _updateGpuPreviewTransform();
         final syncedEditRect = _pendingEditRects.remove(buf.generation);
         _pendingEditRects.removeWhere((k, _) => k < buf.generation);
         if (editingText != null && syncedEditRect != null) {

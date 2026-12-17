@@ -1,5 +1,6 @@
 //! Background canvas compositor worker thread so UI frames never block on software rendering.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -9,6 +10,14 @@ use minote_engine::{LaserTrailPoint, LassoState, NoteDocument, RulerState, Shape
 use minote_graphics::{CanvasRenderInput, StaticPageCache, render_canvas_cached_into};
 use minote_pdf::SearchHit;
 use minote_storage::LruTileCache;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RenderAnchor {
+    pub page_index: u32,
+    pub origin_x: f32,
+    pub origin_y: f32,
+    pub scale: f32,
+}
 
 pub(crate) struct RenderJob {
     pub generation: u64,
@@ -22,6 +31,8 @@ pub(crate) struct RenderJob {
     pub canvas_bg: ColorRgba,
     pub dpi_scale: f32,
     pub pdf_epoch: u64,
+    pub page_pdf_epochs: HashMap<u32, u64>,
+    pub anchor: Option<RenderAnchor>,
     pub live_shape: Option<(usize, ShapeObject)>,
     pub editing_text_id: Option<minote_core::ObjectId>,
     pub assets_dir: Option<PathBuf>,
@@ -32,6 +43,7 @@ pub(crate) struct RenderedFrameResult {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    pub anchor: Option<RenderAnchor>,
 }
 
 struct PendingRenderQueue {
@@ -71,7 +83,7 @@ impl FrameRenderWorker {
         let handle = std::thread::Builder::new()
             .name("minote-render-worker".to_string())
             .spawn(move || {
-                let mut page_cache = StaticPageCache::with_limits(10, 96 * 1024 * 1024);
+                let mut page_cache = StaticPageCache::with_limits(12, 192 * 1024 * 1024);
                 let mut out_rgba = Vec::new();
                 loop {
                     let job = {
@@ -126,6 +138,7 @@ impl FrameRenderWorker {
                         canvas_bg: job.canvas_bg,
                         dpi_scale: job.dpi_scale,
                         pdf_epoch: job.pdf_epoch,
+                        page_pdf_epochs: Some(&job.page_pdf_epochs),
                         live_shape: job.live_shape.clone(),
                         editing_text_id: job.editing_text_id,
                         assets_dir: job.assets_dir.as_deref(),
@@ -145,6 +158,7 @@ impl FrameRenderWorker {
                             width,
                             height,
                             rgba,
+                            anchor: job.anchor,
                         });
                         has_ready_bg.store(true, Ordering::Release);
                     }
@@ -176,7 +190,10 @@ impl FrameRenderWorker {
     }
 
     /// Swaps the latest rendered frame into `target_buf` and recycles the old buffer without reallocation.
-    pub fn take_ready_and_swap(&self, target_buf: &mut Vec<u8>) -> Option<(u32, u32, u64)> {
+    pub fn take_ready_and_swap(
+        &self,
+        target_buf: &mut Vec<u8>,
+    ) -> Option<(u32, u32, u64, Option<RenderAnchor>)> {
         if !self.has_ready.swap(false, Ordering::Acquire) {
             return None;
         }
@@ -188,7 +205,7 @@ impl FrameRenderWorker {
             old.clear();
             *rec = Some(old);
         }
-        Some((res.width, res.height, res.generation))
+        Some((res.width, res.height, res.generation, res.anchor))
     }
 
     /// Releases cached page pixmaps and recycled frame buffers (e.g. when returning to Library).

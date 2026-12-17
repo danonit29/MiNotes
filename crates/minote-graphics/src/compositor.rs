@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use tiny_skia::{BlendMode, Color, Paint, Pixmap, PixmapPaint, Rect, Transform};
 
@@ -47,6 +47,8 @@ pub struct CanvasRenderInput<'a> {
     pub canvas_bg: ColorRgba,
     pub dpi_scale: f32,
     pub pdf_epoch: u64,
+    /// Optional per-PDF-page epochs so finishing one PDF page doesn't invalidate unrelated cached pages.
+    pub page_pdf_epochs: Option<&'a HashMap<u32, u64>>,
     /// In-progress drag-to-size shape preview (page index + shape).
     pub live_shape: Option<(usize, ShapeObject)>,
     /// Active text object currently edited by Flutter inline overlay (skip raster draw).
@@ -136,102 +138,193 @@ pub fn render_canvas_cached_into(
             }
 
             // Static Layers 1-4 (Paper/PDF + Objects + Committed Ink) via Incremental LRU Page Cache
+            // Avoid caching huge zoomed page surfaces (> 2560px) to prevent 64MB cache thrashing;
+            // render only the viewport-clipped visible rectangle directly instead.
+            const MAX_CACHED_PAGE_DIM: u32 = 2560;
             let pw_px = (dw.ceil() as u32).clamp(1, 4096);
             let ph_px = (dh.ceil() as u32).clamp(1, 4096);
-            let key = PageCacheKey {
-                page_id: page.id.0.as_u128(),
-                scale_milli: (xf.scale * 1000.0).round() as u32,
-                rotation_deg: xf.rotation_deg,
-                reading_preset,
-                content_hash: compute_base_content_hash(
-                    page,
-                    input.lasso,
-                    input.search_hits,
-                    input.pdf_epoch,
-                    input.editing_text_id,
-                ),
-            };
-
-            let mut local_xf = xf;
-            local_xf.origin_x = 0.0;
-            local_xf.origin_y = 0.0;
-
-            let mut reused_ok = false;
-            if let Some(cached) = page_cache.get_mut(&key)
-                && cached.pixmap.width() == pw_px
-                && cached.pixmap.height() == ph_px
-                && cached.stroke_ids.len() <= page.strokes.len()
-                && cached
-                    .stroke_ids
-                    .iter()
-                    .zip(&page.strokes)
-                    .all(|(id, s)| *id == stroke_sig(s))
-                && !page.strokes[cached.stroke_ids.len()..]
-                    .iter()
-                    .any(|s| s.tool == ToolKind::Highlighter)
-            {
-                for stroke in &page.strokes[cached.stroke_ids.len()..] {
-                    let selected = input.lasso.selected_strokes.contains(&stroke.id);
-                    draw_vector_stroke(&mut cached.pixmap, stroke, &local_xf, selected);
-                    cached.stroke_ids.push(stroke_sig(stroke));
+            if pw_px > MAX_CACHED_PAGE_DIM || ph_px > MAX_CACHED_PAGE_DIM {
+                let vis_x0 = ox_i.max(0);
+                let vis_y0 = oy_i.max(0);
+                let vis_x1 = ox_i.saturating_add(pw_px as i32).min(w as i32);
+                let vis_y1 = oy_i.saturating_add(ph_px as i32).min(h as i32);
+                let vis_w = (vis_x1 - vis_x0).max(0) as u32;
+                let vis_h = (vis_y1 - vis_y0).max(0) as u32;
+                if vis_w > 0 && vis_h > 0 {
+                    let mut sub_pm = match page_cache.clipped_scratch.take() {
+                        Some(mut pm) if pm.width() == vis_w && pm.height() == vis_h => {
+                            pm.fill(Color::TRANSPARENT);
+                            pm
+                        }
+                        _ => Pixmap::new(vis_w, vis_h)
+                            .unwrap_or_else(|| Pixmap::new(16, 16).expect("clipped pixmap")),
+                    };
+                    let mut clipped_xf = xf;
+                    clipped_xf.origin_x = xf.origin_x - vis_x0 as f32;
+                    clipped_xf.origin_y = xf.origin_y - vis_y0 as f32;
+                    let _ = draw_page_background_and_pdf(
+                        &mut sub_pm,
+                        page,
+                        &clipped_xf,
+                        input.doc_key,
+                        reading_preset,
+                        input.tile_cache,
+                        input.search_hits,
+                        true,
+                    );
+                    draw_page_objects(
+                        &mut sub_pm,
+                        page,
+                        &clipped_xf,
+                        input.lasso,
+                        input.editing_text_id,
+                        input.assets_dir,
+                    );
+                    let visible_strokes = if page.strokes.is_empty() {
+                        None
+                    } else {
+                        let tl = clipped_xf.screen_to_page(ScreenPoint { x: 0.0, y: 0.0 });
+                        let br = clipped_xf.screen_to_page(ScreenPoint {
+                            x: vis_w as f32,
+                            y: vis_h as f32,
+                        });
+                        let pad = 48.0 / clipped_xf.scale.max(0.05);
+                        let min_x = tl.x.min(br.x) - pad;
+                        let min_y = tl.y.min(br.y) - pad;
+                        let max_x = tl.x.max(br.x) + pad;
+                        let max_y = tl.y.max(br.y) + pad;
+                        Some(
+                            page.spatial_index
+                                .query_rect(min_x, min_y, max_x, max_y)
+                                .into_iter()
+                                .collect::<HashSet<StrokeId>>(),
+                        )
+                    };
+                    draw_strokes_layered(
+                        &mut sub_pm,
+                        &page.strokes,
+                        &clipped_xf,
+                        &input.lasso.selected_strokes,
+                        visible_strokes.as_ref(),
+                    );
+                    let paint = PixmapPaint {
+                        opacity: 1.0,
+                        blend_mode: BlendMode::SourceOver,
+                        quality: tiny_skia::FilterQuality::Nearest,
+                    };
+                    pixmap.draw_pixmap(
+                        vis_x0,
+                        vis_y0,
+                        sub_pm.as_ref(),
+                        &paint,
+                        Transform::identity(),
+                        None,
+                    );
+                    page_cache.clipped_scratch = Some(sub_pm);
                 }
-                let paint = PixmapPaint {
-                    opacity: 1.0,
-                    blend_mode: BlendMode::SourceOver,
-                    quality: tiny_skia::FilterQuality::Nearest,
+            } else {
+                let page_pdf_epoch = match &page.background {
+                    PageBackground::PdfPage { pdf_page_index, .. } => input
+                        .page_pdf_epochs
+                        .and_then(|m| m.get(pdf_page_index).copied())
+                        .unwrap_or(input.pdf_epoch),
+                    PageBackground::Paper { .. } => 0,
                 };
-                pixmap.draw_pixmap(
-                    ox_i,
-                    oy_i,
-                    cached.pixmap.as_ref(),
-                    &paint,
-                    Transform::identity(),
-                    None,
-                );
-                reused_ok = true;
-            }
-
-            if !reused_ok && let Some(mut page_pm) = Pixmap::new(pw_px, ph_px) {
-                let _ = draw_page_background_and_pdf(
-                    &mut page_pm,
-                    page,
-                    &local_xf,
-                    input.doc_key,
+                let key = PageCacheKey {
+                    page_id: page.id.0.as_u128(),
+                    scale_milli: (xf.scale * 1000.0).round() as u32,
+                    rotation_deg: xf.rotation_deg,
                     reading_preset,
-                    input.tile_cache,
-                    input.search_hits,
-                    true,
-                );
-                draw_page_objects(
-                    &mut page_pm,
-                    page,
-                    &local_xf,
-                    input.lasso,
-                    input.editing_text_id,
-                    input.assets_dir,
-                );
-                draw_strokes_layered(
-                    &mut page_pm,
-                    &page.strokes,
-                    &local_xf,
-                    &input.lasso.selected_strokes,
-                    None,
-                );
-                let stroke_ids: Vec<u128> = page.strokes.iter().map(stroke_sig).collect();
-
-                let paint = PixmapPaint {
-                    opacity: 1.0,
-                    blend_mode: BlendMode::SourceOver,
-                    quality: tiny_skia::FilterQuality::Nearest,
+                    content_hash: compute_base_content_hash(
+                        page,
+                        input.lasso,
+                        input.search_hits,
+                        page_pdf_epoch,
+                        input.editing_text_id,
+                    ),
                 };
-                pixmap.draw_pixmap(ox_i, oy_i, page_pm.as_ref(), &paint, Transform::identity(), None);
-                page_cache.insert(
-                    key,
-                    CachedPageEntry {
-                        pixmap: page_pm,
-                        stroke_ids,
-                    },
-                );
+
+                let mut local_xf = xf;
+                local_xf.origin_x = 0.0;
+                local_xf.origin_y = 0.0;
+
+                let mut reused_ok = false;
+                if let Some(cached) = page_cache.get_mut(&key)
+                    && cached.pixmap.width() == pw_px
+                    && cached.pixmap.height() == ph_px
+                    && cached.stroke_ids.len() <= page.strokes.len()
+                    && cached
+                        .stroke_ids
+                        .iter()
+                        .zip(&page.strokes)
+                        .all(|(id, s)| *id == stroke_sig(s))
+                    && !page.strokes[cached.stroke_ids.len()..]
+                        .iter()
+                        .any(|s| s.tool == ToolKind::Highlighter)
+                {
+                    for stroke in &page.strokes[cached.stroke_ids.len()..] {
+                        let selected = input.lasso.selected_strokes.contains(&stroke.id);
+                        draw_vector_stroke(&mut cached.pixmap, stroke, &local_xf, selected);
+                        cached.stroke_ids.push(stroke_sig(stroke));
+                    }
+                    let paint = PixmapPaint {
+                        opacity: 1.0,
+                        blend_mode: BlendMode::SourceOver,
+                        quality: tiny_skia::FilterQuality::Nearest,
+                    };
+                    pixmap.draw_pixmap(
+                        ox_i,
+                        oy_i,
+                        cached.pixmap.as_ref(),
+                        &paint,
+                        Transform::identity(),
+                        None,
+                    );
+                    reused_ok = true;
+                }
+
+                if !reused_ok && let Some(mut page_pm) = Pixmap::new(pw_px, ph_px) {
+                    let _ = draw_page_background_and_pdf(
+                        &mut page_pm,
+                        page,
+                        &local_xf,
+                        input.doc_key,
+                        reading_preset,
+                        input.tile_cache,
+                        input.search_hits,
+                        true,
+                    );
+                    draw_page_objects(
+                        &mut page_pm,
+                        page,
+                        &local_xf,
+                        input.lasso,
+                        input.editing_text_id,
+                        input.assets_dir,
+                    );
+                    draw_strokes_layered(
+                        &mut page_pm,
+                        &page.strokes,
+                        &local_xf,
+                        &input.lasso.selected_strokes,
+                        None,
+                    );
+                    let stroke_ids: Vec<u128> = page.strokes.iter().map(stroke_sig).collect();
+
+                    let paint = PixmapPaint {
+                        opacity: 1.0,
+                        blend_mode: BlendMode::SourceOver,
+                        quality: tiny_skia::FilterQuality::Nearest,
+                    };
+                    pixmap.draw_pixmap(ox_i, oy_i, page_pm.as_ref(), &paint, Transform::identity(), None);
+                    page_cache.insert(
+                        key,
+                        CachedPageEntry {
+                            pixmap: page_pm,
+                            stroke_ids,
+                        },
+                    );
+                }
             }
         }
 
@@ -750,6 +843,17 @@ fn draw_page_background_and_pdf(
                         if tw == 0 || th == 0 {
                             continue;
                         }
+                        let tile_x0 = ox_i + tx as i32;
+                        let tile_y0 = oy_i + ty as i32;
+                        let tile_x1 = tile_x0 + tw as i32;
+                        let tile_y1 = tile_y0 + th as i32;
+                        if tile_x1 <= 0
+                            || tile_y1 <= 0
+                            || tile_x0 >= pixmap.width() as i32
+                            || tile_y0 >= pixmap.height() as i32
+                        {
+                            continue;
+                        }
                         let tkey = CachedTileKey {
                             doc_key: doc_key.to_string(),
                             page_index: *pdf_page_index,
@@ -859,6 +963,7 @@ mod tests {
             canvas_bg: ColorRgba::rgb(20, 20, 22),
             dpi_scale: 1.0,
             pdf_epoch: 0,
+            page_pdf_epochs: None,
             live_shape: None,
             editing_text_id: None,
             assets_dir: None,
@@ -883,6 +988,7 @@ mod tests {
             canvas_bg: ColorRgba::rgb(20, 20, 22),
             dpi_scale: 1.0,
             pdf_epoch: 0,
+            page_pdf_epochs: None,
             live_shape: None,
             editing_text_id: None,
             assets_dir: None,
@@ -931,6 +1037,7 @@ mod tests {
             canvas_bg: ColorRgba::rgb(20, 20, 22),
             dpi_scale: 1.0,
             pdf_epoch: 0,
+            page_pdf_epochs: None,
             live_shape: None,
             editing_text_id: None,
             assets_dir: None,
@@ -1015,5 +1122,93 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn per_page_pdf_epoch_keeps_other_cached_pages_and_deep_zoom_uses_clipped_scratch() {
+        let mut doc = NoteDocument::new_whiteboard("PDF Multi".to_string(), None);
+        doc.pages = vec![Page::new_pdf(0, 595.0, 842.0), Page::new_pdf(1, 595.0, 842.0)];
+        let mut viewport = ViewportEngine::default();
+        viewport.set_viewport_size(&doc.pages, 900.0, 1400.0);
+        let mut tile_cache = LruTileCache::new(8 * 1024 * 1024);
+        let mut page_cache = StaticPageCache::new(8);
+        let mut out_rgba = Vec::new();
+        let lasso = LassoState::default();
+        let ruler = RulerState::default();
+        let mut page_epochs = HashMap::new();
+        page_epochs.insert(0, 1);
+        page_epochs.insert(1, 1);
+
+        let mut input = CanvasRenderInput {
+            doc: &doc,
+            doc_key: "doc-pdf",
+            viewport: &viewport,
+            tile_cache: &mut tile_cache,
+            live_stroke: None,
+            laser_trail: &[],
+            lasso: &lasso,
+            ruler: &ruler,
+            search_hits: &[],
+            cursor: None,
+            canvas_bg: ColorRgba::rgb(20, 20, 22),
+            dpi_scale: 1.0,
+            pdf_epoch: 0,
+            page_pdf_epochs: Some(&page_epochs),
+            live_shape: None,
+            editing_text_id: None,
+            assets_dir: None,
+        };
+        render_canvas_cached_into(&mut input, &mut page_cache, &mut out_rgba, true);
+        assert_eq!(page_cache.entries.len(), 2);
+
+        // Bumping only page 1 epoch leaves page 0's cached surface intact (2 -> 3 entries: page 0 + old/new page 1).
+        page_epochs.insert(1, 2);
+        let mut input2 = CanvasRenderInput {
+            doc: &doc,
+            doc_key: "doc-pdf",
+            viewport: &viewport,
+            tile_cache: &mut tile_cache,
+            live_stroke: None,
+            laser_trail: &[],
+            lasso: &lasso,
+            ruler: &ruler,
+            search_hits: &[],
+            cursor: None,
+            canvas_bg: ColorRgba::rgb(20, 20, 22),
+            dpi_scale: 1.0,
+            pdf_epoch: 0,
+            page_pdf_epochs: Some(&page_epochs),
+            live_shape: None,
+            editing_text_id: None,
+            assets_dir: None,
+        };
+        render_canvas_cached_into(&mut input2, &mut page_cache, &mut out_rgba, true);
+        assert_eq!(page_cache.entries.len(), 3);
+
+        // Deep zoom (> 2560px) renders via viewport-clipped scratch without adding a huge cache entry.
+        viewport.zoom_at_screen_point(&doc.pages, 4.0, ScreenPoint { x: 450.0, y: 400.0 });
+        let before_deep = page_cache.entries.len();
+        let mut input_deep = CanvasRenderInput {
+            doc: &doc,
+            doc_key: "doc-pdf",
+            viewport: &viewport,
+            tile_cache: &mut tile_cache,
+            live_stroke: None,
+            laser_trail: &[],
+            lasso: &lasso,
+            ruler: &ruler,
+            search_hits: &[],
+            cursor: None,
+            canvas_bg: ColorRgba::rgb(20, 20, 22),
+            dpi_scale: 1.0,
+            pdf_epoch: 0,
+            page_pdf_epochs: Some(&page_epochs),
+            live_shape: None,
+            editing_text_id: None,
+            assets_dir: None,
+        };
+        render_canvas_cached_into(&mut input_deep, &mut page_cache, &mut out_rgba, true);
+        assert_eq!(page_cache.entries.len(), before_deep);
+        assert!(page_cache.clipped_scratch.is_some());
     }
 }

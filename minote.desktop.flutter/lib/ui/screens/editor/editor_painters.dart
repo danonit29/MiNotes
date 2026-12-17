@@ -3,31 +3,67 @@ part of '../editor_screen.dart';
 class _CanvasScenePainter extends CustomPainter {
   final ui.Image? image;
   final double devicePixelRatio;
-  _CanvasScenePainter({required this.image, required this.devicePixelRatio});
+  final double previewDx;
+  final double previewDy;
+  final double previewScale;
+  _CanvasScenePainter({
+    required this.image,
+    required this.devicePixelRatio,
+    this.previewDx = 0.0,
+    this.previewDy = 0.0,
+    this.previewScale = 1.0,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (image != null) {
-      final exact1to1 = image!.width == (size.width * devicePixelRatio).round() &&
-          image!.height == (size.height * devicePixelRatio).round();
-      final src = Rect.fromLTWH(
-        0,
-        0,
-        image!.width.toDouble(),
-        image!.height.toDouble(),
-      );
+    final img = image;
+    if (img == null) return;
+    final dpr = devicePixelRatio > 0.0 ? devicePixelRatio : 1.0;
+    final imgW = img.width.toDouble();
+    final imgH = img.height.toDouble();
+    final dpiAligned = (imgW - size.width * dpr).abs() <= 2.0 &&
+        (imgH - size.height * dpr).abs() <= 2.0;
+    final src = Rect.fromLTWH(0, 0, imgW, imgH);
+    final dst = dpiAligned
+        ? Rect.fromLTWH(0, 0, imgW / dpr, imgH / dpr)
+        : (Offset.zero & size);
+
+    final hasTransform = (previewScale - 1.0).abs() > 1e-4 ||
+        previewDx.abs() > 0.05 ||
+        previewDy.abs() > 0.05;
+    if (!hasTransform) {
       canvas.drawImageRect(
-        image!,
+        img,
         src,
-        Offset.zero & size,
-        Paint()..filterQuality = exact1to1 ? FilterQuality.none : FilterQuality.medium,
+        dst,
+        Paint()..filterQuality = dpiAligned ? FilterQuality.none : FilterQuality.medium,
       );
+      return;
     }
+
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    canvas.translate(previewDx, previewDy);
+    canvas.scale(previewScale, previewScale);
+    final pureTranslate = (previewScale - 1.0).abs() <= 1e-4;
+    canvas.drawImageRect(
+      img,
+      src,
+      dst,
+      Paint()
+        ..filterQuality =
+            pureTranslate ? FilterQuality.low : FilterQuality.medium,
+    );
+    canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _CanvasScenePainter oldDelegate) =>
-      oldDelegate.image != image || oldDelegate.devicePixelRatio != devicePixelRatio;
+      oldDelegate.image != image ||
+      oldDelegate.devicePixelRatio != devicePixelRatio ||
+      oldDelegate.previewDx != previewDx ||
+      oldDelegate.previewDy != previewDy ||
+      oldDelegate.previewScale != previewScale;
 }
 
 class _LiveOverlayPainter extends CustomPainter {

@@ -108,13 +108,56 @@ typedef _PollRenderedFrameDart = Pointer<Uint8> Function(
   Pointer<Size>,
   Pointer<Uint64>,
 );
+typedef _GetRenderedFrameAnchorNative = Int32 Function(
+  Pointer<Void>,
+  Pointer<Uint32>,
+  Pointer<Float>,
+  Pointer<Float>,
+  Pointer<Float>,
+);
+typedef _GetRenderedFrameAnchorDart = int Function(
+  Pointer<Void>,
+  Pointer<Uint32>,
+  Pointer<Float>,
+  Pointer<Float>,
+  Pointer<Float>,
+);
+typedef _GetPageScreenXformNative = Int32 Function(
+  Pointer<Void>,
+  Uint32,
+  Pointer<Float>,
+  Pointer<Float>,
+  Pointer<Float>,
+);
+typedef _GetPageScreenXformDart = int Function(
+  Pointer<Void>,
+  int,
+  Pointer<Float>,
+  Pointer<Float>,
+  Pointer<Float>,
+);
+
+class PageScreenXform {
+  final int pageIndex;
+  final double originX;
+  final double originY;
+  final double scale;
+  const PageScreenXform(this.pageIndex, this.originX, this.originY, this.scale);
+}
 
 class RenderedBuffer {
   final int width;
   final int height;
   final int generation;
   final Uint8List rgba;
-  const RenderedBuffer(this.width, this.height, this.rgba, {this.generation = 0});
+  final PageScreenXform? anchor;
+  const RenderedBuffer(
+    this.width,
+    this.height,
+    this.rgba, {
+    this.generation = 0,
+    this.anchor,
+  });
 }
 
 class MiNoteFfi {
@@ -136,6 +179,8 @@ class MiNoteFfi {
   late final _PollHwPenDart _pollHwPen;
   late final _RequestRenderAsyncDart _requestRenderAsync;
   late final _PollRenderedFrameDart _pollRenderedFrame;
+  late final _GetRenderedFrameAnchorDart _getRenderedFrameAnchor;
+  late final _GetPageScreenXformDart _getPageScreenXform;
 
   Pointer<Void> _handle = nullptr;
   final Pointer<Size> _liveLenPtr = calloc<Size>();
@@ -143,6 +188,10 @@ class MiNoteFfi {
   final Pointer<Uint32> _frameHPtr = calloc<Uint32>();
   final Pointer<Size> _frameLenPtr = calloc<Size>();
   final Pointer<Uint64> _frameGenPtr = calloc<Uint64>();
+  final Pointer<Uint32> _anchorPagePtr = calloc<Uint32>();
+  final Pointer<Float> _anchorOxPtr = calloc<Float>();
+  final Pointer<Float> _anchorOyPtr = calloc<Float>();
+  final Pointer<Float> _anchorScalePtr = calloc<Float>();
 
   MiNoteFfi._(this._lib) {
     _engineNew = _lib.lookupFunction<_EngineNewNative, _EngineNewDart>('minote_engine_new');
@@ -170,6 +219,12 @@ class MiNoteFfi {
         'minote_request_render_async');
     _pollRenderedFrame = _lib.lookupFunction<_PollRenderedFrameNative, _PollRenderedFrameDart>(
         'minote_poll_rendered_frame');
+    _getRenderedFrameAnchor =
+        _lib.lookupFunction<_GetRenderedFrameAnchorNative, _GetRenderedFrameAnchorDart>(
+            'minote_get_rendered_frame_anchor');
+    _getPageScreenXform =
+        _lib.lookupFunction<_GetPageScreenXformNative, _GetPageScreenXformDart>(
+            'minote_get_page_screen_xform');
   }
 
   static MiNoteFfi open(String dataDir) {
@@ -327,11 +382,48 @@ class MiNoteFfi {
     final h = _frameHPtr.value;
     final len = _frameLenPtr.value;
     if (ptr == nullptr || w == 0 || h == 0 || len < w * h * 4) return null;
+    PageScreenXform? anchor;
+    if (_getRenderedFrameAnchor(
+          _handle,
+          _anchorPagePtr,
+          _anchorOxPtr,
+          _anchorOyPtr,
+          _anchorScalePtr,
+        ) !=
+        0) {
+      anchor = PageScreenXform(
+        _anchorPagePtr.value,
+        _anchorOxPtr.value,
+        _anchorOyPtr.value,
+        _anchorScalePtr.value,
+      );
+    }
     return RenderedBuffer(
       w,
       h,
       ptr.asTypedList(len),
       generation: _frameGenPtr.value,
+      anchor: anchor,
+    );
+  }
+
+  PageScreenXform? getPageScreenXform(int pageIndex) {
+    if (_handle == nullptr || pageIndex < 0) return null;
+    if (_getPageScreenXform(
+          _handle,
+          pageIndex,
+          _anchorOxPtr,
+          _anchorOyPtr,
+          _anchorScalePtr,
+        ) ==
+        0) {
+      return null;
+    }
+    return PageScreenXform(
+      pageIndex,
+      _anchorOxPtr.value,
+      _anchorOyPtr.value,
+      _anchorScalePtr.value,
     );
   }
 
@@ -385,5 +477,9 @@ class MiNoteFfi {
     calloc.free(_frameHPtr);
     calloc.free(_frameLenPtr);
     calloc.free(_frameGenPtr);
+    calloc.free(_anchorPagePtr);
+    calloc.free(_anchorOxPtr);
+    calloc.free(_anchorOyPtr);
+    calloc.free(_anchorScalePtr);
   }
 }

@@ -33,6 +33,7 @@ pub struct StaticPageCache {
     max_bytes: usize,
     current_bytes: usize,
     pub(crate) frame_pixmap: Option<Pixmap>,
+    pub(crate) clipped_scratch: Option<Pixmap>,
 }
 
 const DEFAULT_MAX_CACHE_BYTES: usize = 96 * 1024 * 1024;
@@ -58,6 +59,7 @@ impl StaticPageCache {
             max_bytes: max_bytes.max(16 * 1024 * 1024),
             current_bytes: 0,
             frame_pixmap: None,
+            clipped_scratch: None,
         }
     }
 
@@ -70,6 +72,7 @@ impl StaticPageCache {
     pub fn clear_all_including_frame(&mut self) {
         self.clear();
         self.frame_pixmap = None;
+        self.clipped_scratch = None;
     }
 
     pub(crate) fn get_mut(&mut self, key: &PageCacheKey) -> Option<&mut CachedPageEntry> {

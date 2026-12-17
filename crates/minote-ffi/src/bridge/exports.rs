@@ -17,7 +17,7 @@ use minote_storage::CachedTileKey;
 
 use super::dto::{EngineCommand, HudSnapshotDto};
 use super::snapshot::{shape_style_to_str, tool_to_str, unpremultiply_rgba_in_place};
-use super::worker::RenderJob;
+use super::worker::{RenderAnchor, RenderJob};
 use crate::MiNoteEngineHandle;
 /// # Safety
 /// `data_dir_utf8` must be null or point to a valid null-terminated UTF-8 string.
@@ -371,6 +371,7 @@ pub unsafe extern "C" fn minote_render_frame(
         canvas_bg,
         dpi_scale: engine.dpi_scale,
         pdf_epoch: engine.pdf_epoch,
+        page_pdf_epochs: Some(&engine.page_pdf_epochs),
         live_shape: engine.current_live_shape(),
         editing_text_id: engine.editing_text.as_ref().map(|e| e.1),
         assets_dir: Some(assets_dir.as_path()),
@@ -670,9 +671,18 @@ pub unsafe extern "C" fn minote_request_render_async(handle: *mut MiNoteEngineHa
         return 0;
     };
 
-    let visible_indices: HashSet<usize> = session
-        .viewport
-        .visible_pages(&session.doc.pages)
+    let visible_list = session.viewport.visible_pages(&session.doc.pages);
+    let anchor = visible_list
+        .iter()
+        .find(|p| p.page_index == session.viewport.current_page)
+        .or_else(|| visible_list.first())
+        .map(|p| RenderAnchor {
+            page_index: p.page_index as u32,
+            origin_x: p.xform.origin_x,
+            origin_y: p.xform.origin_y,
+            scale: p.xform.scale,
+        });
+    let visible_indices: HashSet<usize> = visible_list
         .into_iter()
         .map(|p| p.page_index)
         .collect();
@@ -727,6 +737,8 @@ pub unsafe extern "C" fn minote_request_render_async(handle: *mut MiNoteEngineHa
         canvas_bg,
         dpi_scale: engine.dpi_scale,
         pdf_epoch: engine.pdf_epoch,
+        page_pdf_epochs: engine.page_pdf_epochs.clone(),
+        anchor,
         live_shape: engine.current_live_shape(),
         editing_text_id: engine.editing_text.as_ref().map(|e| e.1),
         assets_dir: Some(engine.workspace.doc_dir(doc_id).join("assets")),
@@ -751,12 +763,13 @@ pub unsafe extern "C" fn minote_poll_rendered_frame(
     }
     // SAFETY: Caller passes valid handle and output pointers.
     let engine = unsafe { &mut *handle };
-    let Some((width, height, generation)) = engine
+    let Some((width, height, generation, anchor)) = engine
         .render_worker
         .take_ready_and_swap(&mut engine.frame_buffer)
     else {
         return std::ptr::null();
     };
+    engine.last_rendered_anchor = anchor.map(|a| (a.page_index, a.origin_x, a.origin_y, a.scale));
     // SAFETY: Output pointers checked/assumed valid from FFI caller.
     unsafe {
         if !out_w.is_null() {
@@ -773,4 +786,84 @@ pub unsafe extern "C" fn minote_poll_rendered_frame(
         }
     }
     engine.frame_buffer.as_ptr()
+}
+
+/// Returns the anchor page screen transform captured when the latest polled frame was queued.
+///
+/// # Safety
+/// `handle` must be valid, and non-null out pointers must point to writable memory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_get_rendered_frame_anchor(
+    handle: *mut MiNoteEngineHandle,
+    out_page: *mut u32,
+    out_ox: *mut f32,
+    out_oy: *mut f32,
+    out_scale: *mut f32,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller passes valid handle.
+    let engine = unsafe { &*handle };
+    let Some((page, ox, oy, scale)) = engine.last_rendered_anchor else {
+        return 0;
+    };
+    // SAFETY: Output pointers checked for null before writing.
+    unsafe {
+        if !out_page.is_null() {
+            *out_page = page;
+        }
+        if !out_ox.is_null() {
+            *out_ox = ox;
+        }
+        if !out_oy.is_null() {
+            *out_oy = oy;
+        }
+        if !out_scale.is_null() {
+            *out_scale = scale;
+        }
+    }
+    1
+}
+
+/// Returns the current logical screen transform `(origin_x, origin_y, scale)` of `page_index`.
+///
+/// # Safety
+/// `handle` must be valid, and non-null out pointers must point to writable memory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_get_page_screen_xform(
+    handle: *mut MiNoteEngineHandle,
+    page_index: u32,
+    out_ox: *mut f32,
+    out_oy: *mut f32,
+    out_scale: *mut f32,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: Caller passes valid handle.
+    let engine = unsafe { &mut *handle };
+    let Some(doc_id) = engine.active_doc_id else {
+        return 0;
+    };
+    let Some(s) = engine.sessions.get_mut(&doc_id) else {
+        return 0;
+    };
+    let placements = s.viewport.layout_pages(&s.doc.pages);
+    let Some(found) = placements.iter().find(|p| p.page_index == page_index as usize) else {
+        return 0;
+    };
+    // SAFETY: Output pointers checked for null before writing.
+    unsafe {
+        if !out_ox.is_null() {
+            *out_ox = found.xform.origin_x;
+        }
+        if !out_oy.is_null() {
+            *out_oy = found.xform.origin_y;
+        }
+        if !out_scale.is_null() {
+            *out_scale = found.xform.scale;
+        }
+    }
+    1
 }

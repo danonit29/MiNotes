@@ -692,6 +692,18 @@ impl ViewportEngine {
     /// Computes required backdrop & 512x512 high-DPI tiles for visible PDF pages.
     #[must_use]
     pub fn required_pdf_tiles(&self, pages: &[Page], dpi_scale: f32) -> Vec<TileRequestSpec> {
+        self.required_pdf_tiles_with_mode(pages, dpi_scale, false)
+    }
+
+    /// Computes required PDF backdrops & tiles, optionally snapping the backdrop to exact 1:1
+    /// (`target_scale`) once interactive zooming has settled.
+    #[must_use]
+    pub fn required_pdf_tiles_with_mode(
+        &self,
+        pages: &[Page],
+        dpi_scale: f32,
+        exact_backdrop: bool,
+    ) -> Vec<TileRequestSpec> {
         let mut specs = Vec::new();
         for placed in self.visible_pages(pages) {
             let Some(page) = pages.get(placed.page_index) else {
@@ -705,8 +717,13 @@ impl ViewportEngine {
             let full_w = page.width_pt * target_scale;
             let full_h = page.height_pt * target_scale;
 
-            // Always request a crisp backdrop snapped to discrete quality tiers, capped at BASE_BACKDROP_SIDE
-            let backdrop_scale = pdf_backdrop_scale(page.width_pt, page.height_pt, target_scale);
+            // Use bucketed tiers while actively zooming, and exact 1:1 when settled below tile threshold.
+            let use_exact = exact_backdrop && full_w <= TILE_THRESHOLD_PX && full_h <= TILE_THRESHOLD_PX;
+            let backdrop_scale = if use_exact {
+                target_scale
+            } else {
+                pdf_backdrop_scale(page.width_pt, page.height_pt, target_scale)
+            };
             specs.push(TileRequestSpec {
                 page_index: placed.page_index,
                 pdf_page_index,

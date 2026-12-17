@@ -247,17 +247,18 @@ impl MiNoteEngineHandle {
         let preset = session.doc.reading_colors.preset as u8;
         let reading_colors = session.doc.reading_colors;
         let pdf_path = pdf_path.clone();
-        let specs = session
-            .viewport
-            .required_pdf_tiles(&session.doc.pages, self.dpi_scale);
         let zoom_active = self
             .last_zoom_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(110));
-        let mut deferred_tiles = false;
+        let specs = session.viewport.required_pdf_tiles_with_mode(
+            &session.doc.pages,
+            self.dpi_scale,
+            !zoom_active,
+        );
+        let has_specs = !specs.is_empty();
         let zoom_gen = (self.active_zoom_gen > 0).then_some(self.active_zoom_gen);
         for spec in specs {
             if zoom_active && spec.tile.is_some() {
-                deferred_tiles = true;
                 continue;
             }
             let quant = (spec.scale * 100.0).round() as u32;
@@ -289,7 +290,7 @@ impl MiNoteEngineHandle {
                 );
             }
         }
-        self.pending_high_res_tiles = deferred_tiles;
+        self.pending_high_res_tiles = zoom_active && has_specs;
     }
 
     pub(crate) fn poll_pdf(&mut self) -> bool {
@@ -328,6 +329,8 @@ impl MiNoteEngineHandle {
                         },
                     );
                 }
+                let page_epoch = self.page_pdf_epochs.entry(res.page).or_insert(0);
+                *page_epoch = page_epoch.wrapping_add(1);
                 changed = true;
             }
         }
