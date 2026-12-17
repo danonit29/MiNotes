@@ -7,7 +7,7 @@ pub mod text_draw;
 pub use cache::StaticPageCache;
 pub use compositor::{
     CanvasFrame, CanvasRenderInput, OverlayCursor, render_canvas, render_canvas_cached_into,
-    render_cover_thumbnail, render_cover_thumbnail_with_assets, render_thumbnail,
+    render_canvas_cached_with_overscan_into, render_cover_thumbnail, render_cover_thumbnail_with_assets, render_thumbnail,
     render_thumbnail_with_assets, render_viewport_cover_thumbnail,
     render_viewport_cover_thumbnail_with_assets, try_render_cover_thumbnail_with_assets,
 };

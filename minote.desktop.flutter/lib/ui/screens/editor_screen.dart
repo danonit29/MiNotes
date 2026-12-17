@@ -713,6 +713,8 @@ class _EditorScreenState extends State<EditorScreen> {
                             previewDx: c.gpuPreviewDx,
                             previewDy: c.gpuPreviewDy,
                             previewScale: c.gpuPreviewScale,
+                            overscanX: c.gpuPreviewOverscanX,
+                            overscanY: c.gpuPreviewOverscanY,
                           ),
                         ),
                       ),

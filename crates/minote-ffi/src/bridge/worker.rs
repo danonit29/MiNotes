@@ -7,7 +7,9 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use minote_core::ColorRgba;
 use minote_engine::{LaserTrailPoint, LassoState, NoteDocument, RulerState, ShapeObject, ViewportEngine};
-use minote_graphics::{CanvasRenderInput, StaticPageCache, render_canvas_cached_into};
+use minote_graphics::{
+    CanvasRenderInput, StaticPageCache, render_canvas_cached_with_overscan_into,
+};
 use minote_pdf::SearchHit;
 use minote_storage::LruTileCache;
 
@@ -17,6 +19,8 @@ pub(crate) struct RenderAnchor {
     pub origin_x: f32,
     pub origin_y: f32,
     pub scale: f32,
+    pub overscan_x: f32,
+    pub overscan_y: f32,
 }
 
 pub(crate) struct RenderJob {
@@ -143,10 +147,21 @@ impl FrameRenderWorker {
                         editing_text_id: job.editing_text_id,
                         assets_dir: job.assets_dir.as_deref(),
                     };
-                    let (width, height) =
-                        render_canvas_cached_into(&mut input, &mut page_cache, &mut out_rgba, true);
+                    let (width, height, used_ox, used_oy) =
+                        render_canvas_cached_with_overscan_into(
+                            &mut input,
+                            &mut page_cache,
+                            &mut out_rgba,
+                            true,
+                            (96.0, 200.0),
+                        );
                     drop(cache_guard);
 
+                    let anchor = job.anchor.map(|mut a| {
+                        a.overscan_x = used_ox;
+                        a.overscan_y = used_oy;
+                        a
+                    });
                     if let Ok(mut rg) = ready_bg.lock() {
                         let rgba = std::mem::take(&mut out_rgba);
                         if let Some(prev) = rg.take() {
@@ -158,7 +173,7 @@ impl FrameRenderWorker {
                             width,
                             height,
                             rgba,
-                            anchor: job.anchor,
+                            anchor,
                         });
                         has_ready_bg.store(true, Ordering::Release);
                     }

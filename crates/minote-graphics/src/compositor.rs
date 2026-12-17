@@ -77,12 +77,41 @@ pub fn render_canvas_cached_into(
     out_rgba: &mut Vec<u8>,
     unpremultiply_out: bool,
 ) -> (u32, u32) {
-    let w = (input.viewport.viewport_w * input.dpi_scale)
+    let (w, h, _, _) = render_canvas_cached_with_overscan_into(
+        input,
+        page_cache,
+        out_rgba,
+        unpremultiply_out,
+        (0.0, 0.0),
+    );
+    (w, h)
+}
+
+/// Renders the cached 6-layer scene with optional `(overscan_x, overscan_y)` logical pixel padding
+/// around the viewport so GPU pan/scroll stays seamless without edge flicker while frames arrive.
+/// Returns `(width_px, height_px, used_overscan_x_logical, used_overscan_y_logical)`.
+pub fn render_canvas_cached_with_overscan_into(
+    input: &mut CanvasRenderInput<'_>,
+    page_cache: &mut StaticPageCache,
+    out_rgba: &mut Vec<u8>,
+    unpremultiply_out: bool,
+    overscan_logical: (f32, f32),
+) -> (u32, u32, f32, f32) {
+    let dpr = input.dpi_scale.max(0.5);
+    let base_w = (input.viewport.viewport_w * input.dpi_scale)
         .round()
         .clamp(16.0, 4096.0) as u32;
-    let h = (input.viewport.viewport_h * input.dpi_scale)
+    let base_h = (input.viewport.viewport_h * input.dpi_scale)
         .round()
         .clamp(16.0, 4096.0) as u32;
+    let req_ox_px = (overscan_logical.0.max(0.0) * dpr).round() as u32;
+    let req_oy_px = (overscan_logical.1.max(0.0) * dpr).round() as u32;
+    let ox_pad_px = req_ox_px.min(4096_u32.saturating_sub(base_w) / 2);
+    let oy_pad_px = req_oy_px.min(4096_u32.saturating_sub(base_h) / 2);
+    let w = base_w + ox_pad_px * 2;
+    let h = base_h + oy_pad_px * 2;
+    let used_ox_logical = ox_pad_px as f32 / dpr;
+    let used_oy_logical = oy_pad_px as f32 / dpr;
 
     let need_alloc = page_cache
         .frame_pixmap
@@ -108,8 +137,8 @@ pub fn render_canvas_cached_into(
             continue;
         };
         let mut xf = p.xform;
-        xf.origin_x *= input.dpi_scale;
-        xf.origin_y *= input.dpi_scale;
+        xf.origin_x = xf.origin_x * input.dpi_scale + ox_pad_px as f32;
+        xf.origin_y = xf.origin_y * input.dpi_scale + oy_pad_px as f32;
         xf.scale *= input.dpi_scale;
 
         let (dw, dh) = xf.displayed_size_px();
@@ -385,7 +414,7 @@ pub fn render_canvas_cached_into(
         }
     }
     page_cache.frame_pixmap = Some(pixmap);
-    (w, h)
+    (w, h, used_ox_logical, used_oy_logical)
 }
 
 /// Renders a crisp small page thumbnail (Premultiplied RGBA8) for the Editor page sidebar.
@@ -1210,5 +1239,16 @@ mod tests {
         render_canvas_cached_into(&mut input_deep, &mut page_cache, &mut out_rgba, true);
         assert_eq!(page_cache.entries.len(), before_deep);
         assert!(page_cache.clipped_scratch.is_some());
+
+        let (ow, oh, ox_l, oy_l) = render_canvas_cached_with_overscan_into(
+            &mut input_deep,
+            &mut page_cache,
+            &mut out_rgba,
+            true,
+            (96.0, 200.0),
+        );
+        assert_eq!((ow, oh), (900 + 192, 1400 + 400));
+        assert!((ox_l - 96.0).abs() < 1e-4);
+        assert!((oy_l - 200.0).abs() < 1e-4);
     }
 }

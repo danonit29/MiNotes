@@ -527,10 +527,10 @@ impl ViewportEngine {
         all.into_iter()
             .filter(|p| {
                 let (w, h) = p.xform.displayed_size_px();
-                p.xform.origin_y + h >= -120.0
-                    && p.xform.origin_y <= self.viewport_h + 120.0
-                    && p.xform.origin_x + w >= -120.0
-                    && p.xform.origin_x <= self.viewport_w + 120.0
+                p.xform.origin_y + h >= -260.0
+                    && p.xform.origin_y <= self.viewport_h + 260.0
+                    && p.xform.origin_x + w >= -260.0
+                    && p.xform.origin_x <= self.viewport_w + 260.0
             })
             .collect()
     }

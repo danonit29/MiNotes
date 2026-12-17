@@ -98,7 +98,7 @@ pub struct MiNoteEngineHandle {
     pub(crate) hw_pen: Option<Box<dyn PenInputProvider + Send>>,
     pub(crate) pdf_epoch: u64,
     pub(crate) page_pdf_epochs: HashMap<u32, u64>,
-    pub(crate) last_rendered_anchor: Option<(u32, f32, f32, f32)>,
+    pub(crate) last_rendered_anchor: Option<(u32, f32, f32, f32, f32, f32)>,
     pub(crate) pdf_backend: AutoPdfBackend,
     pub(crate) pdf_pool: PdfRenderPool,
     pub(crate) pdf_wakeup: Arc<AtomicBool>,

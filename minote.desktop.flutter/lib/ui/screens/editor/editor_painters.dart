@@ -6,12 +6,16 @@ class _CanvasScenePainter extends CustomPainter {
   final double previewDx;
   final double previewDy;
   final double previewScale;
+  final double overscanX;
+  final double overscanY;
   _CanvasScenePainter({
     required this.image,
     required this.devicePixelRatio,
     this.previewDx = 0.0,
     this.previewDy = 0.0,
     this.previewScale = 1.0,
+    this.overscanX = 0.0,
+    this.overscanY = 0.0,
   });
 
   @override
@@ -21,13 +25,22 @@ class _CanvasScenePainter extends CustomPainter {
     final dpr = devicePixelRatio > 0.0 ? devicePixelRatio : 1.0;
     final imgW = img.width.toDouble();
     final imgH = img.height.toDouble();
-    final dpiAligned = (imgW - size.width * dpr).abs() <= 2.0 &&
-        (imgH - size.height * dpr).abs() <= 2.0;
+    final expectedW = (size.width + 2.0 * overscanX) * dpr;
+    final expectedH = (size.height + 2.0 * overscanY) * dpr;
+    final dpiAligned = (imgW - expectedW).abs() <= 2.5 &&
+        (imgH - expectedH).abs() <= 2.5;
     final src = Rect.fromLTWH(0, 0, imgW, imgH);
     final dst = dpiAligned
-        ? Rect.fromLTWH(0, 0, imgW / dpr, imgH / dpr)
-        : (Offset.zero & size);
+        ? Rect.fromLTWH(-overscanX, -overscanY, imgW / dpr, imgH / dpr)
+        : Rect.fromLTWH(
+            -overscanX,
+            -overscanY,
+            size.width + 2.0 * overscanX,
+            size.height + 2.0 * overscanY,
+          );
 
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
     final hasTransform = (previewScale - 1.0).abs() > 1e-4 ||
         previewDx.abs() > 0.05 ||
         previewDy.abs() > 0.05;
@@ -38,22 +51,33 @@ class _CanvasScenePainter extends CustomPainter {
         dst,
         Paint()..filterQuality = dpiAligned ? FilterQuality.none : FilterQuality.medium,
       );
+      canvas.restore();
       return;
     }
 
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    canvas.translate(previewDx, previewDy);
-    canvas.scale(previewScale, previewScale);
     final pureTranslate = (previewScale - 1.0).abs() <= 1e-4;
-    canvas.drawImageRect(
-      img,
-      src,
-      dst,
-      Paint()
-        ..filterQuality =
-            pureTranslate ? FilterQuality.low : FilterQuality.medium,
-    );
+    if (pureTranslate && dpiAligned) {
+      final snapDx = (previewDx * dpr).roundToDouble() / dpr;
+      final snapDy = (previewDy * dpr).roundToDouble() / dpr;
+      canvas.translate(snapDx, snapDy);
+      canvas.drawImageRect(
+        img,
+        src,
+        dst,
+        Paint()..filterQuality = FilterQuality.none,
+      );
+    } else {
+      canvas.translate(previewDx, previewDy);
+      canvas.scale(previewScale, previewScale);
+      canvas.drawImageRect(
+        img,
+        src,
+        dst,
+        Paint()
+          ..filterQuality =
+              pureTranslate ? FilterQuality.low : FilterQuality.medium,
+      );
+    }
     canvas.restore();
   }
 
@@ -63,7 +87,9 @@ class _CanvasScenePainter extends CustomPainter {
       oldDelegate.devicePixelRatio != devicePixelRatio ||
       oldDelegate.previewDx != previewDx ||
       oldDelegate.previewDy != previewDy ||
-      oldDelegate.previewScale != previewScale;
+      oldDelegate.previewScale != previewScale ||
+      oldDelegate.overscanX != overscanX ||
+      oldDelegate.overscanY != overscanY;
 }
 
 class _LiveOverlayPainter extends CustomPainter {

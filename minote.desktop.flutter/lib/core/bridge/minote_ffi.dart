@@ -114,10 +114,14 @@ typedef _GetRenderedFrameAnchorNative = Int32 Function(
   Pointer<Float>,
   Pointer<Float>,
   Pointer<Float>,
+  Pointer<Float>,
+  Pointer<Float>,
 );
 typedef _GetRenderedFrameAnchorDart = int Function(
   Pointer<Void>,
   Pointer<Uint32>,
+  Pointer<Float>,
+  Pointer<Float>,
   Pointer<Float>,
   Pointer<Float>,
   Pointer<Float>,
@@ -142,7 +146,16 @@ class PageScreenXform {
   final double originX;
   final double originY;
   final double scale;
-  const PageScreenXform(this.pageIndex, this.originX, this.originY, this.scale);
+  final double overscanX;
+  final double overscanY;
+  const PageScreenXform(
+    this.pageIndex,
+    this.originX,
+    this.originY,
+    this.scale, {
+    this.overscanX = 0.0,
+    this.overscanY = 0.0,
+  });
 }
 
 class RenderedBuffer {
@@ -192,6 +205,8 @@ class MiNoteFfi {
   final Pointer<Float> _anchorOxPtr = calloc<Float>();
   final Pointer<Float> _anchorOyPtr = calloc<Float>();
   final Pointer<Float> _anchorScalePtr = calloc<Float>();
+  final Pointer<Float> _anchorOvXPtr = calloc<Float>();
+  final Pointer<Float> _anchorOvYPtr = calloc<Float>();
 
   MiNoteFfi._(this._lib) {
     _engineNew = _lib.lookupFunction<_EngineNewNative, _EngineNewDart>('minote_engine_new');
@@ -389,6 +404,8 @@ class MiNoteFfi {
           _anchorOxPtr,
           _anchorOyPtr,
           _anchorScalePtr,
+          _anchorOvXPtr,
+          _anchorOvYPtr,
         ) !=
         0) {
       anchor = PageScreenXform(
@@ -396,6 +413,8 @@ class MiNoteFfi {
         _anchorOxPtr.value,
         _anchorOyPtr.value,
         _anchorScalePtr.value,
+        overscanX: _anchorOvXPtr.value,
+        overscanY: _anchorOvYPtr.value,
       );
     }
     return RenderedBuffer(
@@ -481,5 +500,7 @@ class MiNoteFfi {
     calloc.free(_anchorOxPtr);
     calloc.free(_anchorOyPtr);
     calloc.free(_anchorScalePtr);
+    calloc.free(_anchorOvXPtr);
+    calloc.free(_anchorOvYPtr);
   }
 }

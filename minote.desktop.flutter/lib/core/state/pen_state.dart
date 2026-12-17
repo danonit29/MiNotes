@@ -347,6 +347,10 @@ extension MiNotePenHandlers on MiNoteController {
       if (activeTool == 'laser') {
         _armPdfWatch(const Duration(seconds: 3));
       }
+      if (activeTool == 'hand' && kindCode == 1) {
+        _updateGpuPreviewTransform();
+        canvasNotifier.emit();
+      }
       requestCanvasRender();
     }
   }

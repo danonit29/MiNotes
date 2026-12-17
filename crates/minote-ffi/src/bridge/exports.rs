@@ -681,6 +681,8 @@ pub unsafe extern "C" fn minote_request_render_async(handle: *mut MiNoteEngineHa
             origin_x: p.xform.origin_x,
             origin_y: p.xform.origin_y,
             scale: p.xform.scale,
+            overscan_x: 0.0,
+            overscan_y: 0.0,
         });
     let visible_indices: HashSet<usize> = visible_list
         .into_iter()
@@ -769,7 +771,16 @@ pub unsafe extern "C" fn minote_poll_rendered_frame(
     else {
         return std::ptr::null();
     };
-    engine.last_rendered_anchor = anchor.map(|a| (a.page_index, a.origin_x, a.origin_y, a.scale));
+    engine.last_rendered_anchor = anchor.map(|a| {
+        (
+            a.page_index,
+            a.origin_x,
+            a.origin_y,
+            a.scale,
+            a.overscan_x,
+            a.overscan_y,
+        )
+    });
     // SAFETY: Output pointers checked/assumed valid from FFI caller.
     unsafe {
         if !out_w.is_null() {
@@ -799,13 +810,15 @@ pub unsafe extern "C" fn minote_get_rendered_frame_anchor(
     out_ox: *mut f32,
     out_oy: *mut f32,
     out_scale: *mut f32,
+    out_overscan_x: *mut f32,
+    out_overscan_y: *mut f32,
 ) -> i32 {
     if handle.is_null() {
         return 0;
     }
     // SAFETY: Caller passes valid handle.
     let engine = unsafe { &*handle };
-    let Some((page, ox, oy, scale)) = engine.last_rendered_anchor else {
+    let Some((page, ox, oy, scale, ov_x, ov_y)) = engine.last_rendered_anchor else {
         return 0;
     };
     // SAFETY: Output pointers checked for null before writing.
@@ -821,6 +834,12 @@ pub unsafe extern "C" fn minote_get_rendered_frame_anchor(
         }
         if !out_scale.is_null() {
             *out_scale = scale;
+        }
+        if !out_overscan_x.is_null() {
+            *out_overscan_x = ov_x;
+        }
+        if !out_overscan_y.is_null() {
+            *out_overscan_y = ov_y;
         }
     }
     1

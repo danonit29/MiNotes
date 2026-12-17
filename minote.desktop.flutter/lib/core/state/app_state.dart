@@ -140,6 +140,8 @@ class MiNoteController extends ChangeNotifier {
   double gpuPreviewDx = 0.0;
   double gpuPreviewDy = 0.0;
   double gpuPreviewScale = 1.0;
+  double gpuPreviewOverscanX = 0.0;
+  double gpuPreviewOverscanY = 0.0;
   List<double>? _latestHudEditRect;
   final Map<int, List<double>> _pendingEditRects = {};
   final Map<int, ui.Image> pageThumbs = {};
@@ -562,6 +564,8 @@ class MiNoteController extends ChangeNotifier {
       gpuPreviewDx = 0.0;
       gpuPreviewDy = 0.0;
       gpuPreviewScale = 1.0;
+      gpuPreviewOverscanX = 0.0;
+      gpuPreviewOverscanY = 0.0;
       _lastCanvasW = 0.0;
       _lastCanvasH = 0.0;
       _latestHudEditRect = null;
@@ -1088,6 +1092,8 @@ class MiNoteController extends ChangeNotifier {
         final old = canvasImage;
         canvasImage = img;
         _snapAnchor = buf.anchor;
+        gpuPreviewOverscanX = buf.anchor?.overscanX ?? 0.0;
+        gpuPreviewOverscanY = buf.anchor?.overscanY ?? 0.0;
         old?.dispose();
         _rendering = false;
         _updateGpuPreviewTransform();
