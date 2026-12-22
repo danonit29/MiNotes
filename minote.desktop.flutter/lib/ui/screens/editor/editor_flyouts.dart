@@ -180,17 +180,88 @@ class _ColorPaletteFlyout extends StatelessWidget {
   }
 }
 
+class _ExportFlyout extends StatelessWidget {
+  final MiNoteController controller;
+  final MiNoteTokens tokens;
+  final VoidCallback onExportPdf;
+  final VoidCallback onExportImage;
+  final VoidCallback onExportMinote;
+  const _ExportFlyout({
+    required this.controller,
+    required this.tokens,
+    required this.onExportPdf,
+    required this.onExportImage,
+    required this.onExportMinote,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = tokens;
+    final canExportImage = !controller.activeIsTextDoc;
+    return _FlyoutCard(
+      tokens: t,
+      width: 244,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+            child: Text(
+              'Export Document',
+              style: TextStyle(
+                color: t.textSecondary,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          _FlyoutRow(
+            icon: Icons.picture_as_pdf_rounded,
+            label: 'Export as PDF',
+            subtitle: 'Vector ink, shapes, images & text',
+            active: false,
+            tokens: t,
+            onTap: onExportPdf,
+          ),
+          _FlyoutRow(
+            icon: Icons.image_outlined,
+            label: 'Export as Image...',
+            subtitle: canExportImage
+                ? 'PNG or JPEG (current or all pages)'
+                : 'Not available for text notes',
+            active: false,
+            enabled: canExportImage,
+            tokens: t,
+            onTap: onExportImage,
+          ),
+          Divider(color: t.border, height: 8),
+          _FlyoutRow(
+            icon: Icons.inventory_2_outlined,
+            label: 'Export as MiNotes (.minote)',
+            subtitle: 'Full editable backup archive',
+            active: false,
+            tokens: t,
+            onTap: onExportMinote,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _FlyoutCard extends StatelessWidget {
   final MiNoteTokens tokens;
   final Widget child;
-  const _FlyoutCard({required this.tokens, required this.child});
+  final double width;
+  const _FlyoutCard({required this.tokens, required this.child, this.width = 220});
 
   @override
   Widget build(BuildContext context) {
     return Material(
       color: Colors.transparent,
       child: Container(
-        width: 220,
+        width: width,
         padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
           color: tokens.surface,
@@ -213,23 +284,30 @@ class _FlyoutCard extends StatelessWidget {
 class _FlyoutRow extends StatelessWidget {
   final IconData icon;
   final String label;
+  final String? subtitle;
   final bool active;
+  final bool enabled;
   final MiNoteTokens tokens;
   final VoidCallback onTap;
   const _FlyoutRow({
     required this.icon,
     required this.label,
+    this.subtitle,
     required this.active,
+    this.enabled = true,
     required this.tokens,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final fg = active ? tokens.accent : tokens.textPrimary;
+    final fg = !enabled
+        ? tokens.textSecondary.withValues(alpha: 0.45)
+        : (active ? tokens.accent : tokens.textPrimary);
+    final subFg = tokens.textSecondary.withValues(alpha: enabled ? 0.9 : 0.4);
     return InkWell(
       borderRadius: BorderRadius.circular(8),
-      onTap: onTap,
+      onTap: enabled ? onTap : null,
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -242,13 +320,30 @@ class _FlyoutRow extends StatelessWidget {
             Icon(icon, size: 17, color: fg),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                label,
-                style: TextStyle(
-                  color: fg,
-                  fontSize: 12.5,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 12.5,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                  if (subtitle != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Text(
+                        subtitle!,
+                        style: TextStyle(
+                          color: subFg,
+                          fontSize: 10.5,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ],

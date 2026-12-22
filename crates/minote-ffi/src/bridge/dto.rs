@@ -167,6 +167,8 @@ pub(crate) struct StateSnapshotDto {
     pub editing_text: Option<EditingTextDto>,
     pub selected_text_box: Option<EditingTextDto>,
     pub status_message: String,
+    pub status_seq: u64,
+    pub status_is_error: bool,
 }
 
 fn default_smoothing_strength() -> f32 {
@@ -262,6 +264,17 @@ pub(crate) enum EngineCommand {
     },
     ExportMinote {
         id: String,
+    },
+    ExportImage {
+        id: String,
+        #[serde(default)]
+        scope: String,
+        #[serde(default)]
+        format: String,
+        #[serde(default)]
+        dpi: Option<f32>,
+        #[serde(default)]
+        use_reading_colors: bool,
     },
     MergePdf,
     SplitPdf,

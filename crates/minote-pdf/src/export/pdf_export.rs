@@ -81,6 +81,8 @@ pub struct ExportImage {
 pub struct ExportPageOverlay {
     pub page_index: usize,
     pub is_blank_inserted: bool,
+    /// Original 0-based page index inside `source_pdf` (when exporting a PDF-backed document).
+    pub pdf_page_index: Option<u32>,
     pub width_pt: f32,
     pub height_pt: f32,
     pub strokes: Vec<ExportStroke>,
@@ -496,6 +498,65 @@ fn prepare_page_images(doc: &mut Document, images: &[ExportImage]) -> Vec<Prepar
     out
 }
 
+fn create_blank_pdf_page(
+    doc: &mut Document,
+    pages_id: ObjectId,
+    hl_gs_id: ObjectId,
+    ov: &ExportPageOverlay,
+) -> Result<ObjectId, PdfError> {
+    let page_images = prepare_page_images(doc, &ov.images);
+    let page_id = doc.new_object_id();
+    let mut page_dict = Dictionary::new();
+    page_dict.set("Type", "Page");
+    page_dict.set("Parent", pages_id);
+    page_dict.set(
+        "MediaBox",
+        vec![
+            Object::Real(0.0),
+            Object::Real(0.0),
+            Object::Real(f64::from(ov.width_pt.max(16.0))),
+            Object::Real(f64::from(ov.height_pt.max(16.0))),
+        ],
+    );
+    let mut resources = dictionary! {
+        "ExtGState" => dictionary! { HIGHLIGHT_GS_NAME => hl_gs_id },
+    };
+    if !page_images.is_empty() {
+        let mut xobj_dict = Dictionary::new();
+        for img in &page_images {
+            xobj_dict.set(img.name.as_bytes(), Object::Reference(img.id));
+        }
+        resources.set("XObject", Object::Dictionary(xobj_dict));
+    }
+    page_dict.set("Resources", resources);
+    let ops = build_overlay_ops(ov, &page_images);
+    let content = Content { operations: ops };
+    let encoded = content.encode().map_err(|e| PdfError::Edit(e.to_string()))?;
+    let content_id = doc.add_object(Stream::new(Dictionary::new(), encoded));
+    page_dict.set("Contents", content_id);
+    doc.objects.insert(page_id, Object::Dictionary(page_dict));
+    Ok(page_id)
+}
+
+fn attach_overlay_to_existing_page(
+    doc: &mut Document,
+    page_id: ObjectId,
+    hl_gs_id: ObjectId,
+    ov: &ExportPageOverlay,
+) -> Result<(), PdfError> {
+    let page_images = prepare_page_images(doc, &ov.images);
+    let ops = build_overlay_ops(ov, &page_images);
+    if ops.is_empty() {
+        return Ok(());
+    }
+    let xobjs: Vec<(String, ObjectId)> =
+        page_images.iter().map(|i| (i.name.clone(), i.id)).collect();
+    ensure_page_resources(doc, page_id, hl_gs_id, &xobjs);
+    doc.add_to_page_content(page_id, Content { operations: ops })
+        .map_err(|e| PdfError::Edit(e.to_string()))?;
+    Ok(())
+}
+
 pub(crate) fn export_annotated_pdf_impl(
     source_pdf: Option<&Path>,
     overlays: &[ExportPageOverlay],
@@ -516,38 +577,9 @@ pub(crate) fn export_annotated_pdf_impl(
         let pages_id = doc.new_object_id();
         let mut kids = Vec::new();
         for ov in overlays {
-            let page_images = prepare_page_images(&mut doc, &ov.images);
-            let page_id = doc.new_object_id();
-            let mut page_dict = Dictionary::new();
-            page_dict.set("Type", "Page");
-            page_dict.set("Parent", pages_id);
-            page_dict.set(
-                "MediaBox",
-                vec![
-                    Object::Real(0.0),
-                    Object::Real(0.0),
-                    Object::Real(f64::from(ov.width_pt)),
-                    Object::Real(f64::from(ov.height_pt)),
-                ],
-            );
-            let mut resources = dictionary! {
-                "ExtGState" => dictionary! { HIGHLIGHT_GS_NAME => hl_gs_id },
-            };
-            if !page_images.is_empty() {
-                let mut xobj_dict = Dictionary::new();
-                for img in &page_images {
-                    xobj_dict.set(img.name.as_bytes(), Object::Reference(img.id));
-                }
-                resources.set("XObject", Object::Dictionary(xobj_dict));
-            }
-            page_dict.set("Resources", resources);
-            let ops = build_overlay_ops(ov, &page_images);
-            let content = Content { operations: ops };
-            let encoded = content.encode().map_err(|e| PdfError::Edit(e.to_string()))?;
-            let content_id = doc.add_object(Stream::new(Dictionary::new(), encoded));
-            page_dict.set("Contents", content_id);
-            doc.objects.insert(page_id, Object::Dictionary(page_dict));
-            kids.push(Object::Reference(page_id));
+            kids.push(Object::Reference(create_blank_pdf_page(
+                &mut doc, pages_id, hl_gs_id, ov,
+            )?));
         }
         let mut pages_dict = Dictionary::new();
         pages_dict.set("Type", "Pages");
@@ -561,19 +593,63 @@ pub(crate) fn export_annotated_pdf_impl(
         doc.trailer.set("Root", catalog_id);
     } else {
         let pages = doc.get_pages();
-        for ov in overlays {
-            let page_num = (ov.page_index as u32) + 1;
-            if let Some(&page_id) = pages.get(&page_num) {
-                let page_images = prepare_page_images(&mut doc, &ov.images);
-                let ops = build_overlay_ops(ov, &page_images);
-                if ops.is_empty() {
+        let mut seen_pdf_pages = std::collections::HashSet::new();
+        let has_structural = overlays.iter().any(|ov| ov.is_blank_inserted)
+            || overlays.iter().any(|ov| {
+                let idx = ov.pdf_page_index.unwrap_or(ov.page_index as u32);
+                !seen_pdf_pages.insert(idx)
+            });
+
+        if !has_structural {
+            for ov in overlays {
+                let page_num = ov.pdf_page_index.unwrap_or(ov.page_index as u32) + 1;
+                if let Some(&page_id) = pages.get(&page_num) {
+                    attach_overlay_to_existing_page(&mut doc, page_id, hl_gs_id, ov)?;
+                }
+            }
+        } else {
+            let root_id = doc
+                .trailer
+                .get(b"Root")
+                .and_then(Object::as_reference)
+                .map_err(|e| PdfError::Edit(e.to_string()))?;
+            let pages_id = doc
+                .get_dictionary(root_id)
+                .and_then(|d| d.get(b"Pages"))
+                .and_then(Object::as_reference)
+                .map_err(|e| PdfError::Edit(e.to_string()))?;
+
+            let mut used_source = std::collections::HashSet::new();
+            let mut new_kids: Vec<Object> = Vec::with_capacity(overlays.len());
+            for ov in overlays {
+                if ov.is_blank_inserted {
+                    let blank_id = create_blank_pdf_page(&mut doc, pages_id, hl_gs_id, ov)?;
+                    new_kids.push(Object::Reference(blank_id));
                     continue;
                 }
-                let xobjs: Vec<(String, ObjectId)> =
-                    page_images.iter().map(|i| (i.name.clone(), i.id)).collect();
-                ensure_page_resources(&mut doc, page_id, hl_gs_id, &xobjs);
-                doc.add_to_page_content(page_id, Content { operations: ops })
-                    .map_err(|e| PdfError::Edit(e.to_string()))?;
+                let page_num = ov.pdf_page_index.unwrap_or(ov.page_index as u32) + 1;
+                let Some(&src_page_id) = pages.get(&page_num) else {
+                    continue;
+                };
+                let target_page_id = if used_source.insert(src_page_id) {
+                    if let Ok(d) = doc.get_dictionary_mut(src_page_id) {
+                        d.set("Parent", Object::Reference(pages_id));
+                    }
+                    src_page_id
+                } else {
+                    let mut cloned = doc
+                        .get_dictionary(src_page_id)
+                        .map_err(|e| PdfError::Edit(e.to_string()))?
+                        .clone();
+                    cloned.set("Parent", Object::Reference(pages_id));
+                    doc.add_object(Object::Dictionary(cloned))
+                };
+                attach_overlay_to_existing_page(&mut doc, target_page_id, hl_gs_id, ov)?;
+                new_kids.push(Object::Reference(target_page_id));
+            }
+            if let Ok(pages_dict) = doc.get_dictionary_mut(pages_id) {
+                pages_dict.set("Count", new_kids.len() as i64);
+                pages_dict.set("Kids", new_kids);
             }
         }
     }
@@ -716,6 +792,7 @@ mod tests {
         let overlay = ExportPageOverlay {
             page_index: 0,
             is_blank_inserted: true,
+            pdf_page_index: None,
             width_pt: 595.0,
             height_pt: 842.0,
             strokes: Vec::new(),
@@ -748,6 +825,92 @@ mod tests {
             .unwrap();
         let xobjs = res.get(b"XObject").unwrap().as_dict().unwrap();
         assert!(xobjs.get(b"ImMinote0").is_ok());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preserves_page_alignment_when_blank_page_inserted_in_pdf() {
+        let dir = std::env::temp_dir().join(format!(
+            "minote_pdf_blank_insert_{}",
+            minote_core::ObjectId::new().0
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src_pdf = dir.join("src.pdf");
+        let out_pdf = dir.join("out.pdf");
+
+        // Build a 2-page source PDF.
+        let src_overlays = vec![
+            ExportPageOverlay {
+                page_index: 0,
+                is_blank_inserted: true,
+                pdf_page_index: None,
+                width_pt: 595.0,
+                height_pt: 842.0,
+                ..Default::default()
+            },
+            ExportPageOverlay {
+                page_index: 1,
+                is_blank_inserted: true,
+                pdf_page_index: None,
+                width_pt: 595.0,
+                height_pt: 842.0,
+                ..Default::default()
+            },
+        ];
+        export_annotated_pdf_impl(None, &src_overlays, &src_pdf).unwrap();
+
+        // Insert a blank page between original page 0 and page 1, annotate original page 1.
+        let mixed = vec![
+            ExportPageOverlay {
+                page_index: 0,
+                is_blank_inserted: false,
+                pdf_page_index: Some(0),
+                width_pt: 595.0,
+                height_pt: 842.0,
+                ..Default::default()
+            },
+            ExportPageOverlay {
+                page_index: 1,
+                is_blank_inserted: true,
+                pdf_page_index: None,
+                width_pt: 595.0,
+                height_pt: 842.0,
+                ..Default::default()
+            },
+            ExportPageOverlay {
+                page_index: 2,
+                is_blank_inserted: false,
+                pdf_page_index: Some(1),
+                width_pt: 595.0,
+                height_pt: 842.0,
+                strokes: vec![ExportStroke {
+                    points: vec![PagePoint::new(10.0, 10.0), PagePoint::new(100.0, 100.0)],
+                    color: ColorRgba::CRIMSON,
+                    width_pt: 3.0,
+                    is_highlighter: false,
+                    capsules: Vec::new(),
+                }],
+                ..Default::default()
+            },
+        ];
+
+        export_annotated_pdf_impl(Some(&src_pdf), &mixed, &out_pdf).unwrap();
+        let reloaded = Document::load(&out_pdf).unwrap();
+        let pages = reloaded.get_pages();
+        assert_eq!(pages.len(), 3);
+        let p2_content = reloaded.get_page_content(*pages.get(&2).unwrap());
+        let p3_content = reloaded.get_page_content(*pages.get(&3).unwrap());
+        let p2_text = String::from_utf8_lossy(&p2_content);
+        let p3_text = String::from_utf8_lossy(&p3_content);
+        assert!(
+            p2_text.trim().is_empty(),
+            "inserted blank page should remain clean, got: {p2_text:?}"
+        );
+        assert!(
+            p3_text.contains(" l\n") && p3_text.contains("\nS\n"),
+            "annotation should land on page 3 (original page 1), got: {p3_text:?}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

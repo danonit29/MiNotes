@@ -199,6 +199,15 @@ impl MiNoteEngineHandle {
             EngineCommand::ExportMinote { id } => {
                 self.export_minote(&id);
             }
+            EngineCommand::ExportImage {
+                id,
+                scope,
+                format,
+                dpi,
+                use_reading_colors,
+            } => {
+                self.export_image(&id, &scope, &format, dpi, use_reading_colors);
+            }
             EngineCommand::MergePdf => {
                 self.merge_pdfs();
             }

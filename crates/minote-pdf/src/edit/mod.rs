@@ -242,6 +242,7 @@ mod tests {
         let overlay = ExportPageOverlay {
             page_index: 0,
             is_blank_inserted: false,
+            pdf_page_index: Some(0),
             width_pt: 595.0,
             height_pt: 842.0,
             strokes: vec![
@@ -351,6 +352,7 @@ mod tests {
             &[ExportPageOverlay {
                 page_index: 0,
                 is_blank_inserted: false,
+                pdf_page_index: Some(0),
                 width_pt: 595.0,
                 height_pt: 842.0,
                 strokes: vec![ExportStroke {

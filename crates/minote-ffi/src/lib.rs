@@ -114,6 +114,8 @@ pub struct MiNoteEngineHandle {
     pub(crate) thumb_buffer: Vec<u8>,
     pub(crate) live_preview_buffer: Vec<f32>,
     pub(crate) status_message: String,
+    pub(crate) status_seq: u64,
+    pub(crate) status_is_error: bool,
     pub(crate) last_pen_pressure: f32,
     pub(crate) last_pen_tilt_x: f32,
     pub(crate) last_pen_tilt_y: f32,
@@ -184,6 +186,8 @@ impl MiNoteEngineHandle {
             thumb_buffer: Vec::new(),
             live_preview_buffer: Vec::new(),
             status_message: "Ready".to_string(),
+            status_seq: 0,
+            status_is_error: false,
             last_pen_pressure: 0.0,
             last_pen_tilt_x: 0.0,
             last_pen_tilt_y: 0.0,
@@ -200,6 +204,12 @@ impl MiNoteEngineHandle {
             lasso_transform: None,
             editing_text: None,
         })
+    }
+
+    pub(crate) fn set_status(&mut self, msg: impl Into<String>, is_error: bool) {
+        self.status_message = msg.into();
+        self.status_is_error = is_error;
+        self.status_seq = self.status_seq.wrapping_add(1);
     }
 
     pub(crate) fn save_all_open_quiet_async(&mut self) {

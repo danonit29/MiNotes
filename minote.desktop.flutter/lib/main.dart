@@ -95,6 +95,10 @@ class _MiNoteAppState extends State<MiNoteApp> with WidgetsBindingObserver {
       }
       return true;
     }
+    if (event is KeyDownEvent && ctrl && !shift && key == LogicalKeyboardKey.keyE) {
+      _controller.requestToggleExportMenu();
+      return true;
+    }
 
     final isEditableFocused =
         FocusManager.instance.primaryFocus?.context?.widget is EditableText;

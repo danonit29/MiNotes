@@ -26,6 +26,7 @@ enum MiIcon {
   layoutGrid,
   squarePen,
   download,
+  exportDoc,
   maximize,
   minimize,
   bookmark,
@@ -391,6 +392,18 @@ class _LucidePainter extends CustomPainter {
       case MiIcon.download:
         canvas.drawLine(const Offset(12, 3), const Offset(12, 15), paint);
         _drawPoly(canvas, paint, [const Offset(7, 10), const Offset(12, 15), const Offset(17, 10)]);
+        _drawPoly(canvas, paint, [
+          const Offset(21, 15),
+          const Offset(21, 19),
+          const Offset(19, 21),
+          const Offset(5, 21),
+          const Offset(3, 19),
+          const Offset(3, 15),
+        ]);
+
+      case MiIcon.exportDoc:
+        canvas.drawLine(const Offset(12, 15), const Offset(12, 3), paint);
+        _drawPoly(canvas, paint, [const Offset(7, 8), const Offset(12, 3), const Offset(17, 8)]);
         _drawPoly(canvas, paint, [
           const Offset(21, 15),
           const Offset(21, 19),

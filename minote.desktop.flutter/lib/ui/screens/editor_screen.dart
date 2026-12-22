@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -8,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/state/app_state.dart';
 import '../../core/theme/design_tokens.dart';
+import '../dialogs/export_image_dialog.dart';
 import '../dialogs/settings_dialog.dart';
 import '../widgets/contextual_pills.dart';
 import '../widgets/lucide_icons.dart';
@@ -33,17 +35,62 @@ class _EditorScreenState extends State<EditorScreen> {
   final TextEditingController _textDocCtrl = TextEditingController();
   final GlobalKey _canvasViewportKey = GlobalKey();
   final LayerLink _moreLink = LayerLink();
+  final LayerLink _exportLink = LayerLink();
   DateTime? _lastCanvasTapAt;
   Offset? _lastCanvasTapPos;
   String? _syncedTextDocId;
   bool _showMoreTools = false;
   bool _showColorFlyout = false;
+  bool _showExportFlyout = false;
+  bool _exportDialogOpen = false;
   bool _settingsModalOpen = false;
+  bool _toastVisible = false;
+  String _toastMessage = '';
+  bool _toastIsError = false;
+  Timer? _toastTimer;
   double _lastMeasuredCanvasW = 0.0;
   double _lastMeasuredCanvasH = 0.0;
 
   @override
+  void initState() {
+    super.initState();
+    widget.controller.toastNotifier.addListener(_onToastEvent);
+    widget.controller.exportMenuNotifier.addListener(_onToggleExportMenu);
+  }
+
+  void _onToastEvent() {
+    if (!mounted) return;
+    final c = widget.controller;
+    _toastTimer?.cancel();
+    setState(() {
+      _toastMessage = c.statusMessage;
+      _toastIsError = c.statusIsError;
+      _toastVisible = true;
+    });
+    _toastTimer = Timer(Duration(milliseconds: c.statusIsError ? 4200 : 2800), () {
+      if (!mounted) return;
+      setState(() => _toastVisible = false);
+    });
+  }
+
+  void _onToggleExportMenu() {
+    if (!mounted) return;
+    final c = widget.controller;
+    if (c.focusMode || _settingsModalOpen || _exportDialogOpen) return;
+    setState(() {
+      _showExportFlyout = !_showExportFlyout;
+      if (_showExportFlyout) {
+        _showMoreTools = false;
+        _showColorFlyout = false;
+      }
+    });
+  }
+
+  @override
   void dispose() {
+    _toastTimer?.cancel();
+    widget.controller.toastNotifier.removeListener(_onToastEvent);
+    widget.controller.exportMenuNotifier.removeListener(_onToggleExportMenu);
     widget.controller.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
     _pdfSearchCtrl.dispose();
     _textDocCtrl.dispose();
@@ -59,6 +106,8 @@ class _EditorScreenState extends State<EditorScreen> {
         c.activeTool == 'text' ||
         _showMoreTools ||
         _showColorFlyout ||
+        _showExportFlyout ||
+        _exportDialogOpen ||
         c.editingText != null ||
         _settingsModalOpen) {
       c.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
@@ -152,13 +201,14 @@ class _EditorScreenState extends State<EditorScreen> {
                           tooltip: c.readOnly
                               ? 'Read-Only Mode: ON (Click to Edit)'
                               : 'Read-Only Mode (Hide Tools)',
-                          onTap: () {
-                            setState(() {
-                              _showMoreTools = false;
-                              _showColorFlyout = false;
-                            });
-                            c.toggleReadOnly();
-                          },
+                              onTap: () {
+                                setState(() {
+                                  _showMoreTools = false;
+                                  _showColorFlyout = false;
+                                  _showExportFlyout = false;
+                                });
+                                c.toggleReadOnly();
+                              },
                         ),
                         const SizedBox(width: 8),
                         AnimatedIconBtn(
@@ -308,6 +358,7 @@ class _EditorScreenState extends State<EditorScreen> {
                                   onTap: () => setState(() {
                                     _showMoreTools = !_showMoreTools;
                                     _showColorFlyout = false;
+                                    _showExportFlyout = false;
                                   }),
                                 ),
                               ),
@@ -357,6 +408,23 @@ class _EditorScreenState extends State<EditorScreen> {
                           iconSize: 22,
                           tooltip: 'Focus Mode (F11)',
                           onTap: c.toggleFocusMode,
+                        ),
+                        const SizedBox(width: 4),
+                        CompositedTransformTarget(
+                          link: _exportLink,
+                          child: AnimatedIconBtn(
+                            lucideIcon: MiIcon.exportDoc,
+                            tokens: t,
+                            size: 38,
+                            iconSize: 20,
+                            active: _showExportFlyout,
+                            tooltip: 'Export (Ctrl+E)',
+                            onTap: () => setState(() {
+                              _showExportFlyout = !_showExportFlyout;
+                              _showMoreTools = false;
+                              _showColorFlyout = false;
+                            }),
+                          ),
                         ),
                         const SizedBox(width: 4),
                         _TuneDropdownBtn(
@@ -531,6 +599,41 @@ class _EditorScreenState extends State<EditorScreen> {
                       child: _buildContextualPill(c, t),
                     ),
                   ),
+                if (_showExportFlyout && !c.focusMode)
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () => setState(() => _showExportFlyout = false),
+                    ),
+                  ),
+                if (_showExportFlyout && !c.focusMode)
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    child: CompositedTransformFollower(
+                      link: _exportLink,
+                      targetAnchor: Alignment.bottomRight,
+                      followerAnchor: Alignment.topRight,
+                      offset: const Offset(0, 6),
+                      showWhenUnlinked: false,
+                      child: _ExportFlyout(
+                        controller: c,
+                        tokens: t,
+                        onExportPdf: () {
+                          setState(() => _showExportFlyout = false);
+                          c.exportActiveDocument(kind: 'pdf');
+                        },
+                        onExportImage: () {
+                          setState(() => _showExportFlyout = false);
+                          _openExportImageDialog(context);
+                        },
+                        onExportMinote: () {
+                          setState(() => _showExportFlyout = false);
+                          c.exportActiveDocument(kind: 'minote');
+                        },
+                      ),
+                    ),
+                  ),
                 if (_showColorFlyout && !c.readOnly)
                   Positioned(
                     left: 0,
@@ -545,6 +648,66 @@ class _EditorScreenState extends State<EditorScreen> {
                       ),
                     ),
                   ),
+
+                // Floating Export / Status Toast Pill
+                Positioned(
+                  right: 18,
+                  bottom: 18,
+                  child: IgnorePointer(
+                    ignoring: !_toastVisible,
+                    child: AnimatedOpacity(
+                      opacity: _toastVisible ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      child: AnimatedSlide(
+                        offset: _toastVisible ? Offset.zero : const Offset(0, 0.25),
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        child: Container(
+                          constraints: const BoxConstraints(maxWidth: 420),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: _toastIsError ? const Color(0xFF991B1B) : t.surface,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: _toastIsError ? const Color(0xFFEF4444) : t.border,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: t.isDark ? 0.45 : 0.16),
+                                blurRadius: 16,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              LucideIcon(
+                                _toastIsError ? MiIcon.alertCircle : MiIcon.check,
+                                size: 16,
+                                color: _toastIsError ? Colors.white : t.accent,
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  _toastMessage,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: _toastIsError ? Colors.white : t.textPrimary,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
 
                 // Floating Exit Focus Mode Pill
                 if (c.focusMode)
@@ -648,10 +811,11 @@ class _EditorScreenState extends State<EditorScreen> {
               child: Listener(
                 behavior: HitTestBehavior.opaque,
                 onPointerDown: (e) {
-                  if (_showMoreTools || _showColorFlyout) {
+                  if (_showMoreTools || _showColorFlyout || _showExportFlyout) {
                     setState(() {
                       _showMoreTools = false;
                       _showColorFlyout = false;
+                      _showExportFlyout = false;
                     });
                   }
                   final hadEditingText = c.editingText != null;
@@ -784,6 +948,48 @@ class _EditorScreenState extends State<EditorScreen> {
       t == 'pencil' ||
       t == 'brush' ||
       t == 'highlighter';
+
+  void _openExportImageDialog(BuildContext context) {
+    final c = widget.controller;
+    _exportDialogOpen = true;
+    c.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
+    showGeneralDialog<ExportImageOptions>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Export Image',
+      barrierColor: Colors.black54,
+      transitionDuration: const Duration(milliseconds: 190),
+      transitionBuilder: (ctx, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween(begin: 0.95, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (_, _, _) => ExportImageDialog(
+        tokens: c.tokens,
+        currentPage: c.currentPage,
+        pageCount: c.pageCount,
+        showReadingColorsOption: c.activeIsPdf && c.readingMode != 'original',
+        readingModeLabel: c.readingMode,
+      ),
+    ).then((opts) {
+      _exportDialogOpen = false;
+      _syncHwCanvasBounds();
+      if (opts != null && mounted) {
+        c.exportActiveDocument(
+          kind: 'image',
+          scope: opts.scope,
+          format: opts.format,
+          dpi: opts.dpi,
+          useReadingColors: opts.useReadingColors,
+        );
+      }
+    });
+  }
 
   void _openSettings(BuildContext context) {
     _settingsModalOpen = true;

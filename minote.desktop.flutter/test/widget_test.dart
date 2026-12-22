@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:minote_app/core/state/app_state.dart';
 import 'package:minote_app/core/theme/design_tokens.dart';
+import 'package:minote_app/ui/dialogs/export_image_dialog.dart';
 import 'package:minote_app/ui/widgets/window_chrome.dart';
 
 void main() {
@@ -183,5 +184,54 @@ void main() {
     await tester.pump();
     expect(tapped, 1);
     handle.dispose();
+  });
+
+  testWidgets('ExportImageDialog returns chosen scope, format and DPI options',
+      (WidgetTester tester) async {
+    ExportImageOptions? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () async {
+                  result = await showDialog<ExportImageOptions>(
+                    context: context,
+                    builder: (_) => const ExportImageDialog(
+                      tokens: MiNoteTokens.dark,
+                      currentPage: 1,
+                      pageCount: 5,
+                      showReadingColorsOption: true,
+                      readingModeLabel: 'sepia',
+                    ),
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Export as Image'), findsOneWidget);
+    await tester.tap(find.text('All Pages (5)'));
+    await tester.tap(find.text('JPEG (Smaller)'));
+    await tester.tap(find.text('300 DPI'));
+    await tester.tap(find.text('Include reading colors (sepia)'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Choose Folder...'));
+    await tester.pumpAndSettle();
+
+    expect(result, isNotNull);
+    expect(result!.scope, 'all');
+    expect(result!.format, 'jpg');
+    expect(result!.dpi, 300.0);
+    expect(result!.useReadingColors, isTrue);
   });
 }

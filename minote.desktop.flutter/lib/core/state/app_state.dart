@@ -58,6 +58,8 @@ class MiNoteController extends ChangeNotifier {
   final UiChannel overlayNotifier = UiChannel();
   final UiChannel thumbsNotifier = UiChannel();
   final UiChannel textEditorNotifier = UiChannel();
+  final UiChannel toastNotifier = UiChannel();
+  final UiChannel exportMenuNotifier = UiChannel();
 
   // Engine Snapshot Fields
   bool isDark = true;
@@ -119,6 +121,8 @@ class MiNoteController extends ChangeNotifier {
   double livePenTiltY = 0.0;
   bool livePenHover = false;
   String statusMessage = 'Ready';
+  int statusSeq = 0;
+  bool statusIsError = false;
 
   // Local UI Animation & Shell State
   bool sidebarCollapsed = false;
@@ -356,7 +360,46 @@ class MiNoteController extends ChangeNotifier {
     'delete_selection',
     'insert_blank_page',
     'duplicate_page',
+    'export_pdf',
+    'export_minote',
+    'export_image',
   };
+
+  void requestToggleExportMenu() {
+    if (!inEditor) return;
+    exportMenuNotifier.emit();
+  }
+
+  void exportActiveDocument({
+    required String kind,
+    String scope = 'current',
+    String format = 'png',
+    double dpi = 200.0,
+    bool useReadingColors = false,
+  }) {
+    final docId = activeDocId;
+    if (docId == null) return;
+    commitEditingText();
+    flushPendingTextDocBody();
+    switch (kind) {
+      case 'pdf':
+        dispatch({'cmd': 'export_pdf', 'id': docId}, refreshCanvas: false);
+      case 'minote':
+        dispatch({'cmd': 'export_minote', 'id': docId}, refreshCanvas: false);
+      case 'image':
+        dispatch(
+          {
+            'cmd': 'export_image',
+            'id': docId,
+            'scope': scope,
+            'format': format,
+            'dpi': dpi,
+            'use_reading_colors': useReadingColors,
+          },
+          refreshCanvas: false,
+        );
+    }
+  }
 
   void updateTextDocBody(String body) {
     final sw = Stopwatch()..start();
@@ -554,6 +597,13 @@ class MiNoteController extends ChangeNotifier {
         rawLassoTx is Map<String, dynamic> ? EditingTextModel.fromJson(rawLassoTx) : null;
     textEditorNotifier.emit();
     statusMessage = s['status_message'] as String? ?? 'Ready';
+    final nextSeq = (s['status_seq'] as num?)?.toInt() ?? statusSeq;
+    final nextIsError = s['status_is_error'] as bool? ?? false;
+    if (nextSeq != statusSeq) {
+      statusSeq = nextSeq;
+      statusIsError = nextIsError;
+      toastNotifier.emit();
+    }
 
     if (activeDocId != prevDoc) {
       _hasPendingPan = false;

@@ -290,6 +290,8 @@ impl MiNoteEngineHandle {
             editing_text: self.editing_text_dto(),
             selected_text_box: self.selected_lasso_text_dto(),
             status_message: self.status_message.clone(),
+            status_seq: self.status_seq,
+            status_is_error: self.status_is_error,
         };
 
         serde_json::to_string(&dto).unwrap_or_else(|_| "{}".to_string())
