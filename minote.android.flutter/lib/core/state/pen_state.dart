@@ -94,6 +94,8 @@ class LivePreviewStroke {
 
 extension MiNotePenHandlers on MiNoteController {
   void clearHoverCursor() {
+    livePenHover = false;
+    _lastStylusHoverAtMs = 0;
     if (hoverCursorPos != null) {
       hoverCursorPos = null;
       _scheduleOverlayEmit();
@@ -187,6 +189,11 @@ extension MiNotePenHandlers on MiNoteController {
 
     if (kindCode == 3) {
       livePenHover = isPen;
+      if (isPen) {
+        _lastStylusHoverAtMs = DateTime.now().millisecondsSinceEpoch;
+      } else {
+        _lastStylusHoverAtMs = 0;
+      }
       livePenTiltX = tiltX;
       livePenTiltY = tiltY;
       _scheduleOverlayEmit();
@@ -360,9 +367,15 @@ extension MiNotePenHandlers on MiNoteController {
 
   bool get isTouchBlockedByPalmRejection {
     if (!palmRejection) return false;
-    if (livePenHover) return true;
-    final elapsed = DateTime.now().millisecondsSinceEpoch - _lastStylusEventAtMs;
-    return _lastStylusEventAtMs > 0 && elapsed >= 0 && elapsed < 450;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (livePenHover && _lastStylusHoverAtMs > 0) {
+      final hoverAge = now - _lastStylusHoverAtMs;
+      if (hoverAge >= 0 && hoverAge < 350) return true;
+      // Auto-clear stale hover flag if Android did not deliver ACTION_HOVER_EXIT.
+      livePenHover = false;
+    }
+    final elapsed = now - _lastStylusEventAtMs;
+    return _lastStylusEventAtMs > 0 && elapsed >= 0 && elapsed < 300;
   }
 
   void handleScroll(double dx, double dy, bool ctrl, Offset pos) {
@@ -398,7 +411,7 @@ extension MiNotePenHandlers on MiNoteController {
     _touchSettleTimer = Timer(const Duration(milliseconds: 70), () {
       if (_disposed) return;
       _touchGestureActive = false;
-      _pollAsyncRenderedFrame();
+      requestCanvasRender();
       _syncVsyncTicker();
     });
   }

@@ -408,8 +408,8 @@ class _EditorScreenState extends State<EditorScreen> {
                                                 c.resetPillOffset();
                                               },
                                               child: Container(
-                                                width: 24,
-                                                height: 44,
+                                                width: 34,
+                                                height: 48,
                                                 margin: const EdgeInsets.only(right: 4),
                                                 decoration: BoxDecoration(
                                                   color: t.isDark

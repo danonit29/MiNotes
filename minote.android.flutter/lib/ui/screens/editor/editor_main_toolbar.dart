@@ -66,7 +66,7 @@ class _EditorMainToolbar extends StatelessWidget {
             iconSize: 22,
             active: c.readOnly,
             tooltip: c.readOnly
-                ? 'Read-Only Mode: ON (Click to Edit)'
+                ? 'Read-Only Mode: ON (Tap to Edit)'
                 : 'Read-Only Mode (Hide Tools)',
             onTap: () {
               onCloseFlyouts();
@@ -138,7 +138,7 @@ class _EditorMainToolbar extends StatelessWidget {
                   size: 38,
                   iconSize: 22,
                   active: c.activeTool == 'partial_eraser' || c.activeTool == 'whole_eraser',
-                  tooltip: 'Eraser (Click again to toggle sub-bar)',
+                  tooltip: 'Eraser (Tap again to toggle sub-bar)',
                   onTap: () {
                     if (c.activeTool == 'partial_eraser' || c.activeTool == 'whole_eraser') {
                       c.toggleSubBarCollapsed();
@@ -237,14 +237,14 @@ class _EditorMainToolbar extends StatelessWidget {
           ],
           const SizedBox(width: 6),
           AnimatedIconBtn(
-            lucideIcon: MiIcon.hand,
+            icon: Icons.gesture_rounded,
             tokens: t,
             size: 38,
             iconSize: 20,
             active: c.fingerDrawEnabled,
             tooltip: c.fingerDrawEnabled
-                ? 'Finger drawing ON (tap for stylus-only)'
-                : 'Stylus-only draw (tap to draw with finger)',
+                ? 'Finger drawing ON (2 fingers pan & zoom)'
+                : 'Stylus-only draw (1 finger pans, tap to draw with finger)',
             onTap: c.toggleFingerDraw,
           ),
           const SizedBox(width: 6),

@@ -84,6 +84,9 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
   bool _isStylus(PointerEvent e) =>
       e.kind == PointerDeviceKind.stylus || e.kind == PointerDeviceKind.invertedStylus;
 
+  bool _isTouchLike(PointerEvent e) =>
+      e.kind == PointerDeviceKind.touch || e.kind == PointerDeviceKind.unknown;
+
   void _resetTouchGesture() {
     _panPointerId = null;
     _lastPanPos = null;
@@ -160,7 +163,8 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
         final dx = mid.dx - prevMid.dx;
         final dy = mid.dy - prevMid.dy;
         if (dx.abs() > 0.25 || dy.abs() > 0.25) {
-          c.handleScroll(dx, dy, false, mid);
+          // Negate delta so canvas content follows fingertips 1:1 (scroll_by moves viewport offset).
+          c.handleScroll(-dx, -dy, false, mid);
         }
         final ratio = dist / prevDist;
         if ((ratio - 1.0).abs() > 0.004) {
@@ -181,7 +185,7 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
         final dy = e.localPosition.dy - _lastPanPos!.dy;
         _lastPanPos = e.localPosition;
         if (dx.abs() > 0.25 || dy.abs() > 0.25) {
-          c.handleScroll(dx, dy, false, e.localPosition);
+          c.handleScroll(-dx, -dy, false, e.localPosition);
         }
       }
       return;
@@ -271,28 +275,28 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
                 behavior: HitTestBehavior.opaque,
                 onPointerDown: (e) {
                   widget.onDismissFlyouts();
-                  if (e.kind == PointerDeviceKind.touch) {
+                  if (_isTouchLike(e)) {
                     _handleTouchDown(e);
                   } else {
                     _routeDirectDrawingDown(e);
                   }
                 },
                 onPointerMove: (e) {
-                  if (e.kind == PointerDeviceKind.touch) {
+                  if (_isTouchLike(e)) {
                     _handleTouchMove(e);
                   } else {
                     c.handlePointer(1, e);
                   }
                 },
                 onPointerUp: (e) {
-                  if (e.kind == PointerDeviceKind.touch) {
+                  if (_isTouchLike(e)) {
                     _handleTouchUpOrCancel(e);
                   } else {
                     c.handlePointer(2, e);
                   }
                 },
                 onPointerCancel: (e) {
-                  if (e.kind == PointerDeviceKind.touch) {
+                  if (_isTouchLike(e)) {
                     _handleTouchUpOrCancel(e);
                   } else {
                     c.handlePointer(2, e);

@@ -200,8 +200,8 @@ class _FolderGridCardState extends State<_FolderGridCard> {
                       ),
                     ],
                     child: Container(
-                      width: 26,
-                      height: 26,
+                      width: 34,
+                      height: 34,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: hovered ? t.hover : Colors.transparent,

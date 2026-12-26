@@ -632,7 +632,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Click "+ New" to create a Notebook, Whiteboard, or Import PDF.',
+              'Tap "+ New" to create a Notebook, Whiteboard, or Import PDF.',
               style: TextStyle(color: t.textSecondary, fontSize: 13),
             ),
           ],
@@ -701,7 +701,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             if (act == 'rename') {
                               _showRenameFolderDialog(context, c, folder);
                             } else if (act == 'delete') {
-                              c.dispatch({'cmd': 'delete_folder', 'id': folder.id});
+                              _confirmDestructiveAction(
+                                context,
+                                t,
+                                title: 'Delete folder?',
+                                message:
+                                    'Remove "${folder.name}"? Documents inside will move to Unfiled.',
+                                confirmLabel: 'Delete',
+                                onConfirm: () =>
+                                    c.dispatch({'cmd': 'delete_folder', 'id': folder.id}),
+                              );
                             }
                           },
                           onChangeColor: (col) => c.dispatch({
@@ -880,9 +889,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
         });
       },
       onDelete: () {
-        final cmd = c.libraryFilter == 'trash' ? 'delete_forever' : 'move_to_trash';
+        if (c.libraryFilter == 'trash') {
+          _confirmDestructiveAction(
+            context,
+            t,
+            title: 'Delete ${ids.length} item${ids.length > 1 ? "s" : ""} forever?',
+            message: 'This action cannot be undone.',
+            confirmLabel: 'Delete Forever',
+            onConfirm: () {
+              for (final id in ids) {
+                c.dispatch({'cmd': 'delete_forever', 'id': id});
+              }
+              setState(() {
+                _selectMode = false;
+                _selectedDocIds.clear();
+              });
+            },
+          );
+          return;
+        }
         for (final id in ids) {
-          c.dispatch({'cmd': cmd, 'id': id});
+          c.dispatch({'cmd': 'move_to_trash', 'id': id});
         }
         setState(() {
           _selectMode = false;
@@ -928,7 +955,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       case 'restore':
         c.dispatch({'cmd': 'restore_from_trash', 'id': doc.id});
       case 'delete':
-        c.dispatch({'cmd': 'delete_forever', 'id': doc.id});
+        _confirmDestructiveAction(
+          context,
+          c.tokens,
+          title: 'Delete forever?',
+          message: '"${doc.title}" will be permanently deleted and cannot be restored.',
+          confirmLabel: 'Delete Forever',
+          onConfirm: () => c.dispatch({'cmd': 'delete_forever', 'id': doc.id}),
+        );
     }
   }
 

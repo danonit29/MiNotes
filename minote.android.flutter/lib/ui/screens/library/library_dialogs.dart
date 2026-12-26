@@ -19,11 +19,14 @@ void _showLibraryMoveDialog(
         'Move ${ids.length} item${ids.length > 1 ? "s" : ""} to Folder',
         style: TextStyle(color: t.textPrimary, fontSize: 16, fontWeight: FontWeight.w600),
       ),
-      content: SizedBox(
-        width: 300,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+      content: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: (MediaQuery.sizeOf(ctx).width * 0.88).clamp(240.0, 320.0),
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
             ListTile(
               leading: Icon(Icons.folder_off_outlined, color: t.textSecondary, size: 20),
               title: Text('Unfiled (Root)', style: TextStyle(color: t.textPrimary, fontSize: 14)),
@@ -47,12 +50,58 @@ void _showLibraryMoveDialog(
                 },
               ),
           ],
+          ),
         ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(),
           child: Text('Cancel', style: TextStyle(color: t.textSecondary)),
+        ),
+      ],
+    ),
+  );
+}
+
+void _confirmDestructiveAction(
+  BuildContext context,
+  MiNoteTokens t, {
+  required String title,
+  required String message,
+  required String confirmLabel,
+  required VoidCallback onConfirm,
+}) {
+  showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: t.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: t.border),
+      ),
+      title: Text(
+        title,
+        style: TextStyle(color: t.textPrimary, fontSize: 16.5, fontWeight: FontWeight.w700),
+      ),
+      content: Text(
+        message,
+        style: TextStyle(color: t.textSecondary, fontSize: 13.5),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text('Cancel', style: TextStyle(color: t.textSecondary)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: t.accent,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () {
+            Navigator.of(ctx).pop();
+            onConfirm();
+          },
+          child: Text(confirmLabel),
         ),
       ],
     ),
@@ -76,8 +125,10 @@ void _showLibraryNewFolderDialog(BuildContext context, MiNoteController c) {
           'New Folder',
           style: TextStyle(color: t.textPrimary, fontSize: 17, fontWeight: FontWeight.w700),
         ),
-        content: SizedBox(
-          width: 340,
+        content: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: (MediaQuery.sizeOf(ctx).width * 0.88).clamp(240.0, 340.0),
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,

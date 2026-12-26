@@ -47,6 +47,7 @@ class MiNoteController extends ChangeNotifier {
   bool _touchGestureActive = false;
   Timer? _touchSettleTimer;
   int _lastStylusEventAtMs = 0;
+  int _lastStylusHoverAtMs = 0;
   DateTime _suppressAutosaveUntil = DateTime.fromMillisecondsSinceEpoch(0);
   final Map<String, UndoHistoryController> _textDocUndoCtrls = {};
   double _boundX = 0.0;
@@ -114,7 +115,6 @@ class MiNoteController extends ChangeNotifier {
   bool shapeFillEnabled = false;
   double eraserRadiusPt = 13.0;
   bool straightHighlighter = true;
-  bool windowsInkAvailable = true;
 
   String get stabilizationLabel {
     if (smoothingStrength <= 0.08) return 'Off';
@@ -123,7 +123,6 @@ class MiNoteController extends ChangeNotifier {
     return 'High';
   }
 
-  bool wintabDetected = false;
   double livePenPressure = 0.0;
   double livePenTiltX = 0.0;
   double livePenTiltY = 0.0;
@@ -742,12 +741,9 @@ class MiNoteController extends ChangeNotifier {
     shapeFillEnabled = s['shape_fill_enabled'] as bool? ?? false;
     eraserRadiusPt = (s['eraser_radius_pt'] as num?)?.toDouble() ?? 13.0;
     straightHighlighter = s['straight_highlighter'] as bool? ?? true;
-    windowsInkAvailable = s['windows_ink_available'] as bool? ?? true;
-    wintabDetected = s['wintab_detected'] as bool? ?? false;
     livePenPressure = (s['live_pen_pressure'] as num?)?.toDouble() ?? 0.0;
     livePenTiltX = (s['live_pen_tilt_x'] as num?)?.toDouble() ?? 0.0;
     livePenTiltY = (s['live_pen_tilt_y'] as num?)?.toDouble() ?? 0.0;
-    livePenHover = s['live_pen_hover'] as bool? ?? false;
     final rawEdit = s['editing_text'];
     editingText = rawEdit is Map<String, dynamic> ? EditingTextModel.fromJson(rawEdit) : null;
     final rawLassoTx = s['selected_text_box'];
@@ -823,7 +819,6 @@ class MiNoteController extends ChangeNotifier {
     livePenPressure = (h['live_pen_pressure'] as num?)?.toDouble() ?? livePenPressure;
     livePenTiltX = (h['live_pen_tilt_x'] as num?)?.toDouble() ?? livePenTiltX;
     livePenTiltY = (h['live_pen_tilt_y'] as num?)?.toDouble() ?? livePenTiltY;
-    livePenHover = h['live_pen_hover'] as bool? ?? livePenHover;
     final rawEditRect = h['editing_text_rect'];
     if (editingText != null && rawEditRect is List && rawEditRect.length >= 5) {
       _latestHudEditRect = rawEditRect.map((e) => (e as num).toDouble()).toList();

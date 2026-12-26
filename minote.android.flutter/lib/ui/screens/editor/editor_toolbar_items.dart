@@ -35,7 +35,7 @@ class _PrimaryPenButtonState extends State<_PrimaryPenButton> {
     final hoverBg = t.isDark ? t.accent.withValues(alpha: 0.22) : t.accent.withValues(alpha: 0.14);
     final iconColor = isPen ? Colors.white : (_hovered ? t.accent : t.textPrimary);
     return Tooltip(
-      message: 'Pen & Highlighter (Click again to toggle sub-bar)',
+      message: 'Pen & Highlighter (Tap again to toggle sub-bar)',
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
@@ -85,7 +85,7 @@ class _ShapesToolButtonState extends State<_ShapesToolButton> {
     final hoverBg = t.isDark ? t.accent.withValues(alpha: 0.22) : t.accent.withValues(alpha: 0.14);
     final fg = widget.active ? Colors.white : (_hovered ? t.accent : t.textPrimary);
     return Tooltip(
-      message: 'Shapes & Connectors (Click again to toggle sub-bar)',
+      message: 'Shapes & Connectors (Tap again to toggle sub-bar)',
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
