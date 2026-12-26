@@ -41,8 +41,12 @@ class MiNoteController extends ChangeNotifier {
   double _pendingPanDx = 0.0;
   double _pendingPanDy = 0.0;
   int _pendingZoomSteps = 0;
+  double _pendingZoomFactor = 1.0;
   Offset _pendingScrollPos = Offset.zero;
   bool _hasPendingPan = false;
+  bool _touchGestureActive = false;
+  Timer? _touchSettleTimer;
+  int _lastStylusEventAtMs = 0;
   DateTime _suppressAutosaveUntil = DateTime.fromMillisecondsSinceEpoch(0);
   final Map<String, UndoHistoryController> _textDocUndoCtrls = {};
   double _boundX = 0.0;
@@ -873,6 +877,7 @@ class MiNoteController extends ChangeNotifier {
     _vsyncTicker?.dispose();
     _autosaveTimer?.cancel();
     _resizeDebounceTimer?.cancel();
+    _touchSettleTimer?.cancel();
     _textDocSyncTimer?.cancel();
     _thumbDelayTimer?.cancel();
     _thumbSingleTimer?.cancel();

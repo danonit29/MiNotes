@@ -351,6 +351,16 @@ class MiNoteFfi {
     return _scroll(_handle, dx, dy, ctrl ? 1 : 0, x, y) != 0;
   }
 
+  /// Continuous pinch-zoom anchored directly at screen focal point `(x, y)`.
+  bool zoomAt({
+    required double factor,
+    required double x,
+    required double y,
+  }) {
+    if (_handle == nullptr) return false;
+    return _scroll(_handle, 0.0, factor.clamp(0.5, 2.0), 2, x, y) != 0;
+  }
+
   bool resizeCanvas(double w, double h) {
     if (_handle == nullptr) return false;
     return _resize(_handle, w, h) != 0;

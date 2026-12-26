@@ -227,7 +227,14 @@ pub unsafe extern "C" fn minote_scroll(
     let Some(s) = engine.sessions.get_mut(&doc_id) else {
         return 0;
     };
-    if ctrl != 0 {
+    if ctrl == 2 {
+        let factor = dy.clamp(0.5, 2.0);
+        let target = s.viewport.zoom * factor;
+        s.viewport
+            .zoom_at_screen_point(&s.doc.pages, target, ScreenPoint { x, y });
+        engine.last_zoom_at = Some(std::time::Instant::now());
+        engine.active_zoom_gen = engine.pdf_pool.bump_zoom_generation();
+    } else if ctrl != 0 {
         let factor = if dy < 0.0 { 1.12 } else { 0.89 };
         let target = s.viewport.zoom * factor;
         s.viewport

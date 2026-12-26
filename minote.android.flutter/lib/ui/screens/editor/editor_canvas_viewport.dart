@@ -99,14 +99,19 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
 
   void _handleTouchDown(PointerDownEvent e) {
     final c = widget.controller;
+    if (c.isTouchBlockedByPalmRejection) {
+      return;
+    }
     _touchPointers[e.pointer] = e.localPosition;
     if (_touchPointers.length >= 2) {
-      // Second finger cancels any active stroke and starts pinch-zoom + pan.
+      // Second finger cancels any active stroke and starts smooth continuous pinch-zoom + pan.
       c.cancelActiveStrokeForGesture();
+      c.beginTouchGesture();
       _seedPinchMetrics();
       return;
     }
     if (!c.fingerDrawEnabled || c.readOnly) {
+      c.beginTouchGesture();
       _panPointerId = e.pointer;
       _lastPanPos = e.localPosition;
       return;
@@ -117,6 +122,12 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
   void _handleTouchMove(PointerMoveEvent e) {
     final c = widget.controller;
     if (!_touchPointers.containsKey(e.pointer)) return;
+    if (c.isTouchBlockedByPalmRejection && !_pinchActive) {
+      _touchPointers.remove(e.pointer);
+      _resetTouchGesture();
+      c.endTouchGesture();
+      return;
+    }
     _touchPointers[e.pointer] = e.localPosition;
 
     if (_touchPointers.length >= 2) {
@@ -132,10 +143,8 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
           c.handleScroll(dx, dy, false, mid);
         }
         final ratio = dist / prevDist;
-        if ((ratio - 1.0).abs() > 0.015) {
-          // Positive zoom delta matches zoom-in convention (negative scroll dy when ctrl held).
-          final zoomDelta = -math.log(ratio) * 280.0;
-          c.handleScroll(0.0, zoomDelta, true, mid);
+        if ((ratio - 1.0).abs() > 0.004) {
+          c.handlePinchZoom(ratio, mid);
         }
       }
       _lastPinchMid = mid;
@@ -163,15 +172,18 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
   void _handleTouchUpOrCancel(PointerEvent e) {
     final c = widget.controller;
     final wasPinch = _pinchActive;
-    _touchPointers.remove(e.pointer);
+    final hadTouch = _touchPointers.remove(e.pointer) != null;
     if (_touchPointers.isEmpty) {
       _resetTouchGesture();
+      if (hadTouch && (wasPinch || !c.fingerDrawEnabled || c.readOnly)) {
+        c.endTouchGesture();
+      }
     } else if (_touchPointers.length == 1 && !wasPinch && !c.fingerDrawEnabled) {
       final entry = _touchPointers.entries.first;
       _panPointerId = entry.key;
       _lastPanPos = entry.value;
     }
-    if (!wasPinch && c.fingerDrawEnabled && !c.readOnly) {
+    if (hadTouch && !wasPinch && c.fingerDrawEnabled && !c.readOnly) {
       c.handlePointer(2, e);
     }
   }

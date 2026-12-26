@@ -168,6 +168,9 @@ extension MiNotePenHandlers on MiNoteController {
     final tiltY = math.sin(event.tilt) * math.sin(event.orientation);
     final isPen = event.kind == PointerDeviceKind.stylus ||
         event.kind == PointerDeviceKind.invertedStylus;
+    if (isPen) {
+      _lastStylusEventAtMs = DateTime.now().millisecondsSinceEpoch;
+    }
     final ptrKind = isPen ? 1 : (event.kind == PointerDeviceKind.touch ? 2 : 0);
     final barrel = (event.buttons & kSecondaryStylusButton) != 0;
     final eraser = event.kind == PointerDeviceKind.invertedStylus ||
@@ -355,6 +358,13 @@ extension MiNotePenHandlers on MiNoteController {
     }
   }
 
+  bool get isTouchBlockedByPalmRejection {
+    if (!palmRejection) return false;
+    if (livePenHover) return true;
+    final elapsed = DateTime.now().millisecondsSinceEpoch - _lastStylusEventAtMs;
+    return _lastStylusEventAtMs > 0 && elapsed >= 0 && elapsed < 450;
+  }
+
   void handleScroll(double dx, double dy, bool ctrl, Offset pos) {
     if (_disposed || !inEditor || activeIsTextDoc) return;
     _pendingScrollPos = pos;
@@ -368,6 +378,29 @@ extension MiNotePenHandlers on MiNoteController {
       _hasPendingPan = true;
     }
     _syncVsyncTicker();
+  }
+
+  void handlePinchZoom(double ratio, Offset focal) {
+    if (_disposed || !inEditor || activeIsTextDoc) return;
+    if ((ratio - 1.0).abs() <= 0.002) return;
+    _pendingScrollPos = focal;
+    _pendingZoomFactor = (_pendingZoomFactor * ratio).clamp(0.5, 2.0);
+    _syncVsyncTicker();
+  }
+
+  void beginTouchGesture() {
+    _touchSettleTimer?.cancel();
+    _touchGestureActive = true;
+  }
+
+  void endTouchGesture() {
+    _touchSettleTimer?.cancel();
+    _touchSettleTimer = Timer(const Duration(milliseconds: 70), () {
+      if (_disposed) return;
+      _touchGestureActive = false;
+      _pollAsyncRenderedFrame();
+      _syncVsyncTicker();
+    });
   }
 
   bool _isInkTool(String t) =>

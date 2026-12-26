@@ -43,27 +43,22 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
-                child: AnimatedContainer(
-                  duration: miMotionDuration(ctx, 160),
-                  curve: Curves.easeOutCubic,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: widget.selected
-                          ? t.accent
-                          : (hovered ? t.accent.withValues(alpha: 0.72) : t.border),
-                      width: widget.selected ? 2.2 : (hovered ? 1.5 : 1),
-                    ),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x18000000),
-                        blurRadius: 10,
-                        offset: Offset(0, 4),
+                child: RepaintBoundary(
+                  child: AnimatedContainer(
+                    duration: miMotionDuration(ctx, 140),
+                    curve: Curves.easeOutCubic,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: widget.selected
+                            ? t.accent
+                            : (hovered ? t.accent.withValues(alpha: 0.72) : t.border),
+                        width: widget.selected ? 2.2 : (hovered ? 1.5 : 1),
                       ),
-                    ],
+                    ),
+                    clipBehavior: Clip.hardEdge,
+                    child: _buildCoverStack(t, d, hovered),
                   ),
-                  clipBehavior: Clip.antiAlias,
-                  child: _buildCoverStack(t, d, hovered),
                 ),
               ),
               const SizedBox(height: 8),

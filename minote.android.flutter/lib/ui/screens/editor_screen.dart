@@ -278,50 +278,61 @@ class _EditorScreenState extends State<EditorScreen> {
                             ),
                           ),
 
-                        // Collapsible Left Drawer (Synchronized theme color; animated width only)
-                        if (!c.focusMode && !c.activeIsTextDoc)
-                          AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            width: c.editorDrawerOpen ? 172 : 0,
-                            decoration: const BoxDecoration(),
-                            clipBehavior: Clip.hardEdge,
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: t.sidebar,
-                                border: c.editorDrawerOpen
-                                    ? Border(right: BorderSide(color: t.border))
-                                    : null,
-                              ),
-                              child: c.editorDrawerOpen
-                                  ? _EditorLeftDrawer(
-                                      controller: c,
-                                      tokens: t,
-                                      searchCtrl: _pdfSearchCtrl,
-                                    )
-                                  : const SizedBox.shrink(),
-                            ),
-                          ),
-
                         // Center Document Canvas or Text Document Editor
                         Expanded(
-                          child: c.activeIsTextDoc
-                              ? _EditorTextDocumentView(
-                                  controller: c,
-                                  tokens: t,
-                                  textDocCtrl: _textDocCtrl,
-                                )
-                              : _EditorCanvasViewport(
-                                  controller: c,
-                                  tokens: t,
-                                  canvasViewportKey: _canvasViewportKey,
-                                  onMeasure: _handleCanvasMeasure,
-                                  onDismissFlyouts: _closeToolbarFlyouts,
-                                  onCheckDoubleTap: _checkCanvasDoubleTap,
-                                ),
+                          child: RepaintBoundary(
+                            child: c.activeIsTextDoc
+                                ? _EditorTextDocumentView(
+                                    controller: c,
+                                    tokens: t,
+                                    textDocCtrl: _textDocCtrl,
+                                  )
+                                : _EditorCanvasViewport(
+                                    controller: c,
+                                    tokens: t,
+                                    canvasViewportKey: _canvasViewportKey,
+                                    onMeasure: _handleCanvasMeasure,
+                                    onDismissFlyouts: _closeToolbarFlyouts,
+                                    onCheckDoubleTap: _checkCanvasDoubleTap,
+                                  ),
+                          ),
                         ),
                       ],
                     ),
+
+                    // Overlay Left Drawer (slides with GPU transform: 0 canvas resize / 0 Rust re-render!)
+                    if (!c.focusMode && !c.activeIsTextDoc)
+                      Positioned(
+                        left: 44,
+                        top: 0,
+                        bottom: 0,
+                        width: 172,
+                        child: ClipRect(
+                          child: IgnorePointer(
+                            ignoring: !c.editorDrawerOpen,
+                            child: RepaintBoundary(
+                              child: AnimatedSlide(
+                                duration: const Duration(milliseconds: 190),
+                                curve: Curves.easeOutCubic,
+                                offset: c.editorDrawerOpen
+                                    ? Offset.zero
+                                    : const Offset(-1.05, 0),
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: t.sidebar,
+                                    border: Border(right: BorderSide(color: t.border)),
+                                  ),
+                                  child: _EditorLeftDrawer(
+                                    controller: c,
+                                    tokens: t,
+                                    searchCtrl: _pdfSearchCtrl,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
 
                     // Floating Tool Popovers & Contextual Floating Sub-bars
                     if (_showMoreTools && !c.readOnly)

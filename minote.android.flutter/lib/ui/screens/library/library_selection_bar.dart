@@ -18,58 +18,51 @@ class _LiquidGlassSelectionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = tokens;
-    return ClipRRect(
+    return Material(
+      color: Colors.transparent,
+      elevation: 6,
+      shadowColor: Colors.black.withValues(alpha: t.isDark ? 0.42 : 0.16),
       borderRadius: BorderRadius.circular(20),
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: t.isDark
+              ? const Color(0xF0242429)
+              : const Color(0xF5FFFFFF),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
             color: t.isDark
-                ? const Color(0xCC242429)
-                : const Color(0xDCFFFFFF),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: t.isDark
-                  ? Colors.white.withValues(alpha: 0.14)
-                  : Colors.black.withValues(alpha: 0.08),
+                ? Colors.white.withValues(alpha: 0.14)
+                : Colors.black.withValues(alpha: 0.08),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _LiquidBarButton(
+              icon: Icons.drive_file_move_outlined,
+              label: 'Move',
+              color: t.textPrimary,
+              hoverBg: t.hover,
+              onTap: onMove,
             ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: t.isDark ? 0.42 : 0.16),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _LiquidBarButton(
-                icon: Icons.drive_file_move_outlined,
-                label: 'Move',
-                color: t.textPrimary,
-                hoverBg: t.hover,
-                onTap: onMove,
-              ),
-              const SizedBox(width: 6),
-              _LiquidBarButton(
-                icon: Icons.copy_all_rounded,
-                label: 'Duplicate',
-                color: t.textPrimary,
-                hoverBg: t.hover,
-                onTap: onDuplicate,
-              ),
-              const SizedBox(width: 6),
-              _LiquidBarButton(
-                icon: Icons.delete_outline_rounded,
-                label: isTrash ? 'Delete Forever' : 'Delete',
-                color: t.accent,
-                hoverBg: t.accent.withValues(alpha: 0.12),
-                onTap: onDelete,
-              ),
-            ],
-          ),
+            const SizedBox(width: 6),
+            _LiquidBarButton(
+              icon: Icons.copy_all_rounded,
+              label: 'Duplicate',
+              color: t.textPrimary,
+              hoverBg: t.hover,
+              onTap: onDuplicate,
+            ),
+            const SizedBox(width: 6),
+            _LiquidBarButton(
+              icon: Icons.delete_outline_rounded,
+              label: isTrash ? 'Delete Forever' : 'Delete',
+              color: t.accent,
+              hoverBg: t.accent.withValues(alpha: 0.12),
+              onTap: onDelete,
+            ),
+          ],
         ),
       ),
     );

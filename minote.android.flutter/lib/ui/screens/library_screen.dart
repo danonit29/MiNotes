@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -34,9 +33,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _showNewMenu = false;
   bool _selectMode = false;
   bool _showTreeFiles = false;
-  double _sidebarWidth = 248.0;
-  double _dragSidebarRawWidth = 248.0;
-  bool _draggingSidebar = false;
+  final double _sidebarWidth = 248.0;
   final Set<String> _selectedDocIds = <String>{};
 
   @override
@@ -65,9 +62,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           children: [
             // ==================== LEFT NAVIGATION SIDEBAR ====================
             AnimatedContainer(
-              duration: _draggingSidebar
-                  ? Duration.zero
-                  : const Duration(milliseconds: 220),
+              duration: const Duration(milliseconds: 200),
               curve: Curves.easeOutCubic,
               width: sidebarWidth,
               decoration: BoxDecoration(
@@ -259,46 +254,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
             ),
 
-            // Draggable Sidebar Resizer (snap-collapse when dragged past min width)
-            MouseRegion(
-              cursor: SystemMouseCursors.resizeColumn,
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onHorizontalDragStart: (_) {
-                  setState(() {
-                    _draggingSidebar = true;
-                    _dragSidebarRawWidth =
-                        c.sidebarCollapsed ? 68.0 : _sidebarWidth;
-                  });
-                },
-                onHorizontalDragUpdate: (details) {
-                  _dragSidebarRawWidth =
-                      (_dragSidebarRawWidth + details.delta.dx).clamp(40.0, 380.0);
-                  if (!effectiveCollapsed) {
-                    if (_dragSidebarRawWidth <= 140.0) {
-                      c.setSidebarCollapsed(true);
-                      _dragSidebarRawWidth = 68.0;
-                    } else {
-                      setState(() {
-                        _sidebarWidth = _dragSidebarRawWidth.clamp(180.0, 360.0);
-                      });
-                    }
-                  } else if (_dragSidebarRawWidth >= 130.0) {
-                    c.setSidebarCollapsed(false);
-                    setState(() {
-                      _sidebarWidth = 180.0;
-                      _dragSidebarRawWidth = 180.0;
-                    });
-                  }
-                },
-                onHorizontalDragEnd: (_) =>
-                    setState(() => _draggingSidebar = false),
-                onHorizontalDragCancel: () =>
-                    setState(() => _draggingSidebar = false),
-                child: const SizedBox(width: 6, height: double.infinity),
-              ),
-            ),
-
             // ==================== RIGHT CONTENT AREA ====================
             Expanded(
               child: Stack(
@@ -397,23 +352,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                         c.dispatch({'cmd': 'set_library_search', 'query': ''});
                                       },
                                       child: Icon(Icons.close_rounded, size: 17, color: t.textSecondary),
-                                    )
-                                  else
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: t.appBg,
-                                        borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(color: t.border),
-                                      ),
-                                      child: Text(
-                                        'Ctrl+K',
-                                        style: TextStyle(
-                                          color: t.textSecondary,
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
                                     ),
                                 ],
                               ),

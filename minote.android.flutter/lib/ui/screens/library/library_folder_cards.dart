@@ -47,26 +47,20 @@ class _FolderGridCardState extends State<_FolderGridCard> {
         scale: hovered ? 1.015 : 1.0,
         duration: miMotionDuration(ctx, 180),
         curve: Curves.easeOutCubic,
-        child: AnimatedContainer(
-          duration: miMotionDuration(ctx, 160),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: t.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: hovered ? f.color.withValues(alpha: 0.78) : t.border,
-              width: hovered ? 1.4 : 1,
-            ),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x14000000),
-                blurRadius: 10,
-                offset: Offset(0, 3),
+        child: RepaintBoundary(
+          child: AnimatedContainer(
+            duration: miMotionDuration(ctx, 140),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: t.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: hovered ? f.color.withValues(alpha: 0.78) : t.border,
+                width: hovered ? 1.4 : 1,
               ),
-            ],
-          ),
-          child: Row(
+            ),
+            child: Row(
             children: [
               _HorizontalFolderPreview(
                 base: f.color,
@@ -224,6 +218,7 @@ class _FolderGridCardState extends State<_FolderGridCard> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );

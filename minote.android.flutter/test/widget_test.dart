@@ -13,15 +13,16 @@ void main() {
     expect(light.accent, const Color(0xFFC92332));
   });
 
-  testWidgets('WindowControlsBar renders empty on Android', (tester) async {
+  testWidgets('MiNoteBrandMark renders cleanly', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: WindowControlsBar(tokens: MiNoteTokens.of(true)),
+          body: Center(
+            child: MiNoteBrandMark(size: 32, tokens: MiNoteTokens.of(true)),
+          ),
         ),
       ),
     );
-    expect(find.byType(IconButton), findsNothing);
-    expect(find.byIcon(Icons.close_rounded), findsNothing);
+    expect(find.byType(MiNoteBrandMark), findsOneWidget);
   });
 }

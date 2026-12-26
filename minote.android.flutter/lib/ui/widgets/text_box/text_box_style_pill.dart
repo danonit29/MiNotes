@@ -282,7 +282,7 @@ class _TextBoxFloatingPill extends StatelessWidget {
           ],
           // 10. Duplicate, Delete, More
           _BarIconBtn(
-            tooltip: 'Duplicate Text Box (Ctrl+C / Ctrl+V)',
+            tooltip: 'Duplicate Text Box',
             active: false,
             tokens: t,
             fg: pillFg,
@@ -315,7 +315,7 @@ class _TextBoxFloatingPill extends StatelessWidget {
               PopupMenuItem(
                 value: 'copy_box',
                 child: Text(
-                  'Copy Whole Box (Ctrl+C)',
+                  'Copy Whole Box',
                   style: TextStyle(color: pillFg, fontSize: 13),
                 ),
               ),

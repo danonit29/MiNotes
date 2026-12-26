@@ -17,6 +17,7 @@ extension MiNoteRenderSync on MiNoteController {
             _rendering ||
             _hasPendingPan ||
             _pendingZoomSteps != 0 ||
+            (_pendingZoomFactor - 1.0).abs() > 0.002 ||
             DateTime.now().isBefore(_pdfWatchUntil));
     if (hasWork) {
       if (!ticker.isActive) {
@@ -28,16 +29,19 @@ extension MiNoteRenderSync on MiNoteController {
   }
 
   void _flushPendingScroll() {
-    if (!_hasPendingPan && _pendingZoomSteps == 0) return;
+    final hasContinuousZoom = (_pendingZoomFactor - 1.0).abs() > 0.002;
+    if (!_hasPendingPan && _pendingZoomSteps == 0 && !hasContinuousZoom) return;
     final doPan = _hasPendingPan;
     final panDx = _pendingPanDx;
     final panDy = _pendingPanDy;
     final zoomSteps = _pendingZoomSteps;
+    final zoomFactor = _pendingZoomFactor;
     final pos = _pendingScrollPos;
     _hasPendingPan = false;
     _pendingPanDx = 0.0;
     _pendingPanDy = 0.0;
     _pendingZoomSteps = 0;
+    _pendingZoomFactor = 1.0;
     if (_disposed || !inEditor || activeIsTextDoc) return;
 
     var anyChanged = false;
@@ -46,7 +50,14 @@ extension MiNoteRenderSync on MiNoteController {
         anyChanged = true;
       }
     }
-    if (zoomSteps != 0) {
+    if (hasContinuousZoom) {
+      if (_ffi.zoomAt(factor: zoomFactor, x: pos.dx, y: pos.dy)) {
+        anyChanged = true;
+      }
+      _pendingZoomWatch ??= Stopwatch()..start();
+      _pendingZoomWatch!.reset();
+      _pendingZoomWatch!.start();
+    } else if (zoomSteps != 0) {
       final dy = zoomSteps > 0 ? -120.0 : 120.0;
       final steps = zoomSteps.abs().clamp(1, 8);
       for (var i = 0; i < steps; i++) {
@@ -63,7 +74,9 @@ extension MiNoteRenderSync on MiNoteController {
       _applyHud(_ffi.getHud());
       _updateGpuPreviewTransform();
       canvasNotifier.emit();
-      requestCanvasRender();
+      if (!_touchGestureActive) {
+        requestCanvasRender();
+      }
     }
   }
 
@@ -141,9 +154,9 @@ extension MiNoteRenderSync on MiNoteController {
       return;
     }
 
-    // Coalesce intermediate frames during 220ms drawer/window animations so slides stay 60-144 FPS
+    // Coalesce intermediate frames during 190-220ms focus/window transitions.
     _resizeDebounceTimer?.cancel();
-    _resizeDebounceTimer = Timer(const Duration(milliseconds: 36), () {
+    _resizeDebounceTimer = Timer(const Duration(milliseconds: 120), () {
       if (_disposed || !inEditor || activeIsTextDoc) return;
       if (_ffi.resizeCanvas(_lastCanvasW, _lastCanvasH)) {
         _applyHud(_ffi.getHud());
@@ -193,7 +206,7 @@ extension MiNoteRenderSync on MiNoteController {
   }
 
   void _pollAsyncRenderedFrame() {
-    if (_disposed || _rendering || liveStroke != null) return;
+    if (_disposed || _rendering || liveStroke != null || _touchGestureActive) return;
     final buf = _ffi.pollRenderedFrameZeroCopy();
     if (buf == null) return;
     _rendering = true;

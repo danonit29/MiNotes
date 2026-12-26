@@ -139,17 +139,6 @@ class _BrandSquigglePainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-class WindowControlsBar extends StatelessWidget {
-  final MiNoteTokens tokens;
-  const WindowControlsBar({super.key, required this.tokens});
-
-  @override
-  Widget build(BuildContext context) {
-    // Android uses native system navigation instead of desktop window chrome buttons.
-    return const SizedBox.shrink();
-  }
-}
-
 class ThemePillToggle extends StatelessWidget {
   final bool isDark;
   final MiNoteTokens tokens;
@@ -420,10 +409,7 @@ class MiNoteBrowserTabStrip extends StatelessWidget {
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: WindowControlsBar(tokens: t),
-          ),
+          const SizedBox(width: 8),
         ],
       ),
     );

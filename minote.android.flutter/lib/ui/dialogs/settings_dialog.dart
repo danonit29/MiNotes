@@ -51,7 +51,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Settings & XP-Pen Calibration',
+                          'Settings & Stylus',
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: t.textPrimary,
@@ -104,40 +104,31 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   ),
                   const SizedBox(height: 12),
                   _SettingRow(
-                    label: 'Pen Input Backend',
+                    label: 'Stylus Input Mode',
                     tokens: t,
-                    child: Wrap(
-                      spacing: 8,
-                      children: [
-                        for (final b in [
-                          ('auto', 'Auto'),
-                          ('windows_ink', 'Windows Ink'),
-                          ('wintab', 'WinTab'),
-                        ])
-                          ChoiceChip(
-                            label: Text(b.$2),
-                            selected: c.penBackend == b.$1,
-                            selectedColor: t.selection,
-                            backgroundColor: t.appBg,
-                            labelStyle: TextStyle(
-                              color: c.penBackend == b.$1
-                                  ? t.accent
-                                  : t.textPrimary,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 12,
-                            ),
-                            side: BorderSide(
-                              color: c.penBackend == b.$1 ? t.accent : t.border,
-                            ),
-                            onSelected: (_) => c.updatePenConfig(backend: b.$1),
-                          ),
-                      ],
+                    child: ChoiceChip(
+                      label: Text(
+                        c.fingerDrawEnabled ? 'Stylus + Finger' : 'Stylus Only',
+                      ),
+                      selected: c.fingerDrawEnabled,
+                      selectedColor: t.selection,
+                      backgroundColor: t.appBg,
+                      labelStyle: TextStyle(
+                        color: c.fingerDrawEnabled ? t.accent : t.textPrimary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                      side: BorderSide(
+                        color: c.fingerDrawEnabled ? t.accent : t.border,
+                      ),
+                      onSelected: (_) => c.toggleFingerDraw(),
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Hardware APIs: Windows Ink = ${c.windowsInkAvailable ? "Ready" : "Unavailable"}  |  '
-                    'WinTab Driver = ${c.wintabDetected ? "Detected (Wintab32.dll)" : "Not installed"}',
+                    c.fingerDrawEnabled
+                        ? 'Finger draws strokes; use 2 fingers to pan and pinch-zoom.'
+                        : 'Stylus draws with pressure & tilt; 1 finger pans, 2 fingers pinch-zoom.',
                     style: TextStyle(color: t.textSecondary, fontSize: 12),
                   ),
                   const SizedBox(height: 14),
@@ -425,7 +416,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   Row(
                     children: [
                       Text(
-                        'XP-Pen Live Pressure & Tilt Test Pad',
+                        'Stylus Live Pressure & Tilt Test Pad',
                         style: TextStyle(
                           color: t.textPrimary,
                           fontWeight: FontWeight.w600,
