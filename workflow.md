@@ -160,8 +160,12 @@ J:\MiNotes\
         │   │   │   ├── minote_ffi.dart         # Wrapper dart:ffi gọi 10 hàm C-ABI từ minote_ffi.dll
         │   │   │   └── win32_window.dart       # Win32WindowControls (startDrag, minimize, toggleMaximize, close)
         │   │   └── state/
-        │   │       ├── app_state.dart          # MiNoteController (tab, library, render polling, autosave)
+        │   │       ├── app_state.dart          # MiNoteController (shell, library, snapshot dispatch & lifecycle)
         │   │       ├── pen_state.dart          # LivePreviewStroke & điều phối sự kiện bút/chuột/zoom (part)
+        │   │       ├── render_sync_state.dart  # VSync ticker, GPU pan/zoom preview, resize & async frame polling (part)
+        │   │       ├── text_box_state.dart     # Inline text box, TextDocument debounce/undo & atomic frame swap (part)
+        │   │       ├── thumbnail_state.dart    # Thumbnail batch scheduler & decode/dispose pageThumbs (part)
+        │   │       ├── ux_metrics.dart         # Bộ đo KPI độ trễ tương tác P50/P95 (part)
         │   │       └── pdf_models.dart         # DTO models (FolderModel, DocCardModel, TabModel, PageMetaModel, OutlineModel, SearchHitModel)
         │   └── ui/
         │       ├── widgets/

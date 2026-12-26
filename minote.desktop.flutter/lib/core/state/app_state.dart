@@ -15,6 +15,9 @@ import '../theme/design_tokens.dart';
 
 part 'pdf_models.dart';
 part 'pen_state.dart';
+part 'render_sync_state.dart';
+part 'text_box_state.dart';
+part 'thumbnail_state.dart';
 part 'ux_metrics.dart';
 
 class MiNoteController extends ChangeNotifier {
@@ -49,6 +52,7 @@ class MiNoteController extends ChangeNotifier {
   double _boundH = 0.0;
   double _lastCanvasW = 0.0;
   double _lastCanvasH = 0.0;
+  double _lastDpiScale = 1.0;
 
   // Granular rebuild channels to avoid rebuilding MaterialApp at 60-144 FPS
   final UiChannel shellNotifier = UiChannel();
@@ -115,6 +119,7 @@ class MiNoteController extends ChangeNotifier {
     if (smoothingStrength <= 0.72) return 'Medium';
     return 'High';
   }
+
   bool wintabDetected = false;
   double livePenPressure = 0.0;
   double livePenTiltX = 0.0;
@@ -189,115 +194,7 @@ class MiNoteController extends ChangeNotifier {
     });
   }
 
-  void _armPdfWatch([Duration duration = const Duration(milliseconds: 1600)]) {
-    final target = DateTime.now().add(duration);
-    if (target.isAfter(_pdfWatchUntil)) {
-      _pdfWatchUntil = target;
-    }
-    _syncVsyncTicker();
-  }
-
-  void _syncVsyncTicker() {
-    final ticker = _vsyncTicker;
-    if (ticker == null || _disposed) return;
-    final hasWork = _windowFocused &&
-        (_activeAsyncRenderGen > 0 ||
-            _rendering ||
-            _hasPendingPan ||
-            _pendingZoomSteps != 0 ||
-            DateTime.now().isBefore(_pdfWatchUntil));
-    if (hasWork) {
-      if (!ticker.isActive) {
-        ticker.start();
-      }
-    } else if (ticker.isActive) {
-      ticker.stop();
-    }
-  }
-
-  void _flushPendingScroll() {
-    if (!_hasPendingPan && _pendingZoomSteps == 0) return;
-    final doPan = _hasPendingPan;
-    final panDx = _pendingPanDx;
-    final panDy = _pendingPanDy;
-    final zoomSteps = _pendingZoomSteps;
-    final pos = _pendingScrollPos;
-    _hasPendingPan = false;
-    _pendingPanDx = 0.0;
-    _pendingPanDy = 0.0;
-    _pendingZoomSteps = 0;
-    if (_disposed || !inEditor || activeIsTextDoc) return;
-
-    var anyChanged = false;
-    if (doPan && (panDx != 0.0 || panDy != 0.0)) {
-      if (_ffi.scroll(dx: panDx, dy: panDy, ctrl: false, x: pos.dx, y: pos.dy)) {
-        anyChanged = true;
-      }
-    }
-    if (zoomSteps != 0) {
-      final dy = zoomSteps > 0 ? -120.0 : 120.0;
-      final steps = zoomSteps.abs().clamp(1, 8);
-      for (var i = 0; i < steps; i++) {
-        if (_ffi.scroll(dx: 0.0, dy: dy, ctrl: true, x: pos.dx, y: pos.dy)) {
-          anyChanged = true;
-        }
-      }
-      _pendingZoomWatch ??= Stopwatch()..start();
-      _pendingZoomWatch!.reset();
-      _pendingZoomWatch!.start();
-    }
-    if (anyChanged) {
-      _armPdfWatch();
-      _applyHud(_ffi.getHud());
-      _updateGpuPreviewTransform();
-      canvasNotifier.emit();
-      requestCanvasRender();
-    }
-  }
-
-  void _updateGpuPreviewTransform() {
-    final anchor = _snapAnchor;
-    if (canvasImage == null || anchor == null || !inEditor || activeIsTextDoc || anchor.scale <= 1e-4) {
-      gpuPreviewDx = 0.0;
-      gpuPreviewDy = 0.0;
-      gpuPreviewScale = 1.0;
-      return;
-    }
-    final nowXform = _ffi.getPageScreenXform(anchor.pageIndex);
-    if (nowXform == null) {
-      gpuPreviewDx = 0.0;
-      gpuPreviewDy = 0.0;
-      gpuPreviewScale = 1.0;
-      return;
-    }
-    final ratio = nowXform.scale / anchor.scale;
-    gpuPreviewScale = ratio;
-    gpuPreviewDx = nowXform.originX - anchor.originX * ratio;
-    gpuPreviewDy = nowXform.originY - anchor.originY * ratio;
-  }
-
-  void _onVsyncTick(Duration _) {
-    if (_disposed || !_windowFocused) {
-      _syncVsyncTicker();
-      return;
-    }
-    _flushPendingScroll();
-    if (activeDocId != null && !activeIsTextDoc && liveStroke == null) {
-      if (_ffi.pollPdf()) {
-        _armPdfWatch();
-        requestCanvasRender();
-        if (inEditor) {
-          _scheduleThumbnails(immediate: false);
-        }
-      }
-      _pollAsyncRenderedFrame();
-    } else if (activeDocId == null && _ffi.pollPdf()) {
-      _armPdfWatch(const Duration(seconds: 3));
-      _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
-      libraryNotifier.emit();
-    }
-    _syncVsyncTicker();
-  }
+  void _notifyChange() => notifyListeners();
 
   void handleAppLifecycleState(AppLifecycleState state) {
     if (_disposed) return;
@@ -401,29 +298,6 @@ class MiNoteController extends ChangeNotifier {
     }
   }
 
-  void updateTextDocBody(String body) {
-    final sw = Stopwatch()..start();
-    textDocBody = body;
-    _pendingTextDocId = activeDocId;
-    _pendingTextDocBody = body;
-    _textDocSyncTimer?.cancel();
-    _textDocSyncTimer = Timer(const Duration(milliseconds: 200), flushPendingTextDocBody);
-    metrics.recordImeK2p(sw.elapsedMicroseconds / 1000.0);
-  }
-
-  void flushPendingTextDocBody() {
-    _textDocSyncTimer?.cancel();
-    _textDocSyncTimer = null;
-    final body = _pendingTextDocBody;
-    final docId = _pendingTextDocId;
-    _pendingTextDocBody = null;
-    _pendingTextDocId = null;
-    if (_disposed || body == null || docId == null) return;
-    if (activeDocId == docId) {
-      _ffi.dispatch({'cmd': 'update_text_doc_body', 'body': body});
-    }
-  }
-
   void dispatch(
     Map<String, dynamic> cmd, {
     bool refreshCanvas = true,
@@ -442,7 +316,7 @@ class MiNoteController extends ChangeNotifier {
       if (editingText != null &&
           cmdName != null &&
           _commitTextBeforeCommands.contains(cmdName)) {
-        _ffi.dispatch(_textPayload('commit_text_object', editingText!));
+        _ffi.dispatch(_buildTextObjectPayload('commit_text_object', editingText!));
         editingText = null;
         textEditorNotifier.emit();
       }
@@ -579,12 +453,12 @@ class MiNoteController extends ChangeNotifier {
     drawAndHoldMs = ((s['draw_and_hold_ms'] as num?)?.toInt() ?? 500).clamp(500, 1000);
     autoFixShapesOnLift = s['auto_fix_shapes_on_lift'] as bool? ?? false;
     barrelAction = s['barrel_action'] as String? ?? 'eraser';
-      activeShapeKind = s['active_shape_kind'] as String? ?? 'rectangle';
-      activeShapeStyle = s['active_shape_style'] as String? ?? 'solid';
-      shapeFillEnabled = s['shape_fill_enabled'] as bool? ?? false;
-      eraserRadiusPt = (s['eraser_radius_pt'] as num?)?.toDouble() ?? 13.0;
-      straightHighlighter = s['straight_highlighter'] as bool? ?? true;
-      windowsInkAvailable = s['windows_ink_available'] as bool? ?? true;
+    activeShapeKind = s['active_shape_kind'] as String? ?? 'rectangle';
+    activeShapeStyle = s['active_shape_style'] as String? ?? 'solid';
+    shapeFillEnabled = s['shape_fill_enabled'] as bool? ?? false;
+    eraserRadiusPt = (s['eraser_radius_pt'] as num?)?.toDouble() ?? 13.0;
+    straightHighlighter = s['straight_highlighter'] as bool? ?? true;
+    windowsInkAvailable = s['windows_ink_available'] as bool? ?? true;
     wintabDetected = s['wintab_detected'] as bool? ?? false;
     livePenPressure = (s['live_pen_pressure'] as num?)?.toDouble() ?? 0.0;
     livePenTiltX = (s['live_pen_tilt_x'] as num?)?.toDouble() ?? 0.0;
@@ -681,15 +555,6 @@ class MiNoteController extends ChangeNotifier {
       hudNotifier.emit();
     }
   }
-
-  void _onTextUndoChanged() {
-    if (!_disposed) hudNotifier.emit();
-  }
-
-  UndoHistoryController get textDocUndoController => _textDocUndoCtrls.putIfAbsent(
-        activeDocId ?? '__none__',
-        () => UndoHistoryController()..addListener(_onTextUndoChanged),
-      );
 
   bool get effectiveCanUndo =>
       activeIsTextDoc ? textDocUndoController.value.canUndo : canUndo;
@@ -815,437 +680,6 @@ class MiNoteController extends ChangeNotifier {
     if (subBarCollapsed == collapsed) return;
     subBarCollapsed = collapsed;
     hudNotifier.emit();
-  }
-
-  /// Synchronously renders the updated Rust canvas and swaps `canvasImage` + `editingText` on the
-  /// exact same frame so editing existing text boxes never ghosts or flickers.
-  void _dispatchWithAtomicFrameSwap(Map<String, dynamic> cmd, {bool refreshThumbs = false}) {
-    if (_disposed) return;
-    final snap = _ffi.dispatch(cmd);
-    _finishAtomicFrameSwap(snap, refreshThumbs: refreshThumbs);
-  }
-
-  void _finishAtomicFrameSwap(
-    Map<String, dynamic> snap, {
-    bool refreshThumbs = false,
-  }) {
-    if (_disposed) return;
-    if (!inEditor || activeIsTextDoc) {
-      _applySnapshot(snap);
-      notifyListeners();
-      return;
-    }
-    final buf = _ffi.renderFrame();
-    if (buf == null) {
-      _applySnapshot(snap);
-      requestCanvasRender();
-      hudNotifier.emit();
-      notifyListeners();
-      return;
-    }
-    ui.decodeImageFromPixels(
-      buf.rgba,
-      buf.width,
-      buf.height,
-      ui.PixelFormat.rgba8888,
-      (img) {
-        if (_disposed) {
-          img.dispose();
-          return;
-        }
-        final old = canvasImage;
-        canvasImage = img;
-        old?.dispose();
-        _applySnapshot(snap);
-        canvasNotifier.emit();
-        hudNotifier.emit();
-        if (refreshThumbs) {
-          _scheduleThumbnails(immediate: false);
-        }
-        notifyListeners();
-      },
-    );
-  }
-
-  void openTextAt(Offset localPos, {bool onlyExisting = false}) {
-    if (readOnly || !inEditor || activeIsTextDoc) return;
-    final sw = Stopwatch()..start();
-    final snap = _ffi.dispatch({
-      'cmd': 'open_text_at',
-      'x': localPos.dx,
-      'y': localPos.dy,
-      'only_existing': onlyExisting,
-    });
-    final rawEdit = snap['editing_text'];
-    if (rawEdit == null || (rawEdit is Map<String, dynamic> && (rawEdit['is_new'] as bool? ?? false))) {
-      _applySnapshot(snap);
-      hudNotifier.emit();
-      notifyListeners();
-      if (rawEdit != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!_disposed) metrics.recordTtfc(sw.elapsedMicroseconds / 1000.0);
-        });
-      }
-      return;
-    }
-    _finishAtomicFrameSwap(snap);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_disposed) metrics.recordTtfc(sw.elapsedMicroseconds / 1000.0);
-    });
-  }
-
-  void updateEditingTextLocal(
-    EditingTextModel next, {
-    bool syncBounds = false,
-    bool notify = true,
-  }) {
-    editingText = next;
-    if (notify) {
-      textEditorNotifier.emit();
-    }
-    if (syncBounds) {
-      _ffi.dispatch({
-        'cmd': 'set_editing_text_bounds',
-        'page_index': next.pageIndex,
-        'id': next.id,
-        'rect_pt': next.rectPt,
-      });
-    }
-  }
-
-  static List<int> _rgbaList(Color c) => [
-        (c.r * 255).round().clamp(0, 255),
-        (c.g * 255).round().clamp(0, 255),
-        (c.b * 255).round().clamp(0, 255),
-        (c.a * 255).round().clamp(0, 255),
-      ];
-
-  Map<String, dynamic> _textPayload(String cmd, EditingTextModel e) => {
-        'cmd': cmd,
-        'page_index': e.pageIndex,
-        'id': e.id,
-        'rect_pt': e.rectPt,
-        'text': e.text,
-        'color_rgba': _rgbaList(e.color),
-        'font_size_pt': e.fontSizePt,
-        'bold': e.bold,
-        'italic': e.italic,
-        'align': e.align,
-        'font_family': e.fontFamily,
-        'bg_color': e.bgColor == null ? null : _rgbaList(e.bgColor!),
-        'border_color': e.borderColor == null ? null : _rgbaList(e.borderColor!),
-        'bullet_list': e.bulletList,
-        'rotation_rad': e.rotationRad,
-        'spans': e.spans.map((s) => s.toJson()).toList(),
-      };
-
-  void commitEditingText() {
-    final e = editingText;
-    if (e == null) return;
-    _dispatchWithAtomicFrameSwap(_textPayload('commit_text_object', e), refreshThumbs: true);
-  }
-
-  void duplicateEditingText() {
-    final e = editingText;
-    if (e == null) return;
-    _dispatchWithAtomicFrameSwap(_textPayload('duplicate_text_object', e), refreshThumbs: true);
-  }
-
-  void deleteEditingText() {
-    final e = editingText;
-    if (e == null) return;
-    _dispatchWithAtomicFrameSwap(
-      {
-        'cmd': 'delete_text_object',
-        'page_index': e.pageIndex,
-        'id': e.id,
-      },
-      refreshThumbs: true,
-    );
-  }
-
-  void cancelEditingText() {
-    if (editingText == null) return;
-    _dispatchWithAtomicFrameSwap({'cmd': 'cancel_editing_text'});
-  }
-
-  Future<void> copyActiveTextBox() async {
-    final src = editingText ?? selectedLassoText;
-    if (src == null || src.text.trim().isEmpty) return;
-    copiedTextBox = src;
-    _pasteCascadeSteps = 0;
-    await Clipboard.setData(ClipboardData(text: src.text));
-    statusMessage = 'Copied text box';
-    hudNotifier.emit();
-  }
-
-  Future<void> pasteTextBox() async {
-    if (readOnly || !inEditor || activeIsTextDoc) return;
-    final clip = await Clipboard.getData(Clipboard.kTextPlain);
-    final clipText = clip?.text ?? '';
-    final cached = copiedTextBox;
-
-    if (editingText != null) {
-      _ffi.dispatch(_textPayload('commit_text_object', editingText!));
-    }
-
-    _pasteCascadeSteps = (_pasteCascadeSteps + 1) % 8;
-    final cascade = _pasteCascadeSteps * 18.0;
-    final cursor = hoverCursorPos;
-
-    if (cached != null && (clipText.isEmpty || clipText == cached.text)) {
-      final wPt = (cached.rectPt[2] - cached.rectPt[0]).abs().clamp(72.0, 900.0);
-      final hPt = (cached.rectPt[3] - cached.rectPt[1]).abs().clamp(28.0, 900.0);
-      _dispatchWithAtomicFrameSwap(
-        {
-          'cmd': 'paste_text_object',
-          'width_pt': wPt,
-          'height_pt': hPt,
-          'text': cached.text,
-          'color_rgba': _rgbaList(cached.color),
-          'font_size_pt': cached.fontSizePt,
-          'bold': cached.bold,
-          'italic': cached.italic,
-          'align': cached.align,
-          'font_family': cached.fontFamily,
-          'bg_color': cached.bgColor == null ? null : _rgbaList(cached.bgColor!),
-          'border_color': cached.borderColor == null ? null : _rgbaList(cached.borderColor!),
-          'bullet_list': cached.bulletList,
-          'rotation_rad': cached.rotationRad,
-          'spans': cached.spans.map((s) => s.toJson()).toList(),
-          'x': cursor != null ? cursor.dx : (cached.screenRect[0] + cascade),
-          'y': cursor != null ? cursor.dy : (cached.screenRect[1] + cascade),
-        },
-        refreshThumbs: true,
-      );
-      return;
-    }
-
-    if (clipText.trim().isNotEmpty) {
-      final col = kInkPalette[activeColorIndex.clamp(0, kInkPalette.length - 1)];
-      _dispatchWithAtomicFrameSwap(
-        {
-          'cmd': 'paste_text_object',
-          'width_pt': 260.0,
-          'height_pt': 44.0,
-          'text': clipText,
-          'color_rgba': _rgbaList(col),
-          'font_size_pt': 16.0,
-          'bold': false,
-          'italic': false,
-          'align': 'left',
-          'font_family': 'sans',
-          'bullet_list': false,
-          'rotation_rad': 0.0,
-          'spans': const [],
-          'x': cursor?.dx,
-          'y': cursor?.dy,
-        },
-        refreshThumbs: true,
-      );
-    }
-  }
-
-  double _lastDpiScale = 1.0;
-
-  void setDpiScale(double dpr) {
-    if (_disposed || !inEditor || activeIsTextDoc) return;
-    final clamped = dpr.clamp(1.0, 3.0);
-    if ((_lastDpiScale - clamped).abs() < 0.01) return;
-    _lastDpiScale = clamped;
-    _ffi.dispatch({'cmd': 'set_dpi_scale', 'dpi_scale': clamped});
-    requestCanvasRender();
-  }
-
-  void resizeCanvas(double w, double h) {
-    if (_disposed || !inEditor || activeIsTextDoc) return;
-    if ((_lastCanvasW - w).abs() < 0.5 && (_lastCanvasH - h).abs() < 0.5) return;
-
-    final firstMeasure = _lastCanvasW <= 0.0;
-    _lastCanvasW = w;
-    _lastCanvasH = h;
-
-    if (firstMeasure) {
-      if (_ffi.resizeCanvas(w, h)) {
-        _applyHud(_ffi.getHud());
-        requestCanvasRender();
-      }
-      return;
-    }
-
-    // Coalesce intermediate frames during 220ms drawer/window animations so slides stay 60-144 FPS
-    _resizeDebounceTimer?.cancel();
-    _resizeDebounceTimer = Timer(const Duration(milliseconds: 36), () {
-      if (_disposed || !inEditor || activeIsTextDoc) return;
-      if (_ffi.resizeCanvas(_lastCanvasW, _lastCanvasH)) {
-        _applyHud(_ffi.getHud());
-        requestCanvasRender();
-      }
-    });
-  }
-
-  void _scheduleOverlayEmit() {
-    overlayVersion++;
-    if (_overlayScheduled || _disposed) return;
-    _overlayScheduled = true;
-    SchedulerBinding.instance.scheduleFrameCallback((_) {
-      _overlayScheduled = false;
-      if (_disposed) return;
-      if (_overlayNeedsLivePoints && liveStroke != null) {
-        _overlayNeedsLivePoints = false;
-        liveStroke!.updateFromModeled(_ffi.getLiveStrokePoints());
-      } else {
-        _overlayNeedsLivePoints = false;
-      }
-      overlayNotifier.emit();
-    });
-  }
-
-  void requestCanvasRender() {
-    if (_disposed) return;
-    final gen = _ffi.requestRenderAsync();
-    if (gen > 0) {
-      _activeAsyncRenderGen = gen;
-      if (editingText != null && _latestHudEditRect != null) {
-        _pendingEditRects[gen] = _latestHudEditRect!;
-      }
-      if (pendingCommittedStrokes.isNotEmpty) {
-        for (final s in pendingCommittedStrokes) {
-          s.committedAtGen ??= gen;
-        }
-      }
-    }
-    _syncVsyncTicker();
-    _pollAsyncRenderedFrame();
-    SchedulerBinding.instance.scheduleFrameCallback((_) {
-      if (!_disposed) {
-        _pollAsyncRenderedFrame();
-      }
-    });
-  }
-
-  void _pollAsyncRenderedFrame() {
-    if (_disposed || _rendering || liveStroke != null) return;
-    final buf = _ffi.pollRenderedFrameZeroCopy();
-    if (buf == null) return;
-    _rendering = true;
-    ui.decodeImageFromPixels(
-      buf.rgba,
-      buf.width,
-      buf.height,
-      ui.PixelFormat.rgba8888,
-      (img) {
-        if (_disposed) {
-          img.dispose();
-          return;
-        }
-        final old = canvasImage;
-        canvasImage = img;
-        _snapAnchor = buf.anchor;
-        gpuPreviewOverscanX = buf.anchor?.overscanX ?? 0.0;
-        gpuPreviewOverscanY = buf.anchor?.overscanY ?? 0.0;
-        old?.dispose();
-        _rendering = false;
-        _updateGpuPreviewTransform();
-        final syncedEditRect = _pendingEditRects.remove(buf.generation);
-        _pendingEditRects.removeWhere((k, _) => k < buf.generation);
-        if (editingText != null && syncedEditRect != null) {
-          editingText = editingText!.copyWith(screenRect: syncedEditRect);
-          textEditorNotifier.emit();
-        }
-        if (buf.generation >= _activeAsyncRenderGen) {
-          _activeAsyncRenderGen = 0;
-        }
-        if (_pendingZoomWatch != null) {
-          metrics.recordZoomSettle(_pendingZoomWatch!.elapsedMicroseconds / 1000.0);
-          _pendingZoomWatch = null;
-        }
-        if (pendingCommittedStrokes.isNotEmpty) {
-          final before = pendingCommittedStrokes.length;
-          pendingCommittedStrokes.removeWhere((s) {
-            final done = s.committedAtGen != null && s.committedAtGen! <= buf.generation;
-            if (done) {
-              s.dispose();
-            }
-            return done;
-          });
-          if (pendingCommittedStrokes.length != before) {
-            overlayVersion++;
-            overlayNotifier.emit();
-          }
-        }
-        canvasNotifier.emit();
-        _pollAsyncRenderedFrame();
-        _syncVsyncTicker();
-      },
-    );
-  }
-
-  void _scheduleThumbnails({required bool immediate}) {
-    _thumbDelayTimer?.cancel();
-    final gen = ++_thumbJobGen;
-    if (immediate) {
-      unawaited(_runThumbBatch(gen));
-      return;
-    }
-    _thumbDelayTimer = Timer(const Duration(milliseconds: 240), () {
-      if (!_disposed && gen == _thumbJobGen && inEditor && !activeIsTextDoc) {
-        unawaited(_runThumbBatch(gen));
-      }
-    });
-  }
-
-  Future<void> _runThumbBatch(int gen) async {
-    if (_thumbsDocId != activeDocId) {
-      for (final img in pageThumbs.values) {
-        img.dispose();
-      }
-      pageThumbs.clear();
-      _thumbsDocId = activeDocId;
-    }
-
-    final limit = math.min(pageCount, 32);
-    // Prioritize current page first, then load in small chunks across frames
-    final order = <int>[
-      if (currentPage >= 0 && currentPage < limit) currentPage,
-      for (var i = 0; i < limit; i++)
-        if (i != currentPage) i,
-    ];
-
-    var countInBatch = 0;
-    for (final pageIdx in order) {
-      if (_disposed || gen != _thumbJobGen || !inEditor) return;
-      _refreshPageThumb(pageIdx, notifyImmediately: false);
-      countInBatch++;
-      if (countInBatch >= 4) {
-        countInBatch = 0;
-        thumbsNotifier.emit();
-        await Future<void>.delayed(Duration.zero);
-      }
-    }
-    if (!_disposed && gen == _thumbJobGen) {
-      thumbsNotifier.emit();
-    }
-  }
-
-  void _refreshPageThumb(int pageIndex, {bool notifyImmediately = true}) {
-    if (_disposed) return;
-    const w = 112;
-    const h = 140;
-    final bytes = _ffi.renderThumbnail(pageIndex, w, h);
-    if (bytes == null) return;
-    ui.decodeImageFromPixels(bytes, w, h, ui.PixelFormat.rgba8888, (img) {
-      if (_disposed) {
-        img.dispose();
-        return;
-      }
-      final old = pageThumbs[pageIndex];
-      pageThumbs[pageIndex] = img;
-      old?.dispose();
-      if (notifyImmediately) {
-        thumbsNotifier.emit();
-      }
-    });
   }
 
   @override
