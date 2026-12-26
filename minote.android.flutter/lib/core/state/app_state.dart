@@ -182,6 +182,7 @@ class MiNoteController extends ChangeNotifier {
   final String dataDir;
   bool fingerDrawEnabled = false;
   bool orientationLocked = false;
+  bool keepScreenOn = false;
   double pillOffsetX = 0.0;
   double pillOffsetY = 0.0;
   bool _androidFileOpBusy = false;
@@ -190,9 +191,21 @@ class MiNoteController extends ChangeNotifier {
     AndroidPlatformBridge.saveUiPrefs(dataDir, {
       'finger_draw_enabled': fingerDrawEnabled,
       'orientation_locked': orientationLocked,
+      'keep_screen_on': keepScreenOn,
       'pill_offset_x': pillOffsetX,
       'pill_offset_y': pillOffsetY,
     });
+  }
+
+  void toggleKeepScreenOn() {
+    keepScreenOn = !keepScreenOn;
+    unawaited(AndroidPlatformBridge.setKeepScreenOn(keepScreenOn));
+    _persistAndroidUiPrefs();
+    AndroidPlatformBridge.hapticSelection();
+    statusMessage = keepScreenOn ? 'Keep screen awake ON' : 'Keep screen awake OFF';
+    statusIsError = false;
+    toastNotifier.emit();
+    notifyListeners();
   }
 
   void toggleFingerDraw() {
@@ -237,10 +250,24 @@ class MiNoteController extends ChangeNotifier {
     final prefs = AndroidPlatformBridge.loadUiPrefs(dataDir);
     fingerDrawEnabled = prefs['finger_draw_enabled'] as bool? ?? false;
     orientationLocked = prefs['orientation_locked'] as bool? ?? false;
+    keepScreenOn = prefs['keep_screen_on'] as bool? ?? false;
     pillOffsetX = (prefs['pill_offset_x'] as num?)?.toDouble() ?? 0.0;
     pillOffsetY = (prefs['pill_offset_y'] as num?)?.toDouble() ?? 0.0;
     _ffi = MiNoteFfi.open(dataDir);
     _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
+    if (keepScreenOn) {
+      unawaited(AndroidPlatformBridge.setKeepScreenOn(true));
+    }
+    AndroidPlatformBridge.registerImportHandler((path) {
+      if (!_disposed) {
+        dispatch({'cmd': 'import_file_path', 'path': path});
+      }
+    });
+    unawaited(AndroidPlatformBridge.consumeInitialImportPath().then((path) {
+      if (path != null && !_disposed) {
+        dispatch({'cmd': 'import_file_path', 'path': path});
+      }
+    }));
     _vsyncTicker = Ticker(_onVsyncTick);
     _syncVsyncTicker();
     _autosaveTimer = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -326,6 +353,7 @@ class MiNoteController extends ChangeNotifier {
     String format = 'png',
     double dpi = 200.0,
     bool useReadingColors = false,
+    bool saveToDownloads = false,
   }) {
     final docId = activeDocId;
     if (docId == null) return;
@@ -338,6 +366,7 @@ class MiNoteController extends ChangeNotifier {
       format: format,
       dpi: dpi,
       useReadingColors: useReadingColors,
+      saveToDownloads: saveToDownloads,
     ));
   }
 
@@ -432,6 +461,7 @@ class MiNoteController extends ChangeNotifier {
     required String format,
     required double dpi,
     required bool useReadingColors,
+    required bool saveToDownloads,
   }) async {
     if (_androidFileOpBusy) return;
     _androidFileOpBusy = true;
@@ -442,13 +472,35 @@ class MiNoteController extends ChangeNotifier {
         final outPath = await AndroidPlatformBridge.buildExportTargetPath(name);
         dispatch({'cmd': 'export_pdf_to_path', 'id': docId, 'out_path': outPath},
             refreshCanvas: false);
-        await AndroidPlatformBridge.shareFiles([outPath], subject: name);
+        if (saveToDownloads) {
+          final saved = await AndroidPlatformBridge.saveToDownloads(
+            srcPath: outPath,
+            displayName: name,
+            mimeType: 'application/pdf',
+          );
+          statusMessage = 'Saved to $saved';
+          statusIsError = false;
+          toastNotifier.emit();
+        } else {
+          await AndroidPlatformBridge.shareFiles([outPath], subject: name);
+        }
       } else if (kind == 'minote') {
         final name = '$stem.minote';
         final outPath = await AndroidPlatformBridge.buildExportTargetPath(name);
         dispatch({'cmd': 'export_minote_to_path', 'id': docId, 'out_path': outPath},
             refreshCanvas: false);
-        await AndroidPlatformBridge.shareFiles([outPath], subject: name);
+        if (saveToDownloads) {
+          final saved = await AndroidPlatformBridge.saveToDownloads(
+            srcPath: outPath,
+            displayName: name,
+            mimeType: 'application/octet-stream',
+          );
+          statusMessage = 'Saved to $saved';
+          statusIsError = false;
+          toastNotifier.emit();
+        } else {
+          await AndroidPlatformBridge.shareFiles([outPath], subject: name);
+        }
       } else if (kind == 'image') {
         final ext = (format == 'jpg' || format == 'jpeg') ? 'jpg' : 'png';
         if (scope == 'all') {
@@ -918,6 +970,7 @@ class MiNoteController extends ChangeNotifier {
   void dispose() {
     flushPendingTextDocBody();
     _disposed = true;
+    AndroidPlatformBridge.clearImportHandler();
     _vsyncTicker?.dispose();
     _autosaveTimer?.cancel();
     _resizeDebounceTimer?.cancel();

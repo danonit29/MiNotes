@@ -11,6 +11,58 @@ import 'package:share_plus/share_plus.dart';
 class AndroidPlatformBridge {
   AndroidPlatformBridge._();
 
+  static const MethodChannel _nativeChannel = MethodChannel('com.minotes.android/native');
+
+  static void registerImportHandler(void Function(String path) onImportFile) {
+    if (!Platform.isAndroid) return;
+    _nativeChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onImportFile') {
+        final path = call.arguments;
+        if (path is String && path.isNotEmpty) {
+          onImportFile(path);
+        }
+      }
+    });
+  }
+
+  static void clearImportHandler() {
+    if (!Platform.isAndroid) return;
+    _nativeChannel.setMethodCallHandler(null);
+  }
+
+  static Future<String?> consumeInitialImportPath() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _nativeChannel.invokeMethod<String>('getInitialImportPath');
+      return (res != null && res.isNotEmpty) ? res : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> setKeepScreenOn(bool enabled) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _nativeChannel.invokeMethod<bool>('setKeepScreenOn', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  static Future<String> saveToDownloads({
+    required String srcPath,
+    required String displayName,
+    required String mimeType,
+  }) async {
+    final res = await _nativeChannel.invokeMethod<String>('saveToDownloads', {
+      'srcPath': srcPath,
+      'displayName': displayName,
+      'mimeType': mimeType,
+    });
+    if (res == null || res.isEmpty) {
+      throw const FileSystemException('Save to Downloads returned empty path');
+    }
+    return res;
+  }
+
   static Future<String> resolveDataDir() async {
     final docsDir = await getApplicationDocumentsDirectory();
     final dataDir = Directory('${docsDir.path}${Platform.pathSeparator}MiNoteData');

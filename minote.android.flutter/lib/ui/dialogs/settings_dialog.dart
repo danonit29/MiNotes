@@ -131,6 +131,16 @@ class _SettingsDialogState extends State<SettingsDialog> {
                         : 'Stylus draws with pressure & tilt; 1 finger pans, 2 fingers pinch-zoom.',
                     style: TextStyle(color: t.textSecondary, fontSize: 12),
                   ),
+                  const SizedBox(height: 10),
+                  _SettingRow(
+                    label: 'Keep Screen Awake',
+                    tokens: t,
+                    child: Switch(
+                      value: c.keepScreenOn,
+                      activeTrackColor: t.accent,
+                      onChanged: (_) => c.toggleKeepScreenOn(),
+                    ),
+                  ),
                   const SizedBox(height: 14),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,

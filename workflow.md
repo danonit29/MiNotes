@@ -384,5 +384,7 @@ Mọi đợt chỉnh sửa code **bắt buộc** đi qua đầy đủ các bư�
 
 ### 6.1. Quy Trình Build Android (`build_android.bat`)
 - Cô lập `rfd` bằng `[target.'cfg(not(target_os = "android"))'.dependencies]` trong `crates/minote-ffi/Cargo.toml`; mọi luồng import/export/insert ảnh trên Android đi qua JSON command nhận path (`ImportFilePath`, `InsertImagePath`, `ExportPdfToPath`, `ExportMinoteToPath`, `ExportImageToPath`, `MergePdfPaths`, `SplitPdfToPath`).
-- Ngân sách `LruTileCache` mặc định trên Android: `64 MB` (`128 MB` trên Desktop), raster DPR giới hạn `<= 2.0`.
-- Chạy `J:\MiNotes\build_android.bat`: `cargo ndk -t arm64-v8a --platform 24` → `flutter analyze` (`0 issues`) → `flutter test` → `flutter build apk --release` (ký bằng `android/key.properties` ngoài git).
+- Ngân sách `LruTileCache` mặc định trên Android: `64 MB` (`128 MB` trên Desktop), raster DPR giới hạn `<= 2.0`, zoom liên tục qua `minote_scroll(..., ctrl = 2)`.
+- Native Android (`MainActivity.kt`, kênh `com.minotes.android/native`): nhận **Intent `ACTION_VIEW`** mở thẳng `.pdf` / `.minote` (`content://` & `file://`), lưu file xuất thẳng vào **`Downloads/MiNotes/`** qua `MediaStore.Downloads`, và bật/tắt **Keep Screen Awake** (`FLAG_KEEP_SCREEN_ON`).
+- Cấu hình UI Android (`finger_draw_enabled`, `orientation_locked`, `keep_screen_on`, `pill_offset_x/y`) lưu nguyên tử tại `{dataDir}/android_ui.json`.
+- Chạy `J:\MiNotes\build_android.bat`: `cargo ndk -t arm64-v8a --platform 24` → `flutter analyze` (`0 issues`) → `flutter test` → `flutter build apk --release --target-platform android-arm64` (`NDK 28.2.13676358`, ký bằng `android/key.properties` ngoài git).

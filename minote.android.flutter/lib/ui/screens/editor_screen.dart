@@ -470,6 +470,10 @@ class _EditorScreenState extends State<EditorScreen> {
                               setState(() => _showExportFlyout = false);
                               c.exportActiveDocument(kind: 'pdf');
                             },
+                            onSavePdfDownloads: () {
+                              setState(() => _showExportFlyout = false);
+                              c.exportActiveDocument(kind: 'pdf', saveToDownloads: true);
+                            },
                             onExportImage: () {
                               setState(() => _showExportFlyout = false);
                               _openExportImageDialog(context);
@@ -477,6 +481,10 @@ class _EditorScreenState extends State<EditorScreen> {
                             onExportMinote: () {
                               setState(() => _showExportFlyout = false);
                               c.exportActiveDocument(kind: 'minote');
+                            },
+                            onSaveMinoteDownloads: () {
+                              setState(() => _showExportFlyout = false);
+                              c.exportActiveDocument(kind: 'minote', saveToDownloads: true);
                             },
                           ),
                         ),

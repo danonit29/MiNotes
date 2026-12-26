@@ -184,14 +184,18 @@ class _ExportFlyout extends StatelessWidget {
   final MiNoteController controller;
   final MiNoteTokens tokens;
   final VoidCallback onExportPdf;
+  final VoidCallback onSavePdfDownloads;
   final VoidCallback onExportImage;
   final VoidCallback onExportMinote;
+  final VoidCallback onSaveMinoteDownloads;
   const _ExportFlyout({
     required this.controller,
     required this.tokens,
     required this.onExportPdf,
+    required this.onSavePdfDownloads,
     required this.onExportImage,
     required this.onExportMinote,
+    required this.onSaveMinoteDownloads,
   });
 
   @override
@@ -200,7 +204,7 @@ class _ExportFlyout extends StatelessWidget {
     final canExportImage = !controller.activeIsTextDoc;
     return _FlyoutCard(
       tokens: t,
-      width: 244,
+      width: 260,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -208,7 +212,7 @@ class _ExportFlyout extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
             child: Text(
-              'Export Document',
+              'Export & Save',
               style: TextStyle(
                 color: t.textSecondary,
                 fontSize: 11,
@@ -218,15 +222,23 @@ class _ExportFlyout extends StatelessWidget {
           ),
           _FlyoutRow(
             icon: Icons.picture_as_pdf_rounded,
-            label: 'Export as PDF',
+            label: 'Share as PDF',
             subtitle: 'Vector ink, shapes, images & text',
             active: false,
             tokens: t,
             onTap: onExportPdf,
           ),
           _FlyoutRow(
+            icon: Icons.download_rounded,
+            label: 'Save PDF to Downloads',
+            subtitle: 'Downloads/MiNotes/',
+            active: false,
+            tokens: t,
+            onTap: onSavePdfDownloads,
+          ),
+          _FlyoutRow(
             icon: Icons.image_outlined,
-            label: 'Export as Image...',
+            label: 'Share as Image...',
             subtitle: canExportImage
                 ? 'PNG or JPEG (current or all pages)'
                 : 'Not available for text notes',
@@ -238,11 +250,19 @@ class _ExportFlyout extends StatelessWidget {
           Divider(color: t.border, height: 8),
           _FlyoutRow(
             icon: Icons.inventory_2_outlined,
-            label: 'Export as MiNotes (.minote)',
+            label: 'Share MiNotes (.minote)',
             subtitle: 'Full editable backup archive',
             active: false,
             tokens: t,
             onTap: onExportMinote,
+          ),
+          _FlyoutRow(
+            icon: Icons.save_alt_rounded,
+            label: 'Save .minote to Downloads',
+            subtitle: 'Transfer easily to Windows MiNotes',
+            active: false,
+            tokens: t,
+            onTap: onSaveMinoteDownloads,
           ),
         ],
       ),
