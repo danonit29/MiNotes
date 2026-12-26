@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -150,5 +151,65 @@ class AndroidPlatformBridge {
 
   static void hapticSelection() {
     HapticFeedback.selectionClick();
+  }
+
+  static void hapticUndoRedo() {
+    HapticFeedback.lightImpact();
+  }
+
+  static Future<void> setOrientationLocked(bool locked, Orientation current) async {
+    if (!locked) {
+      await SystemChrome.setPreferredOrientations(const []);
+      return;
+    }
+    if (current == Orientation.landscape) {
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    } else {
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+      ]);
+    }
+  }
+
+  static File _uiPrefsFile(String dataDir) =>
+      File('$dataDir${Platform.pathSeparator}android_ui.json');
+
+  static Map<String, dynamic> loadUiPrefs(String dataDir) {
+    try {
+      final file = _uiPrefsFile(dataDir);
+      if (!file.existsSync()) return const {};
+      final raw = jsonDecode(file.readAsStringSync());
+      if (raw is Map<String, dynamic>) return raw;
+    } catch (_) {
+      // Corrupt or unreadable prefs gracefully fall back to defaults.
+    }
+    return const {};
+  }
+
+  static void saveUiPrefs(String dataDir, Map<String, dynamic> prefs) {
+    final dst = _uiPrefsFile(dataDir);
+    final tmp = File('${dst.path}.tmp_${DateTime.now().microsecondsSinceEpoch}');
+    try {
+      if (!dst.parent.existsSync()) {
+        dst.parent.createSync(recursive: true);
+      }
+      final encoded = jsonEncode(prefs);
+      tmp.writeAsStringSync(encoded, flush: true);
+      if (tmp.lengthSync() < 2) {
+        throw const FileSystemException('UI prefs temp file unexpectedly empty');
+      }
+      if (dst.existsSync()) {
+        dst.deleteSync();
+      }
+      tmp.renameSync(dst.path);
+    } catch (_) {
+      try {
+        if (tmp.existsSync()) tmp.deleteSync();
+      } catch (_) {}
+    }
   }
 }

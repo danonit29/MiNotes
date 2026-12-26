@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/bridge/android_platform.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/design_tokens.dart';
 import '../dialogs/settings_dialog.dart';
@@ -49,8 +50,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       listenable: Listenable.merge([c.libraryNotifier, c.shellNotifier]),
       builder: (context, _) {
         final t = c.tokens;
-        final isCompactPhone = MediaQuery.sizeOf(context).width < 720;
-        final effectiveCollapsed = c.sidebarCollapsed || isCompactPhone;
+        final width = MediaQuery.sizeOf(context).width;
+        final isPhoneLayout = width < 600;
+        final isCompactRail = width < 720 && !isPhoneLayout;
+        final effectiveCollapsed = c.sidebarCollapsed || isCompactRail;
         final sidebarWidth = effectiveCollapsed ? 68.0 : _sidebarWidth;
         return GestureDetector(
       onTap: () {
@@ -58,9 +61,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       },
       child: Container(
         color: t.appBg,
-        child: Row(
+        child: Column(
           children: [
-            // ==================== LEFT NAVIGATION SIDEBAR ====================
+            Expanded(
+              child: Row(
+          children: [
+            // ==================== LEFT NAVIGATION SIDEBAR (Tablets >= 600dp) ====================
+            if (!isPhoneLayout)
             AnimatedContainer(
               duration: const Duration(milliseconds: 200),
               curve: Curves.easeOutCubic,
@@ -286,10 +293,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       // Header Row: Title + Pill Search + "+ New v"
                       Padding(
                         padding: EdgeInsets.fromLTRB(
-                          isCompactPhone ? 12 : 32,
+                          isPhoneLayout ? 12 : (isCompactRail ? 14 : 32),
                           6,
-                          isCompactPhone ? 12 : 32,
-                          isCompactPhone ? 12 : 18,
+                          isPhoneLayout ? 12 : (isCompactRail ? 14 : 32),
+                          isPhoneLayout ? 10 : 18,
                         ),
                         child: Row(
                           children: [
@@ -300,15 +307,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: t.textPrimary,
-                                  fontSize: isCompactPhone ? 20 : 28,
+                                  fontSize: isPhoneLayout ? 20 : (isCompactRail ? 22 : 28),
                                   fontWeight: FontWeight.w700,
                                   letterSpacing: -0.5,
                                 ),
                               ),
                             ),
-                            SizedBox(width: isCompactPhone ? 8 : 14),
+                            SizedBox(width: isPhoneLayout ? 8 : 14),
                             Container(
-                              width: isCompactPhone ? 112 : 260,
+                              width: isPhoneLayout ? 124 : (isCompactRail ? 150 : 260),
                               height: 38,
                               padding: const EdgeInsets.symmetric(horizontal: 13),
                               decoration: BoxDecoration(
@@ -429,9 +436,153 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ],
         ),
+            ),
+            if (isPhoneLayout) _buildPhoneBottomNav(context, c, t),
+          ],
+        ),
       ),
     );
       },
+    );
+  }
+
+  void _showPhoneMoreSheet(BuildContext context, MiNoteController c, MiNoteTokens t) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: t.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                child: Row(
+                  children: [
+                    Text(
+                      'Folders',
+                      style: TextStyle(
+                        color: t.textPrimary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () {
+                        Navigator.of(sheetCtx).pop();
+                        _showNewFolderDialog(context);
+                      },
+                      icon: Icon(Icons.create_new_folder_outlined, size: 18, color: t.accent),
+                      label: Text('New', style: TextStyle(color: t.accent)),
+                    ),
+                  ],
+                ),
+              ),
+              for (final f in c.folders)
+                ListTile(
+                  leading: Icon(Icons.folder_outlined, color: f.color, size: 22),
+                  title: Text(f.name, style: TextStyle(color: t.textPrimary)),
+                  trailing: Text(
+                    '${f.count}',
+                    style: TextStyle(color: t.textSecondary, fontSize: 12.5),
+                  ),
+                  onTap: () {
+                    Navigator.of(sheetCtx).pop();
+                    c.dispatch({
+                      'cmd': 'set_library_filter',
+                      'filter': 'folder',
+                      'folder_id': f.id,
+                    });
+                  },
+                ),
+              Divider(color: t.border, height: 16),
+              ListTile(
+                leading: Icon(
+                  c.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                  color: t.textPrimary,
+                ),
+                title: Text(
+                  c.isDark ? 'Light Mode' : 'Dark Mode',
+                  style: TextStyle(color: t.textPrimary),
+                ),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  c.dispatch({'cmd': 'toggle_theme'});
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.settings_outlined, color: t.textPrimary),
+                title: Text('Settings & Stylus', style: TextStyle(color: t.textPrimary)),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  _openSettings(context);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPhoneBottomNav(BuildContext context, MiNoteController c, MiNoteTokens t) {
+    final selectedIndex = switch (c.libraryFilter) {
+      'favorites' => 1,
+      'trash' => 2,
+      'folder' => 3,
+      _ => 0,
+    };
+    return Container(
+      decoration: BoxDecoration(
+        color: t.sidebar,
+        border: Border(top: BorderSide(color: t.border)),
+      ),
+      child: NavigationBar(
+        height: 64,
+        backgroundColor: t.sidebar,
+        indicatorColor: t.selection,
+        selectedIndex: selectedIndex,
+        onDestinationSelected: (idx) {
+          switch (idx) {
+            case 0:
+              c.dispatch({'cmd': 'set_library_filter', 'filter': 'all', 'folder_id': ''});
+            case 1:
+              c.dispatch({'cmd': 'set_library_filter', 'filter': 'favorites', 'folder_id': ''});
+            case 2:
+              c.dispatch({'cmd': 'set_library_filter', 'filter': 'trash', 'folder_id': ''});
+            case 3:
+              _showPhoneMoreSheet(context, c, t);
+          }
+        },
+        destinations: [
+          NavigationDestination(
+            icon: Icon(Icons.folder_outlined, color: t.textSecondary),
+            selectedIcon: Icon(Icons.folder_rounded, color: t.accent),
+            label: 'Docs',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.star_outline_rounded, color: t.textSecondary),
+            selectedIcon: Icon(Icons.star_rounded, color: t.accent),
+            label: 'Favorites',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.delete_outline_rounded, color: t.textSecondary),
+            selectedIcon: Icon(Icons.delete_rounded, color: t.accent),
+            label: 'Trash',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.menu_rounded, color: t.textSecondary),
+            selectedIcon: Icon(Icons.menu_open_rounded, color: t.accent),
+            label: 'More',
+          ),
+        ],
+      ),
     );
   }
 

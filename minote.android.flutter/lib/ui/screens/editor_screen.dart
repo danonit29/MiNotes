@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/bridge/android_platform.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/design_tokens.dart';
 import '../dialogs/export_image_dialog.dart';
@@ -52,6 +53,7 @@ class _EditorScreenState extends State<EditorScreen> {
   Timer? _toastTimer;
   double _lastMeasuredCanvasW = 0.0;
   double _lastMeasuredCanvasH = 0.0;
+  Offset? _livePillOffset;
 
   @override
   void initState() {
@@ -353,19 +355,95 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                       ),
                     if (!c.readOnly && !c.focusMode && !c.activeIsTextDoc && !c.subBarCollapsed)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        top: 10,
-                        child: Align(
-                          alignment: Alignment.topCenter,
-                          child: _buildEditorContextualPill(
-                            controller: c,
-                            tokens: t,
-                            onToggleColorFlyout: () =>
-                                setState(() => _showColorFlyout = !_showColorFlyout),
-                            onOpenMoreShapes: () => setState(() => _showMoreTools = true),
-                          ),
+                      Positioned.fill(
+                        child: LayoutBuilder(
+                          builder: (context, pillBounds) {
+                            final off = _livePillOffset ??
+                                Offset(c.pillOffsetX, c.pillOffsetY);
+                            final maxX = math.max(0.0, (pillBounds.maxWidth - 220.0) * 0.5);
+                            final maxY = math.max(0.0, pillBounds.maxHeight - 84.0);
+                            final clampedX = off.dx.clamp(-maxX, maxX);
+                            final clampedY = off.dy.clamp(0.0, maxY);
+                            return Stack(
+                              children: [
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  top: 10 + clampedY,
+                                  child: Align(
+                                    alignment: Alignment.topCenter,
+                                    child: Transform.translate(
+                                      offset: Offset(clampedX, 0),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Tooltip(
+                                            message: 'Drag to move (double-tap to reset)',
+                                            child: GestureDetector(
+                                              behavior: HitTestBehavior.opaque,
+                                              onPanStart: (_) {
+                                                setState(() {
+                                                  _livePillOffset = Offset(clampedX, clampedY);
+                                                });
+                                              },
+                                              onPanUpdate: (d) {
+                                                final cur = _livePillOffset ??
+                                                    Offset(clampedX, clampedY);
+                                                setState(() {
+                                                  _livePillOffset = Offset(
+                                                    (cur.dx + d.delta.dx).clamp(-maxX, maxX),
+                                                    (cur.dy + d.delta.dy).clamp(0.0, maxY),
+                                                  );
+                                                });
+                                              },
+                                              onPanEnd: (_) {
+                                                final finalOff = _livePillOffset;
+                                                if (finalOff != null) {
+                                                  c.setPillOffset(finalOff.dx, finalOff.dy);
+                                                }
+                                              },
+                                              onDoubleTap: () {
+                                                AndroidPlatformBridge.hapticSelection();
+                                                setState(() => _livePillOffset = Offset.zero);
+                                                c.resetPillOffset();
+                                              },
+                                              child: Container(
+                                                width: 24,
+                                                height: 44,
+                                                margin: const EdgeInsets.only(right: 4),
+                                                decoration: BoxDecoration(
+                                                  color: t.isDark
+                                                      ? const Color(0xCC1E1E22)
+                                                      : const Color(0xD826262B),
+                                                  borderRadius: BorderRadius.circular(12),
+                                                  border: Border.all(color: Colors.white12),
+                                                ),
+                                                alignment: Alignment.center,
+                                                child: const Icon(
+                                                  Icons.drag_indicator_rounded,
+                                                  size: 16,
+                                                  color: Colors.white54,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          _buildEditorContextualPill(
+                                            controller: c,
+                                            tokens: t,
+                                            onToggleColorFlyout: () => setState(
+                                              () => _showColorFlyout = !_showColorFlyout,
+                                            ),
+                                            onOpenMoreShapes: () =>
+                                                setState(() => _showMoreTools = true),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
                         ),
                       ),
                     if (_showExportFlyout && !c.focusMode)

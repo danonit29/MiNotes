@@ -179,11 +179,25 @@ class MiNoteController extends ChangeNotifier {
   bool hoverIsEraser = false;
   bool hoverIsLaser = false;
 
+  final String dataDir;
   bool fingerDrawEnabled = false;
+  bool orientationLocked = false;
+  double pillOffsetX = 0.0;
+  double pillOffsetY = 0.0;
   bool _androidFileOpBusy = false;
+
+  void _persistAndroidUiPrefs() {
+    AndroidPlatformBridge.saveUiPrefs(dataDir, {
+      'finger_draw_enabled': fingerDrawEnabled,
+      'orientation_locked': orientationLocked,
+      'pill_offset_x': pillOffsetX,
+      'pill_offset_y': pillOffsetY,
+    });
+  }
 
   void toggleFingerDraw() {
     fingerDrawEnabled = !fingerDrawEnabled;
+    _persistAndroidUiPrefs();
     AndroidPlatformBridge.hapticSelection();
     statusMessage = fingerDrawEnabled
         ? 'Finger drawing ON (2 fingers to pan & zoom)'
@@ -194,7 +208,37 @@ class MiNoteController extends ChangeNotifier {
     notifyListeners();
   }
 
-  MiNoteController({required String dataDir}) {
+  void toggleOrientationLock(Orientation current) {
+    orientationLocked = !orientationLocked;
+    unawaited(AndroidPlatformBridge.setOrientationLocked(orientationLocked, current));
+    _persistAndroidUiPrefs();
+    AndroidPlatformBridge.hapticSelection();
+    statusMessage = orientationLocked
+        ? (current == Orientation.landscape ? 'Landscape locked' : 'Portrait locked')
+        : 'Auto-rotate enabled';
+    statusIsError = false;
+    toastNotifier.emit();
+    hudNotifier.emit();
+  }
+
+  void setPillOffset(double x, double y) {
+    pillOffsetX = x;
+    pillOffsetY = y;
+    _persistAndroidUiPrefs();
+  }
+
+  void resetPillOffset() {
+    pillOffsetX = 0.0;
+    pillOffsetY = 0.0;
+    _persistAndroidUiPrefs();
+  }
+
+  MiNoteController({required this.dataDir}) {
+    final prefs = AndroidPlatformBridge.loadUiPrefs(dataDir);
+    fingerDrawEnabled = prefs['finger_draw_enabled'] as bool? ?? false;
+    orientationLocked = prefs['orientation_locked'] as bool? ?? false;
+    pillOffsetX = (prefs['pill_offset_x'] as num?)?.toDouble() ?? 0.0;
+    pillOffsetY = (prefs['pill_offset_y'] as num?)?.toDouble() ?? 0.0;
     _ffi = MiNoteFfi.open(dataDir);
     _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
     _vsyncTicker = Ticker(_onVsyncTick);

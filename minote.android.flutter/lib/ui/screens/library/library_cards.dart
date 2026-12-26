@@ -23,18 +23,102 @@ class _DocumentGridCard extends StatefulWidget {
 }
 
 class _DocumentGridCardState extends State<_DocumentGridCard> {
+  void _showCardActionSheet(BuildContext context) {
+    final t = widget.tokens;
+    final d = widget.doc;
+    AndroidPlatformBridge.hapticSelection();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: t.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 8),
+                child: Row(
+                  children: [
+                    Icon(
+                      d.isPdf ? Icons.picture_as_pdf_rounded : Icons.book_outlined,
+                      size: 20,
+                      color: t.accent,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        d.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: t.textPrimary,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(color: t.border, height: 1),
+              _sheetTile(sheetCtx, Icons.star_outline_rounded,
+                  d.isFavorite ? 'Remove Favorite' : 'Add to Favorites', 'favorite', t.textPrimary),
+              _sheetTile(sheetCtx, Icons.drive_file_rename_outline_rounded, 'Rename', 'rename', t.textPrimary),
+              _sheetTile(sheetCtx, Icons.copy_all_rounded, 'Duplicate', 'duplicate', t.textPrimary),
+              _sheetTile(sheetCtx, Icons.drive_file_move_outlined, 'Move to Folder...', 'move', t.textPrimary),
+              _sheetTile(sheetCtx, Icons.picture_as_pdf_outlined, 'Export PDF', 'export_pdf', t.textPrimary),
+              _sheetTile(sheetCtx, Icons.archive_outlined, 'Export .minote', 'export_minote', t.textPrimary),
+              if (!d.isTrashed)
+                _sheetTile(sheetCtx, Icons.delete_outline_rounded, 'Move to Trash', 'trash', t.accent)
+              else ...[
+                _sheetTile(sheetCtx, Icons.restore_rounded, 'Restore', 'restore', t.textPrimary),
+                _sheetTile(sheetCtx, Icons.delete_forever_rounded, 'Delete Forever', 'delete', t.accent),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sheetTile(
+    BuildContext sheetCtx,
+    IconData icon,
+    String label,
+    String action,
+    Color color,
+  ) {
+    return ListTile(
+      dense: true,
+      visualDensity: VisualDensity.compact,
+      leading: Icon(icon, size: 20, color: color),
+      title: Text(label, style: TextStyle(color: color, fontSize: 14)),
+      onTap: () {
+        Navigator.of(sheetCtx).pop();
+        widget.onAction(action);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = widget.tokens;
     final d = widget.doc;
 
-    return MiAccessibleTap(
-      label: '${d.title}, ${d.subtitle}',
-      selected: widget.selected,
-      focusColor: t.accent,
-      borderRadius: BorderRadius.circular(14),
-      onTap: widget.selectionMode ? widget.onToggleSelect : widget.onOpen,
-      builder: (ctx, hovered, _) {
+    return GestureDetector(
+      onLongPress: widget.selectionMode ? null : () => _showCardActionSheet(context),
+      child: MiAccessibleTap(
+        label: '${d.title}, ${d.subtitle}',
+        selected: widget.selected,
+        focusColor: t.accent,
+        borderRadius: BorderRadius.circular(14),
+        onTap: widget.selectionMode ? widget.onToggleSelect : widget.onOpen,
+        builder: (ctx, hovered, _) {
         return AnimatedScale(
           scale: widget.selected ? 0.96 : (hovered && !widget.selectionMode ? 1.015 : 1.0),
           duration: miMotionDuration(ctx, 180),
@@ -183,6 +267,7 @@ class _DocumentGridCardState extends State<_DocumentGridCard> {
           ),
         );
       },
+    ),
     );
   }
 

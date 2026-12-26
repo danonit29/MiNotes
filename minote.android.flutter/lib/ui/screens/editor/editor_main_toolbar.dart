@@ -265,6 +265,18 @@ class _EditorMainToolbar extends StatelessWidget {
           ),
           const SizedBox(width: 2),
           AnimatedIconBtn(
+            icon: c.orientationLocked
+                ? Icons.screen_lock_rotation_rounded
+                : Icons.screen_rotation_rounded,
+            tokens: t,
+            size: 38,
+            iconSize: 20,
+            active: c.orientationLocked,
+            tooltip: c.orientationLocked ? 'Unlock rotation' : 'Lock rotation',
+            onTap: () => c.toggleOrientationLock(MediaQuery.orientationOf(context)),
+          ),
+          const SizedBox(width: 2),
+          AnimatedIconBtn(
             lucideIcon: MiIcon.maximize,
             tokens: t,
             size: 38,

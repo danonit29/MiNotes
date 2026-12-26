@@ -15,9 +15,10 @@ class _EditorTextDocumentView extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = controller;
     final t = tokens;
+    final kbInset = MediaQuery.viewInsetsOf(context).bottom;
     return Container(
       color: t.appBg,
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + kbInset),
       child: Center(
         child: Container(
           constraints: const BoxConstraints(maxWidth: 820),
@@ -70,11 +71,15 @@ class _EditorCanvasViewport extends StatefulWidget {
 
 class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
   final Map<int, Offset> _touchPointers = <int, Offset>{};
+  final Map<int, Offset> _touchStartPositions = <int, Offset>{};
   int? _panPointerId;
   Offset? _lastPanPos;
   Offset? _lastPinchMid;
   double? _lastPinchDist;
   bool _pinchActive = false;
+  int _maxTouchCountInSeq = 0;
+  int _touchSeqStartMs = 0;
+  bool _touchSeqMoved = false;
 
   bool _isStylus(PointerEvent e) =>
       e.kind == PointerDeviceKind.stylus || e.kind == PointerDeviceKind.invertedStylus;
@@ -102,7 +107,17 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
     if (c.isTouchBlockedByPalmRejection) {
       return;
     }
+    if (_touchPointers.isEmpty) {
+      _maxTouchCountInSeq = 0;
+      _touchSeqStartMs = DateTime.now().millisecondsSinceEpoch;
+      _touchSeqMoved = false;
+      _touchStartPositions.clear();
+    }
     _touchPointers[e.pointer] = e.localPosition;
+    _touchStartPositions[e.pointer] = e.localPosition;
+    if (_touchPointers.length > _maxTouchCountInSeq) {
+      _maxTouchCountInSeq = _touchPointers.length;
+    }
     if (_touchPointers.length >= 2) {
       // Second finger cancels any active stroke and starts smooth continuous pinch-zoom + pan.
       c.cancelActiveStrokeForGesture();
@@ -124,11 +139,16 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
     if (!_touchPointers.containsKey(e.pointer)) return;
     if (c.isTouchBlockedByPalmRejection && !_pinchActive) {
       _touchPointers.remove(e.pointer);
+      _touchStartPositions.remove(e.pointer);
       _resetTouchGesture();
       c.endTouchGesture();
       return;
     }
     _touchPointers[e.pointer] = e.localPosition;
+    final startPos = _touchStartPositions[e.pointer];
+    if (startPos != null && (e.localPosition - startPos).distance > 20.0) {
+      _touchSeqMoved = true;
+    }
 
     if (_touchPointers.length >= 2) {
       final pts = _touchPointers.values.take(2).toList();
@@ -174,9 +194,29 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
     final wasPinch = _pinchActive;
     final hadTouch = _touchPointers.remove(e.pointer) != null;
     if (_touchPointers.isEmpty) {
+      final elapsedMs = DateTime.now().millisecondsSinceEpoch - _touchSeqStartMs;
+      final isQuickMultiTap = hadTouch &&
+          e is PointerUpEvent &&
+          !_touchSeqMoved &&
+          elapsedMs <= 320 &&
+          (_maxTouchCountInSeq == 2 || _maxTouchCountInSeq == 3);
+      final tapCount = _maxTouchCountInSeq;
+      _maxTouchCountInSeq = 0;
+      _touchSeqMoved = false;
+      _touchStartPositions.clear();
       _resetTouchGesture();
       if (hadTouch && (wasPinch || !c.fingerDrawEnabled || c.readOnly)) {
         c.endTouchGesture();
+      }
+      if (isQuickMultiTap && !c.readOnly) {
+        if (tapCount == 2 && c.effectiveCanUndo) {
+          AndroidPlatformBridge.hapticUndoRedo();
+          c.undo();
+        } else if (tapCount == 3 && c.effectiveCanRedo) {
+          AndroidPlatformBridge.hapticUndoRedo();
+          c.redo();
+        }
+        return;
       }
     } else if (_touchPointers.length == 1 && !wasPinch && !c.fingerDrawEnabled) {
       final entry = _touchPointers.entries.first;

@@ -311,10 +311,183 @@ class MiNoteBrowserTabStrip extends StatelessWidget {
     this.onRenameTab,
   });
 
+  void _showCompactTabsSheet(BuildContext context) {
+    final t = tokens;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: t.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+                child: Row(
+                  children: [
+                    Text(
+                      'Open Tabs (${tabs.length})',
+                      style: TextStyle(
+                        color: t.textPrimary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () {
+                        Navigator.of(sheetCtx).pop();
+                        onNewTab();
+                      },
+                      icon: Icon(Icons.add_rounded, size: 18, color: t.accent),
+                      label: Text('New', style: TextStyle(color: t.accent)),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(color: t.border, height: 1),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: tabs.length,
+                  itemBuilder: (_, idx) {
+                    final tab = tabs[idx];
+                    final active = !homeActive && tab.active;
+                    return ListTile(
+                      leading: Icon(
+                        tab.isPdf ? Icons.picture_as_pdf_rounded : Icons.book_outlined,
+                        size: 20,
+                        color: active ? t.accent : t.textSecondary,
+                      ),
+                      title: Text(
+                        tab.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: active ? t.accent : t.textPrimary,
+                          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                      ),
+                      trailing: IconButton(
+                        icon: Icon(Icons.close_rounded, size: 19, color: t.textSecondary),
+                        onPressed: () {
+                          Navigator.of(sheetCtx).pop();
+                          onCloseTab(tab.id);
+                        },
+                      ),
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        onSwitchTab(tab.id);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = tokens;
     final stripBg = t.isDark ? const Color(0xFF0A0A0D) : t.sidebar;
+    final isPhone = MediaQuery.sizeOf(context).width < 600;
+
+    if (isPhone) {
+      TabModel? activeTab;
+      for (final tab in tabs) {
+        if (tab.active) {
+          activeTab = tab;
+          break;
+        }
+      }
+      activeTab ??= tabs.isNotEmpty ? tabs.first : null;
+      return Container(
+        height: 46,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: stripBg,
+          border: Border(bottom: BorderSide(color: t.border)),
+        ),
+        child: Row(
+          children: [
+            AnimatedIconBtn(
+              icon: Icons.home_outlined,
+              tokens: t,
+              size: 38,
+              active: homeActive,
+              tooltip: 'Library Home',
+              onTap: onHomeTap,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => _showCompactTabsSheet(context),
+                child: Container(
+                  height: 34,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: t.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: t.border),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          homeActive
+                              ? '${tabs.length} open ${tabs.length == 1 ? "tab" : "tabs"}'
+                              : (activeTab?.title ?? 'Tabs'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: t.textPrimary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: t.selection,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          '${tabs.length}',
+                          style: TextStyle(
+                            color: t.accent,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            AnimatedIconBtn(
+              icon: Icons.add_rounded,
+              tokens: t,
+              size: 38,
+              tooltip: 'New Notebook',
+              onTap: onNewTab,
+            ),
+          ],
+        ),
+      );
+    }
 
     return Container(
       height: 42,
