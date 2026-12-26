@@ -110,7 +110,12 @@ J:\MiNotes\
 │   │       │   ├── overlay_draw.rs             # Laser trail, Lasso polygon, Selection box, Cursor & Ruler
 │   │       │   ├── shape_draw.rs               # Vẽ Image/Shape/Text/Tape trên Page
 │   │       │   └── stroke_draw.rs              # Vẽ nét mực, Pencil hạt, Highlighter trên Canvas
-│   │       └── compositor.rs                   # render_canvas() ghép 6 lớp & PDF 512x512 tiles + render_thumbnail()
+│   │       └── compositor/
+│   │           ├── mod.rs                      # render_canvas() ghép 6 lớp & StaticPageCache + overscan
+│   │           ├── pdf_backdrop.rs             # Backdrop PDF, tile 512x512 & tô sáng kết quả tìm kiếm
+│   │           ├── export_raster.rs            # render_page_for_export() & unpremultiply_rgba_in_place()
+│   │           ├── thumbnail.rs                # render_thumbnail*(), render_cover_thumbnail*(), viewport cover
+│   │           └── tests.rs                    # Kiểm thử cache trang tĩnh, overscan, epoch & crop export
 │   │
 │   ├── minote-platform/                        # [L4] Trừu tượng phần cứng bảng vẽ & OS
 │   │   ├── Cargo.toml
@@ -161,6 +166,10 @@ J:\MiNotes\
         │   └── ui/
         │       ├── widgets/
         │       │   ├── window_chrome.dart      # MiNoteBrandMark, WindowControlsBar, ThemePillToggle, AnimatedIconBtn
+        │       │   ├── text_box_overlay.dart   # Khung tương tác Text Box (kéo/resize/xoay/IME) & part root
+        │       │   ├── text_box/
+        │       │   │   ├── rich_span_controller.dart # _RichSpanTextController, span math, bullet & height measure
+        │       │   │   └── text_box_style_pill.dart  # Thanh pill nổi, 5 sub-popovers & nút phụ Text Box
         │       │   └── shapes_floating_pill.dart # Thanh pill hình học nổi ngang (Fill, Elbow/Curved, Rect/Ellipse/Triangle/Diamond/RoundedRect)
         │       ├── dialogs/settings_dialog.dart# Modal Settings: Theme, Pen Backend (Windows Ink/WinTab), Pressure Curve & Test Pad
         │       ├── screens/
