@@ -62,6 +62,73 @@ impl MiNoteEngineHandle {
         dpi: Option<f32>,
         use_reading_colors: bool,
     ) {
+        #[cfg(target_os = "android")]
+        {
+            let _ = (id_str, scope, format, dpi, use_reading_colors);
+            self.set_status("Use export_image_to_path on Android", true);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let Ok(uuid) = uuid::Uuid::parse_str(id_str) else {
+                return;
+            };
+            let doc_id = DocId::from_uuid(uuid);
+            let is_all = scope.eq_ignore_ascii_case("all");
+            let is_jpeg =
+                format.eq_ignore_ascii_case("jpg") || format.eq_ignore_ascii_case("jpeg");
+            let ext = if is_jpeg { "jpg" } else { "png" };
+            let filter_label = if is_jpeg { "JPEG Image" } else { "PNG Image" };
+            let (title, page_count, current_page) = if let Some(s) = self.sessions.get(&doc_id) {
+                (
+                    s.doc.title.clone(),
+                    s.doc.pages.len(),
+                    s.viewport.current_page,
+                )
+            } else if let Ok(loaded) = self.workspace.load_document(doc_id) {
+                (loaded.title, loaded.pages.len(), 0)
+            } else {
+                self.set_status("Export failed: document not found", true);
+                return;
+            };
+            if page_count == 0 {
+                self.set_status("Export failed: document has no pages", true);
+                return;
+            }
+            let stem = sanitize_export_stem(&title);
+            let page_idx = current_page.min(page_count - 1);
+            let out_path = if is_all {
+                let Some(dir) = rfd::FileDialog::new().pick_folder() else {
+                    return;
+                };
+                dir
+            } else {
+                let default_name = if page_count > 1 {
+                    format!("{stem}_page_{:03}.{ext}", page_idx + 1)
+                } else {
+                    format!("{stem}.{ext}")
+                };
+                let Some(file) = rfd::FileDialog::new()
+                    .set_file_name(&default_name)
+                    .add_filter(filter_label, &[ext])
+                    .save_file()
+                else {
+                    return;
+                };
+                file
+            };
+            self.export_image_to_path(id_str, &out_path, scope, format, dpi, use_reading_colors);
+        }
+    }
+
+    pub(in crate::commands) fn export_image_to_path(
+        &mut self,
+        id_str: &str,
+        target_path: &std::path::Path,
+        scope: &str,
+        format: &str,
+        dpi: Option<f32>,
+        use_reading_colors: bool,
+    ) {
         let Ok(uuid) = uuid::Uuid::parse_str(id_str) else {
             return;
         };
@@ -69,7 +136,6 @@ impl MiNoteEngineHandle {
         let is_all = scope.eq_ignore_ascii_case("all");
         let is_jpeg = format.eq_ignore_ascii_case("jpg") || format.eq_ignore_ascii_case("jpeg");
         let ext = if is_jpeg { "jpg" } else { "png" };
-        let filter_label = if is_jpeg { "JPEG Image" } else { "PNG Image" };
         let target_dpi = dpi.unwrap_or(200.0).clamp(72.0, 600.0);
 
         let (current_page, pdf_handle_existing) = match self.sessions.get(&doc_id) {
@@ -107,26 +173,10 @@ impl MiNoteEngineHandle {
             vec![current_page.min(doc.pages.len() - 1)]
         };
 
-        let target_dir_or_file = if is_all {
-            let Some(dir) = rfd::FileDialog::new().pick_folder() else {
-                return;
-            };
-            (dir, true)
-        } else {
-            let default_name = if doc.pages.len() > 1 {
-                format!("{stem}_page_{:03}.{ext}", page_indices[0] + 1)
-            } else {
-                format!("{stem}.{ext}")
-            };
-            let Some(file) = rfd::FileDialog::new()
-                .set_file_name(&default_name)
-                .add_filter(filter_label, &[ext])
-                .save_file()
-            else {
-                return;
-            };
-            (file, false)
-        };
+        if is_all {
+            let _ = std::fs::create_dir_all(target_path);
+        }
+        let target_dir_or_file = (target_path.to_path_buf(), is_all);
 
         // Open a temporary PDF handle only when exporting a closed PDF-backed document.
         let mut temp_pdf_handle = None;

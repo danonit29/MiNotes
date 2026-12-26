@@ -41,6 +41,38 @@ pub(super) fn sanitize_export_stem(title: &str) -> String {
 
 impl MiNoteEngineHandle {
     pub(super) fn export_minote(&mut self, id_str: &str) {
+        #[cfg(target_os = "android")]
+        {
+            let _ = id_str;
+            self.set_status("Use export_minote_to_path on Android", true);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let Ok(uuid) = uuid::Uuid::parse_str(id_str) else {
+                return;
+            };
+            let doc_id = DocId::from_uuid(uuid);
+            let title = if let Some(s) = self.sessions.get(&doc_id) {
+                s.doc.title.clone()
+            } else if let Ok(loaded) = self.workspace.load_document(doc_id) {
+                loaded.title
+            } else {
+                self.set_status("Export failed: document not found", true);
+                return;
+            };
+            let stem = sanitize_export_stem(&title);
+            let Some(out_path) = rfd::FileDialog::new()
+                .set_file_name(format!("{stem}.minote"))
+                .add_filter("MiNotes Package", &["minote"])
+                .save_file()
+            else {
+                return;
+            };
+            self.export_minote_to_path(id_str, &out_path);
+        }
+    }
+
+    pub(super) fn export_minote_to_path(&mut self, id_str: &str, out_path: &std::path::Path) {
         let Ok(uuid) = uuid::Uuid::parse_str(id_str) else {
             return;
         };
@@ -54,49 +86,84 @@ impl MiNoteEngineHandle {
             self.set_status("Export failed: document not found", true);
             return;
         };
-        let stem = sanitize_export_stem(&doc.title);
-        let Some(out_path) = rfd::FileDialog::new()
-            .set_file_name(format!("{stem}.minote"))
-            .add_filter("MiNotes Package", &["minote"])
-            .save_file()
-        else {
-            return;
-        };
-        match self.workspace.export_minote_archive(&doc, &out_path) {
+        match self.workspace.export_minote_archive(&doc, out_path) {
             Ok(()) => self.set_status(format!("Exported MiNotes: {}", out_path.display()), false),
             Err(e) => self.set_status(format!("Export error: {e}"), true),
         }
     }
 
     pub(super) fn merge_pdfs(&mut self) {
-        let Some(files) = rfd::FileDialog::new()
-            .add_filter("PDF", &["pdf"])
-            .pick_files()
-        else {
-            return;
-        };
+        #[cfg(target_os = "android")]
+        self.set_status("Use merge_pdfs_to_path on Android", true);
+        #[cfg(not(target_os = "android"))]
+        {
+            let Some(files) = rfd::FileDialog::new()
+                .add_filter("PDF", &["pdf"])
+                .pick_files()
+            else {
+                return;
+            };
+            if files.len() < 2 {
+                self.set_status("Select at least 2 PDFs to merge", true);
+                return;
+            }
+            let Some(out) = rfd::FileDialog::new()
+                .set_file_name("merged.pdf")
+                .add_filter("PDF", &["pdf"])
+                .save_file()
+            else {
+                return;
+            };
+            self.merge_pdfs_to_path(&files, &out);
+        }
+    }
+
+    pub(super) fn merge_pdfs_to_path(
+        &mut self,
+        files: &[std::path::PathBuf],
+        out: &std::path::Path,
+    ) {
         if files.len() < 2 {
             self.set_status("Select at least 2 PDFs to merge", true);
             return;
         }
-        let Some(out) = rfd::FileDialog::new()
-            .set_file_name("merged.pdf")
-            .add_filter("PDF", &["pdf"])
-            .save_file()
-        else {
-            return;
-        };
         let refs: Vec<&std::path::Path> = files.iter().map(|p| p.as_path()).collect();
-        match LopdfEditor::merge_pdfs(&refs, &out) {
+        match LopdfEditor::merge_pdfs(&refs, out) {
             Ok(()) => {
                 self.set_status(format!("Merged {} PDFs", files.len()), false);
-                self.import_pdf_path(&out, None);
+                self.import_pdf_path(out, None);
             }
             Err(e) => self.set_status(format!("Merge failed: {e}"), true),
         }
     }
 
     pub(super) fn split_current_pdf(&mut self) {
+        #[cfg(target_os = "android")]
+        self.set_status("Use split_current_pdf_to_path on Android", true);
+        #[cfg(not(target_os = "android"))]
+        {
+            let Some(id) = self.active_doc_id else {
+                return;
+            };
+            let Some(s) = self.sessions.get(&id) else {
+                return;
+            };
+            if s.doc.pdf_asset_path.is_none() {
+                return;
+            }
+            let page_num = (s.viewport.current_page as u32) + 1;
+            let Some(out) = rfd::FileDialog::new()
+                .set_file_name(format!("split_page_{page_num}.pdf"))
+                .add_filter("PDF", &["pdf"])
+                .save_file()
+            else {
+                return;
+            };
+            self.split_current_pdf_to_path(&out);
+        }
+    }
+
+    pub(super) fn split_current_pdf_to_path(&mut self, out: &std::path::Path) {
         let Some(id) = self.active_doc_id else {
             return;
         };
@@ -107,14 +174,7 @@ impl MiNoteEngineHandle {
             return;
         };
         let page_num = (s.viewport.current_page as u32) + 1;
-        let Some(out) = rfd::FileDialog::new()
-            .set_file_name(format!("split_page_{page_num}.pdf"))
-            .add_filter("PDF", &["pdf"])
-            .save_file()
-        else {
-            return;
-        };
-        match LopdfEditor::split_pdf(src, &[page_num], &out) {
+        match LopdfEditor::split_pdf(src, &[page_num], out) {
             Ok(()) => self.set_status(format!("Extracted page {page_num}"), false),
             Err(e) => self.set_status(format!("Split failed: {e}"), true),
         }

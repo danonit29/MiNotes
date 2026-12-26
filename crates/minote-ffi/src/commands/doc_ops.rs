@@ -143,24 +143,15 @@ impl MiNoteEngineHandle {
         };
         match kind {
             "import" => {
+                #[cfg(not(target_os = "android"))]
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("PDF & MiNotes", &["pdf", "minote"])
                     .pick_file()
                 {
-                    let ext = path
-                        .extension()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    if ext == "minote" {
-                        if let Ok(doc) = self.workspace.import_minote_archive(&path, folder_id) {
-                            let id = doc.id.as_str_hyphenated();
-                            self.open_doc_by_str(&id);
-                        }
-                    } else if ext == "pdf" {
-                        self.import_pdf_path(&path, folder_id);
-                    }
+                    self.import_file_from_path(&path);
                 }
+                #[cfg(target_os = "android")]
+                self.set_status("Use Android file picker to import files", true);
             }
             "notebook" => {
                 let doc = NoteDocument::new_notebook(
@@ -219,6 +210,31 @@ impl MiNoteEngineHandle {
                 }
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn import_file_from_path(&mut self, path: &std::path::Path) {
+        let folder_id = match self.filter {
+            LibraryFilter::Folder(fid) => Some(fid),
+            _ => None,
+        };
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext == "minote" {
+            match self.workspace.import_minote_archive(path, folder_id) {
+                Ok(doc) => {
+                    let id = doc.id.as_str_hyphenated();
+                    self.open_doc_by_str(&id);
+                }
+                Err(e) => self.set_status(format!("Import failed: {e}"), true),
+            }
+        } else if ext == "pdf" {
+            self.import_pdf_path(path, folder_id);
+        } else {
+            self.set_status(format!("Unsupported file type: {ext}"), true);
         }
     }
 

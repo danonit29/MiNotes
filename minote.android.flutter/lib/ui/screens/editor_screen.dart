@@ -1,0 +1,583 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/state/app_state.dart';
+import '../../core/theme/design_tokens.dart';
+import '../dialogs/export_image_dialog.dart';
+import '../dialogs/settings_dialog.dart';
+import '../widgets/contextual_pills.dart';
+import '../widgets/lucide_icons.dart';
+import '../widgets/shapes_floating_pill.dart';
+import '../widgets/text_box_overlay.dart';
+import '../widgets/window_chrome.dart';
+
+part 'editor/editor_painters.dart';
+part 'editor/editor_drawer.dart';
+part 'editor/editor_toolbar_items.dart';
+part 'editor/editor_flyouts.dart';
+part 'editor/editor_main_toolbar.dart';
+part 'editor/editor_canvas_viewport.dart';
+
+class EditorScreen extends StatefulWidget {
+  final MiNoteController controller;
+  const EditorScreen({super.key, required this.controller});
+
+  @override
+  State<EditorScreen> createState() => _EditorScreenState();
+}
+
+class _EditorScreenState extends State<EditorScreen> {
+  final TextEditingController _pdfSearchCtrl = TextEditingController();
+  final TextEditingController _textDocCtrl = TextEditingController();
+  final GlobalKey _canvasViewportKey = GlobalKey();
+  final LayerLink _moreLink = LayerLink();
+  final LayerLink _exportLink = LayerLink();
+  DateTime? _lastCanvasTapAt;
+  Offset? _lastCanvasTapPos;
+  String? _syncedTextDocId;
+  bool _showMoreTools = false;
+  bool _showColorFlyout = false;
+  bool _showExportFlyout = false;
+  bool _exportDialogOpen = false;
+  bool _settingsModalOpen = false;
+  bool _toastVisible = false;
+  String _toastMessage = '';
+  bool _toastIsError = false;
+  Timer? _toastTimer;
+  double _lastMeasuredCanvasW = 0.0;
+  double _lastMeasuredCanvasH = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.toastNotifier.addListener(_onToastEvent);
+    widget.controller.exportMenuNotifier.addListener(_onToggleExportMenu);
+  }
+
+  void _onToastEvent() {
+    if (!mounted) return;
+    final c = widget.controller;
+    _toastTimer?.cancel();
+    setState(() {
+      _toastMessage = c.statusMessage;
+      _toastIsError = c.statusIsError;
+      _toastVisible = true;
+    });
+    _toastTimer = Timer(Duration(milliseconds: c.statusIsError ? 4200 : 2800), () {
+      if (!mounted) return;
+      setState(() => _toastVisible = false);
+    });
+  }
+
+  void _onToggleExportMenu() {
+    if (!mounted) return;
+    final c = widget.controller;
+    if (c.focusMode || _settingsModalOpen || _exportDialogOpen) return;
+    setState(() {
+      _showExportFlyout = !_showExportFlyout;
+      if (_showExportFlyout) {
+        _showMoreTools = false;
+        _showColorFlyout = false;
+      }
+    });
+  }
+
+  void _closeToolbarFlyouts() {
+    if (_showMoreTools || _showColorFlyout || _showExportFlyout) {
+      setState(() {
+        _showMoreTools = false;
+        _showColorFlyout = false;
+        _showExportFlyout = false;
+      });
+    }
+  }
+
+  void _handleCanvasMeasure(double cw, double ch, double dpr) {
+    if ((_lastMeasuredCanvasW - cw).abs() >= 0.5 ||
+        (_lastMeasuredCanvasH - ch).abs() >= 0.5) {
+      _lastMeasuredCanvasW = cw;
+      _lastMeasuredCanvasH = ch;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.controller.setDpiScale(dpr);
+        widget.controller.resizeCanvas(cw, ch);
+      });
+    }
+  }
+
+  bool _checkCanvasDoubleTap(Offset pos) {
+    final now = DateTime.now();
+    final isDblTap = _lastCanvasTapAt != null &&
+        _lastCanvasTapPos != null &&
+        now.difference(_lastCanvasTapAt!).inMilliseconds <= 320 &&
+        (pos - _lastCanvasTapPos!).distance <= 14.0;
+    _lastCanvasTapAt = now;
+    _lastCanvasTapPos = pos;
+    return isDblTap;
+  }
+
+  @override
+  void dispose() {
+    _toastTimer?.cancel();
+    widget.controller.toastNotifier.removeListener(_onToastEvent);
+    widget.controller.exportMenuNotifier.removeListener(_onToggleExportMenu);
+    widget.controller.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
+    _pdfSearchCtrl.dispose();
+    _textDocCtrl.dispose();
+    super.dispose();
+  }
+
+  void _syncHwCanvasBounds() {
+    if (!mounted) return;
+    final c = widget.controller;
+    if (!c.inEditor ||
+        c.activeIsTextDoc ||
+        c.readOnly ||
+        c.activeTool == 'text' ||
+        _showMoreTools ||
+        _showColorFlyout ||
+        _showExportFlyout ||
+        _exportDialogOpen ||
+        c.editingText != null ||
+        _settingsModalOpen) {
+      c.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
+      return;
+    }
+    final box = _canvasViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) {
+      c.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
+      return;
+    }
+    final topLeft = box.localToGlobal(Offset.zero);
+    c.ensureHwPenAttached();
+    c.updateCanvasBounds(topLeft.dx, topLeft.dy, box.size.width, box.size.height);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    return ListenableBuilder(
+      listenable: Listenable.merge([c.hudNotifier, c.shellNotifier]),
+      builder: (context, _) {
+        final t = c.tokens;
+
+        if (c.activeIsTextDoc && _syncedTextDocId != c.activeDocId) {
+          _syncedTextDocId = c.activeDocId;
+          _textDocCtrl.text = c.textDocBody;
+        }
+        WidgetsBinding.instance.addPostFrameCallback((_) => _syncHwCanvasBounds());
+
+        return Container(
+          color: t.appBg,
+          child: Column(
+            children: [
+              // ==================== ROW 1: INTEGRATED TITLE & TAB BAR ====================
+              AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: c.focusMode
+                    ? const SizedBox.shrink()
+                    : MiNoteBrowserTabStrip(
+                        tokens: t,
+                        tabs: c.openTabs,
+                        homeActive: false,
+                        onHomeTap: () => c.dispatch({'cmd': 'go_home'}),
+                        onSwitchTab: (id) => c.dispatch({'cmd': 'switch_tab', 'id': id}),
+                        onCloseTab: (id) => c.dispatch({'cmd': 'close_tab', 'id': id}),
+                        onNewTab: () => c.dispatch({'cmd': 'create_new', 'kind': 'notebook'}),
+                        onRenameTab: (id, title) => c.dispatch({
+                          'cmd': 'rename_document',
+                          'id': id,
+                          'title': title,
+                        }),
+                      ),
+              ),
+
+              // ==================== ROW 2: MAIN TOOLBAR ====================
+              AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: c.focusMode
+                    ? const SizedBox.shrink()
+                    : _EditorMainToolbar(
+                        controller: c,
+                        tokens: t,
+                        moreLink: _moreLink,
+                        exportLink: _exportLink,
+                        showMoreTools: _showMoreTools,
+                        showExportFlyout: _showExportFlyout,
+                        onCloseFlyouts: _closeToolbarFlyouts,
+                        onToggleMoreTools: () => setState(() {
+                          _showMoreTools = !_showMoreTools;
+                          _showColorFlyout = false;
+                          _showExportFlyout = false;
+                        }),
+                        onToggleExportFlyout: () => setState(() {
+                          _showExportFlyout = !_showExportFlyout;
+                          _showMoreTools = false;
+                          _showColorFlyout = false;
+                        }),
+                        onOpenSettings: () => _openSettings(context),
+                      ),
+              ),
+
+              // ==================== MAIN WORKSPACE BODY ====================
+              Expanded(
+                child: Stack(
+                  children: [
+                    Row(
+                      children: [
+                        // Far-left Vertical Icon Rail (44px)
+                        if (!c.focusMode && !c.activeIsTextDoc)
+                          Container(
+                            width: 44,
+                            decoration: BoxDecoration(
+                              color: t.sidebar,
+                              border: Border(right: BorderSide(color: t.border)),
+                            ),
+                            child: Column(
+                              children: [
+                                const SizedBox(height: 10),
+                                AnimatedIconBtn(
+                                  lucideIcon: MiIcon.layoutGrid,
+                                  tokens: t,
+                                  active: c.editorSidebarTab == 'pages',
+                                  tooltip: 'Pages',
+                                  onTap: () => c.setEditorSidebarTab('pages'),
+                                ),
+                                const SizedBox(height: 6),
+                                AnimatedIconBtn(
+                                  lucideIcon: MiIcon.bookmark,
+                                  tokens: t,
+                                  active: c.editorSidebarTab == 'bookmarks',
+                                  tooltip: 'Bookmarks',
+                                  onTap: () => c.setEditorSidebarTab('bookmarks'),
+                                ),
+                                const SizedBox(height: 6),
+                                AnimatedIconBtn(
+                                  lucideIcon: MiIcon.layers,
+                                  tokens: t,
+                                  active: c.editorSidebarTab == 'outline',
+                                  tooltip: 'PDF Outline / Layers',
+                                  onTap: () => c.setEditorSidebarTab('outline'),
+                                ),
+                                const SizedBox(height: 6),
+                                AnimatedIconBtn(
+                                  lucideIcon: MiIcon.search,
+                                  tokens: t,
+                                  active: c.editorSidebarTab == 'search',
+                                  tooltip: 'Search PDF',
+                                  onTap: () => c.setEditorSidebarTab('search'),
+                                ),
+                              ],
+                            ),
+                          ),
+
+                        // Collapsible Left Drawer (Synchronized theme color; animated width only)
+                        if (!c.focusMode && !c.activeIsTextDoc)
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            width: c.editorDrawerOpen ? 172 : 0,
+                            decoration: const BoxDecoration(),
+                            clipBehavior: Clip.hardEdge,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: t.sidebar,
+                                border: c.editorDrawerOpen
+                                    ? Border(right: BorderSide(color: t.border))
+                                    : null,
+                              ),
+                              child: c.editorDrawerOpen
+                                  ? _EditorLeftDrawer(
+                                      controller: c,
+                                      tokens: t,
+                                      searchCtrl: _pdfSearchCtrl,
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ),
+
+                        // Center Document Canvas or Text Document Editor
+                        Expanded(
+                          child: c.activeIsTextDoc
+                              ? _EditorTextDocumentView(
+                                  controller: c,
+                                  tokens: t,
+                                  textDocCtrl: _textDocCtrl,
+                                )
+                              : _EditorCanvasViewport(
+                                  controller: c,
+                                  tokens: t,
+                                  canvasViewportKey: _canvasViewportKey,
+                                  onMeasure: _handleCanvasMeasure,
+                                  onDismissFlyouts: _closeToolbarFlyouts,
+                                  onCheckDoubleTap: _checkCanvasDoubleTap,
+                                ),
+                        ),
+                      ],
+                    ),
+
+                    // Floating Tool Popovers & Contextual Floating Sub-bars
+                    if (_showMoreTools && !c.readOnly)
+                      Positioned(
+                        left: 0,
+                        top: 0,
+                        child: CompositedTransformFollower(
+                          link: _moreLink,
+                          targetAnchor: Alignment.bottomCenter,
+                          followerAnchor: Alignment.topCenter,
+                          offset: const Offset(0, 6),
+                          showWhenUnlinked: false,
+                          child: _MoreToolsFlyout(
+                            controller: c,
+                            tokens: t,
+                            onClose: () => setState(() => _showMoreTools = false),
+                          ),
+                        ),
+                      ),
+                    if (!c.readOnly && !c.focusMode && !c.activeIsTextDoc && !c.subBarCollapsed)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        top: 10,
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: _buildEditorContextualPill(
+                            controller: c,
+                            tokens: t,
+                            onToggleColorFlyout: () =>
+                                setState(() => _showColorFlyout = !_showColorFlyout),
+                            onOpenMoreShapes: () => setState(() => _showMoreTools = true),
+                          ),
+                        ),
+                      ),
+                    if (_showExportFlyout && !c.focusMode)
+                      Positioned.fill(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onTap: () => setState(() => _showExportFlyout = false),
+                        ),
+                      ),
+                    if (_showExportFlyout && !c.focusMode)
+                      Positioned(
+                        left: 0,
+                        top: 0,
+                        child: CompositedTransformFollower(
+                          link: _exportLink,
+                          targetAnchor: Alignment.bottomRight,
+                          followerAnchor: Alignment.topRight,
+                          offset: const Offset(0, 6),
+                          showWhenUnlinked: false,
+                          child: _ExportFlyout(
+                            controller: c,
+                            tokens: t,
+                            onExportPdf: () {
+                              setState(() => _showExportFlyout = false);
+                              c.exportActiveDocument(kind: 'pdf');
+                            },
+                            onExportImage: () {
+                              setState(() => _showExportFlyout = false);
+                              _openExportImageDialog(context);
+                            },
+                            onExportMinote: () {
+                              setState(() => _showExportFlyout = false);
+                              c.exportActiveDocument(kind: 'minote');
+                            },
+                          ),
+                        ),
+                      ),
+                    if (_showColorFlyout && !c.readOnly)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        top: 62,
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: _ColorPaletteFlyout(
+                            controller: c,
+                            tokens: t,
+                            onClose: () => setState(() => _showColorFlyout = false),
+                          ),
+                        ),
+                      ),
+
+                    // Floating Export / Status Toast Pill
+                    Positioned(
+                      right: 18,
+                      bottom: 18,
+                      child: IgnorePointer(
+                        ignoring: !_toastVisible,
+                        child: AnimatedOpacity(
+                          opacity: _toastVisible ? 1.0 : 0.0,
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutCubic,
+                          child: AnimatedSlide(
+                            offset: _toastVisible ? Offset.zero : const Offset(0, 0.25),
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            child: Container(
+                              constraints: const BoxConstraints(maxWidth: 420),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: _toastIsError ? const Color(0xFF991B1B) : t.surface,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: _toastIsError ? const Color(0xFFEF4444) : t.border,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: t.isDark ? 0.45 : 0.16),
+                                    blurRadius: 16,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  LucideIcon(
+                                    _toastIsError ? MiIcon.alertCircle : MiIcon.check,
+                                    size: 16,
+                                    color: _toastIsError ? Colors.white : t.accent,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      _toastMessage,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: _toastIsError ? Colors.white : t.textPrimary,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    // Floating Exit Focus Mode Pill
+                    if (c.focusMode)
+                      Positioned(
+                        right: 16,
+                        top: 16,
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: c.toggleFocusMode,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: t.accent,
+                                borderRadius: BorderRadius.circular(20),
+                                boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 12)],
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.fullscreen_exit_rounded, color: Colors.white, size: 17),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Exit Focus',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _openExportImageDialog(BuildContext context) {
+    final c = widget.controller;
+    _exportDialogOpen = true;
+    c.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
+    showGeneralDialog<ExportImageOptions>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Export Image',
+      barrierColor: Colors.black54,
+      transitionDuration: const Duration(milliseconds: 190),
+      transitionBuilder: (ctx, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween(begin: 0.95, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (_, _, _) => ExportImageDialog(
+        tokens: c.tokens,
+        currentPage: c.currentPage,
+        pageCount: c.pageCount,
+        showReadingColorsOption: c.activeIsPdf && c.readingMode != 'original',
+        readingModeLabel: c.readingMode,
+      ),
+    ).then((opts) {
+      _exportDialogOpen = false;
+      _syncHwCanvasBounds();
+      if (opts != null && mounted) {
+        c.exportActiveDocument(
+          kind: 'image',
+          scope: opts.scope,
+          format: opts.format,
+          dpi: opts.dpi,
+          useReadingColors: opts.useReadingColors,
+        );
+      }
+    });
+  }
+
+  void _openSettings(BuildContext context) {
+    _settingsModalOpen = true;
+    widget.controller.updateCanvasBounds(0.0, 0.0, 0.0, 0.0);
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Settings',
+      barrierColor: Colors.black54,
+      transitionDuration: const Duration(milliseconds: 190),
+      transitionBuilder: (ctx, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween(begin: 0.95, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (_, _, _) => SettingsDialog(controller: widget.controller),
+    ).then((_) {
+      _settingsModalOpen = false;
+      _syncHwCanvasBounds();
+    });
+  }
+}

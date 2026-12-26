@@ -12,7 +12,9 @@ use minote_graphics::{
 use minote_pdf::{PdfSource, RenderRequest};
 #[cfg(target_os = "windows")]
 use minote_platform::windows::Win32PenProvider;
-use minote_platform::{PenEvent, PenInputProvider};
+#[cfg(target_os = "windows")]
+use minote_platform::PenInputProvider;
+use minote_platform::PenEvent;
 use minote_storage::CachedTileKey;
 
 use super::dto::{EngineCommand, HudSnapshotDto};
@@ -85,9 +87,14 @@ fn needs_library_snapshot(cmd: &EngineCommand) -> bool {
             | EngineCommand::MoveDocuments { .. }
             | EngineCommand::DuplicateDocuments { .. }
             | EngineCommand::MergePdf
+            | EngineCommand::MergePdfPaths { .. }
             | EngineCommand::SplitPdf
+            | EngineCommand::SplitPdfToPath { .. }
+            | EngineCommand::ImportFilePath { .. }
             | EngineCommand::ExportPdf { .. }
+            | EngineCommand::ExportPdfToPath { .. }
             | EngineCommand::ExportMinote { .. }
+            | EngineCommand::ExportMinoteToPath { .. }
             | EngineCommand::SaveAll
     )
 }

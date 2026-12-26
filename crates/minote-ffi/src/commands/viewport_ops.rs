@@ -239,6 +239,60 @@ impl MiNoteEngineHandle {
         }
     }
 
+    pub(super) fn insert_image_from_path(
+        &mut self,
+        src_path: &std::path::Path,
+        x: Option<f32>,
+        y: Option<f32>,
+    ) {
+        if let Some(id) = self.active_doc_id {
+            let assets_dir = self.workspace.doc_dir(id).join("assets");
+            let jp = self.workspace.journal_path(id);
+            if let Some(s) = self.sessions.get_mut(&id) {
+                let target_screen = ScreenPoint {
+                    x: x.unwrap_or(s.viewport.viewport_w * 0.5),
+                    y: y.unwrap_or(s.viewport.viewport_h * 0.5),
+                };
+                let (page_idx, page_pt) = s
+                    .viewport
+                    .hit_test_page_with_xform(&s.doc.pages, target_screen)
+                    .map(|(idx, pt, _)| (idx, pt))
+                    .unwrap_or_else(|| {
+                        let idx = s
+                            .viewport
+                            .current_page
+                            .min(s.doc.pages.len().saturating_sub(1));
+                        let pt = s
+                            .doc
+                            .pages
+                            .get(idx)
+                            .map_or(PagePoint::new(200.0, 200.0), |p| {
+                                PagePoint::new(p.width_pt * 0.5, p.height_pt * 0.5)
+                            });
+                        (idx, pt)
+                    });
+                if let Some(img) = crate::input::pen_input::insert_image_from_path_at(
+                    &assets_dir,
+                    &jp,
+                    s,
+                    page_idx,
+                    page_pt,
+                    src_path,
+                ) {
+                    self.lasso.clear();
+                    self.lasso.page_index = Some(page_idx);
+                    self.lasso.selected_images.push(img.id);
+                    self.lasso.selected_bounds = Some(img.rect_pt);
+                    self.active_tool = ToolKind::Lasso;
+                    self.status_message = "Inserted image".to_string();
+                    self.dirty_canvas = true;
+                } else {
+                    self.set_status("Failed to insert image", true);
+                }
+            }
+        }
+    }
+
     pub(super) fn insert_image_from_dialog(&mut self) {
         if let Some(id) = self.active_doc_id {
             let assets_dir = self.workspace.doc_dir(id).join("assets");

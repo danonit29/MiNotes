@@ -1,0 +1,154 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+
+/// Android-specific OS integration: sandboxed storage, SAF file picking, Share Sheet & System UI.
+class AndroidPlatformBridge {
+  AndroidPlatformBridge._();
+
+  static Future<String> resolveDataDir() async {
+    final docsDir = await getApplicationDocumentsDirectory();
+    final dataDir = Directory('${docsDir.path}${Platform.pathSeparator}MiNoteData');
+    if (!await dataDir.exists()) {
+      await dataDir.create(recursive: true);
+    }
+    return dataDir.path;
+  }
+
+  static Future<Directory> _ensureSubTempDir(String folder) async {
+    final tempDir = await getTemporaryDirectory();
+    final dir = Directory('${tempDir.path}${Platform.pathSeparator}$folder');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  static String _sanitizeFileName(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), '_').trim();
+    return cleaned.isEmpty ? 'document' : cleaned;
+  }
+
+  /// Ensures a picked file exists as a readable local filesystem path for the Rust core.
+  static Future<String?> _materializePickedFile(PlatformFile file) async {
+    final directPath = file.path;
+    if (directPath != null && directPath.isNotEmpty) {
+      final f = File(directPath);
+      if (await f.exists()) {
+        return directPath;
+      }
+    }
+    final importDir = await _ensureSubTempDir('minote_imports');
+    final safeName = _sanitizeFileName(file.name);
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final outFile = File('${importDir.path}${Platform.pathSeparator}${stamp}_$safeName');
+    final sink = outFile.openWrite();
+    try {
+      await for (final chunk in file.readAsByteStream()) {
+        sink.add(chunk);
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+    return outFile.path;
+  }
+
+  static Future<String?> pickImportDocumentPath() async {
+    final picked = await FilePicker.pickFile(
+      dialogTitle: 'Import PDF or MiNotes',
+      type: FileType.custom,
+      allowedExtensions: const ['pdf', 'minote'],
+    );
+    if (picked == null) return null;
+    return _materializePickedFile(picked);
+  }
+
+  static Future<String?> pickImagePath() async {
+    final picked = await FilePicker.pickFile(
+      dialogTitle: 'Insert Image or SVG',
+      type: FileType.custom,
+      allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'svg', 'svgz'],
+    );
+    if (picked == null) return null;
+    return _materializePickedFile(picked);
+  }
+
+  static Future<List<String>> pickPdfPathsForMerge() async {
+    final files = await FilePicker.pickFiles(
+      dialogTitle: 'Select at least 2 PDFs to merge',
+      type: FileType.custom,
+      allowedExtensions: const ['pdf'],
+    );
+    final out = <String>[];
+    for (final file in files) {
+      final local = await _materializePickedFile(file);
+      if (local != null) {
+        out.add(local);
+      }
+    }
+    return out;
+  }
+
+  static Future<String> buildExportTargetPath(String fileName) async {
+    final exportDir = await _ensureSubTempDir('minote_exports');
+    final safeName = _sanitizeFileName(fileName);
+    return '${exportDir.path}${Platform.pathSeparator}$safeName';
+  }
+
+  static Future<Directory> buildExportDirectory(String folderName) async {
+    final exportDir = await _ensureSubTempDir('minote_exports');
+    final safeName = _sanitizeFileName(folderName);
+    final target = Directory('${exportDir.path}${Platform.pathSeparator}$safeName');
+    if (await target.exists()) {
+      await target.delete(recursive: true);
+    }
+    await target.create(recursive: true);
+    return target;
+  }
+
+  static Future<void> shareFiles(List<String> paths, {String? subject}) async {
+    final xFiles = <XFile>[];
+    for (final path in paths) {
+      if (await File(path).exists()) {
+        xFiles.add(XFile(path));
+      }
+    }
+    if (xFiles.isEmpty) return;
+    await SharePlus.instance.share(
+      ShareParams(files: xFiles, subject: subject),
+    );
+  }
+
+  static Future<void> shareDirectoryFiles(Directory dir, {String? subject}) async {
+    if (!await dir.exists()) return;
+    final files = dir
+        .listSync()
+        .whereType<File>()
+        .map((f) => f.path)
+        .toList()
+      ..sort();
+    await shareFiles(files, subject: subject);
+  }
+
+  static void applySystemUi({required bool isDark}) {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setSystemUIOverlayStyle(
+      SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+        systemNavigationBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+      ),
+    );
+  }
+
+  static void hapticSelection() {
+    HapticFeedback.selectionClick();
+  }
+}

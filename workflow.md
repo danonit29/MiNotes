@@ -6,8 +6,8 @@ Tài liệu này là **Nguồn Sự Thật Duy Nhất (SSOT)** mô tả đầy �
 
 ## 1. Tổng Quan Dự Án & Tech Stack Thực Tế
 
-- **Mục tiêu**: Ứng dụng ghi chú viết tay, vở điện tử, bảng trắng vô tận, ghi chú văn bản và trình đọc/chú thích PDF hiệu năng cao trên Desktop (mở rộng Android dùng chung Flutter UI + Rust Core), tối ưu cho bảng vẽ **XP-Pen** và thao tác chuột/phím.
-- **Kiến trúc lai hiệu năng cao**: **Flutter Windows Desktop** (`minote.desktop.flutter`, UI 60–144 FPS + animation mượt) kết nối với **Shared Rust Core** (Edition 2024) qua cầu **C-ABI FFI (`minote_ffi.dll`)** dùng `dart:ffi`. Không dùng Electron/WebView.
+- **Mục tiêu**: Ứng dụng ghi chú viết tay, vở điện tử, bảng trắng vô tận, ghi chú văn bản và trình đọc/chú thích PDF hiệu năng cao trên Desktop & Android (dùng chung Shared Rust Core Edition 2024 qua C-ABI FFI; tách biệt hoàn toàn 2 app shell `minote.desktop.flutter/` và `minote.android.flutter/`), tối ưu cho bảng vẽ **XP-Pen**, bút **Stylus/S-Pen** và thao tác chuột/phím/cảm ứng.
+- **Kiến trúc lai hiệu năng cao**: **Flutter Windows Desktop** (`minote.desktop.flutter`) và **Flutter Android** (`minote.android.flutter`, `arm64-v8a`, `API 24+`) kết nối độc lập với **Shared Rust Core** (Edition 2024) qua cầu **C-ABI FFI (`minote_ffi.dll` / `libminote_ffi.so`)** dùng `dart:ffi`. Không dùng Electron/WebView.
 - **Thành phần công nghệ chính**:
   - **Desktop UI**: **Flutter** (`3.50.1` / Dart `3.14.0`, `material_ui: ^1.1.0`, `ffi: ^2.1.3`) với custom borderless Win32 Chrome (`WM_NCCALCSIZE`, `WM_NCHITTEST`) tại `minote.desktop.flutter/`.
   - **Rust FFI Bridge**: `crates/minote-ffi` (`cdylib` + `rlib`, xuất `minote_ffi.dll`, JSON command dispatch + binary pixel buffer straight RGBA8).
@@ -157,7 +157,22 @@ J:\MiNotes\
 │                   ├── pdf.rs                  # Export Vector PDF & phân trang TextDocument
 │                   └── image.rs                # Export PNG/JPEG đa trang, crop whiteboard & mã hóa ảnh
 │
-└── minote.desktop.flutter/                     # [L6] Ứng dụng Flutter Desktop (xuất ra MiNote.exe + nhúng minote_ffi.dll)
+├── minote.desktop.flutter/                     # [L6-Win] Ứng dụng Flutter Desktop (xuất ra MiNote.exe + nhúng minote_ffi.dll)
+        ├── ...                                 # (Giữ nguyên hoàn toàn, tách biệt khỏi bản Android)
+
+└── minote.android.flutter/                     # [L6-Android] Ứng dụng Flutter Android độc lập (API 24+, arm64-v8a, libminote_ffi.so)
+        ├── pubspec.yaml                        # material_ui, ffi, path_provider, file_picker, share_plus, cupertino_icons
+        ├── android/                            # Gradle Kotlin DSL, release signing qua key.properties (gitignored), jniLibs/arm64-v8a/
+        ├── lib/
+        │   ├── main.dart                       # Khởi tạo async MiNoteData sandbox, edge-to-edge SystemChrome, PopScope, SafeArea
+        │   ├── core/
+        │   │   ├── bridge/
+        │   │   │   ├── minote_ffi.dart         # Wrapper dart:ffi nạp DynamicLibrary.open('libminote_ffi.so')
+        │   │   │   └── android_platform.dart   # SAF file picker, materializer content://, Share Sheet, haptics & System UI
+        │   │   ├── theme/design_tokens.dart    # Đồng bộ token Dark/Light
+        │   │   └── state/                      # State tách biệt: fingerDrawEnabled, path-based import/export, DPR cap 2.0
+        │   └── ui/                             # Responsive phone (< 720dp) + tablet, không dùng Win32WindowControls; cử chỉ 1 ngón pan / 2 ngón pinch-zoom
+        └── test/widget_test.dart               # Kiểm thử Design Tokens & Android chrome
         ├── pubspec.yaml                        # material_ui: ^1.1.0, ffi: ^2.1.3, cupertino_icons: ^1.0.8
         ├── pubspec.lock
         ├── analysis_options.yaml
@@ -364,5 +379,10 @@ Mọi đợt chỉnh sửa code **bắt buộc** đi qua đầy đủ các bư�
    ```
    - Yêu cầu: tồn tại đồng thời `MiNote.exe` và `minote_ffi.dll` trong `J:\MiNotes\minote.desktop.flutter\build\windows\x64\runner\Release\`, thoát sạch `SMOKE_EXIT=0`, khởi tạo `MiNoteData/` và hiển thị UI không crash.
 4. **Kỷ luật Git (Local Only)**:
-   - **CẤM** dùng `git add .` hoặc `git add -A`. Chỉ stage đích danh các tệp nguồn (`workflow.md`, `.gitignore`, `Cargo.toml`, `Cargo.lock`, `crates/...`, `minote.desktop.flutter/...`).
+   - **CẤM** dùng `git add .` hoặc `git add -A`. Chỉ stage đích danh các tệp nguồn (`workflow.md`, `.gitignore`, `Cargo.toml`, `Cargo.lock`, `crates/...`, `minote.desktop.flutter/...`, `minote.android.flutter/...`, `build_android.bat`).
    - **CHỈ commit local** theo chuẩn Conventional Commits. **TUYỆT ĐỐI KHÔNG `git push`** trừ khi người dùng yêu cầu rõ ràng.
+
+### 6.1. Quy Trình Build Android (`build_android.bat`)
+- Cô lập `rfd` bằng `[target.'cfg(not(target_os = "android"))'.dependencies]` trong `crates/minote-ffi/Cargo.toml`; mọi luồng import/export/insert ảnh trên Android đi qua JSON command nhận path (`ImportFilePath`, `InsertImagePath`, `ExportPdfToPath`, `ExportMinoteToPath`, `ExportImageToPath`, `MergePdfPaths`, `SplitPdfToPath`).
+- Ngân sách `LruTileCache` mặc định trên Android: `64 MB` (`128 MB` trên Desktop), raster DPR giới hạn `<= 2.0`.
+- Chạy `J:\MiNotes\build_android.bat`: `cargo ndk -t arm64-v8a --platform 24` → `flutter analyze` (`0 issues`) → `flutter test` → `flutter build apk --release` (ký bằng `android/key.properties` ngoài git).

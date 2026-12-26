@@ -277,7 +277,44 @@ pub(crate) enum EngineCommand {
         use_reading_colors: bool,
     },
     MergePdf,
+    MergePdfPaths {
+        paths: Vec<String>,
+        out_path: String,
+    },
     SplitPdf,
+    SplitPdfToPath {
+        out_path: String,
+    },
+    ImportFilePath {
+        path: String,
+    },
+    ExportPdfToPath {
+        id: String,
+        out_path: String,
+    },
+    ExportMinoteToPath {
+        id: String,
+        out_path: String,
+    },
+    ExportImageToPath {
+        id: String,
+        out_path: String,
+        #[serde(default)]
+        scope: String,
+        #[serde(default)]
+        format: String,
+        #[serde(default)]
+        dpi: Option<f32>,
+        #[serde(default)]
+        use_reading_colors: bool,
+    },
+    InsertImagePath {
+        path: String,
+        #[serde(default)]
+        x: Option<f32>,
+        #[serde(default)]
+        y: Option<f32>,
+    },
     SelectTool {
         tool: String,
     },

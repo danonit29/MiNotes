@@ -103,7 +103,13 @@ impl MiNoteEngineHandle {
                 self.duplicate_docs(&ids);
             }
             EngineCommand::ExportPdf { id } => self.export_pdf(&id),
+            EngineCommand::ExportPdfToPath { id, out_path } => {
+                self.export_pdf_to_path(&id, std::path::Path::new(&out_path));
+            }
             EngineCommand::ExportMinote { id } => self.export_minote(&id),
+            EngineCommand::ExportMinoteToPath { id, out_path } => {
+                self.export_minote_to_path(&id, std::path::Path::new(&out_path));
+            }
             EngineCommand::ExportImage {
                 id,
                 scope,
@@ -113,8 +119,39 @@ impl MiNoteEngineHandle {
             } => {
                 self.export_image(&id, &scope, &format, dpi, use_reading_colors);
             }
+            EngineCommand::ExportImageToPath {
+                id,
+                out_path,
+                scope,
+                format,
+                dpi,
+                use_reading_colors,
+            } => {
+                self.export_image_to_path(
+                    &id,
+                    std::path::Path::new(&out_path),
+                    &scope,
+                    &format,
+                    dpi,
+                    use_reading_colors,
+                );
+            }
             EngineCommand::MergePdf => self.merge_pdfs(),
+            EngineCommand::MergePdfPaths { paths, out_path } => {
+                let pbufs: Vec<std::path::PathBuf> =
+                    paths.into_iter().map(std::path::PathBuf::from).collect();
+                self.merge_pdfs_to_path(&pbufs, std::path::Path::new(&out_path));
+            }
             EngineCommand::SplitPdf => self.split_current_pdf(),
+            EngineCommand::SplitPdfToPath { out_path } => {
+                self.split_current_pdf_to_path(std::path::Path::new(&out_path));
+            }
+            EngineCommand::ImportFilePath { path } => {
+                self.import_file_from_path(std::path::Path::new(&path));
+            }
+            EngineCommand::InsertImagePath { path, x, y } => {
+                self.insert_image_from_path(std::path::Path::new(&path), x, y);
+            }
             EngineCommand::SelectTool { tool } => {
                 if tool == "ruler" {
                     self.ruler.visible = !self.ruler.visible;

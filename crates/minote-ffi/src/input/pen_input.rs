@@ -445,9 +445,28 @@ pub(crate) fn insert_image_dialog_at(
     page_idx: usize,
     page_pt: minote_core::PagePoint,
 ) -> Option<ImageObject> {
-    let src_path = rfd::FileDialog::new()
-        .add_filter("Images & SVG", &["png", "jpg", "jpeg", "webp", "svg", "svgz"])
-        .pick_file()?;
+    #[cfg(not(target_os = "android"))]
+    {
+        let src_path = rfd::FileDialog::new()
+            .add_filter("Images & SVG", &["png", "jpg", "jpeg", "webp", "svg", "svgz"])
+            .pick_file()?;
+        insert_image_from_path_at(assets_dir, journal_path, session, page_idx, page_pt, &src_path)
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = (assets_dir, journal_path, session, page_idx, page_pt);
+        None
+    }
+}
+
+pub(crate) fn insert_image_from_path_at(
+    assets_dir: &std::path::Path,
+    journal_path: &std::path::Path,
+    session: &mut crate::OpenDocSession,
+    page_idx: usize,
+    page_pt: minote_core::PagePoint,
+    src_path: &std::path::Path,
+) -> Option<ImageObject> {
     let ext = src_path
         .extension()
         .and_then(|e| e.to_str())
@@ -456,7 +475,7 @@ pub(crate) fn insert_image_dialog_at(
     let file_name = format!("{}.{}", uuid::Uuid::new_v4(), ext);
     std::fs::create_dir_all(assets_dir).ok()?;
     let dst_path = assets_dir.join(&file_name);
-    std::fs::copy(&src_path, &dst_path).ok()?;
+    std::fs::copy(src_path, &dst_path).ok()?;
 
     let (nat_w, nat_h) = probe_image_natural_size(&dst_path).unwrap_or((240.0, 180.0));
     let page = session.doc.pages.get(page_idx)?;

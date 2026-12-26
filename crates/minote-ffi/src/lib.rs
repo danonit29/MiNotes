@@ -145,7 +145,12 @@ impl MiNoteEngineHandle {
             wakeup_clone.store(true, Ordering::Release);
         });
 
-        let tile_cache = Arc::new(Mutex::new(LruTileCache::new(128 * 1024 * 1024)));
+        let tile_cache_bytes = if cfg!(target_os = "android") {
+            64 * 1024 * 1024
+        } else {
+            128 * 1024 * 1024
+        };
+        let tile_cache = Arc::new(Mutex::new(LruTileCache::new(tile_cache_bytes)));
         let render_worker = FrameRenderWorker::new(tile_cache.clone());
 
         Ok(Self {

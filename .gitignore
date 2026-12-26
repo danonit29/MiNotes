@@ -13,3 +13,15 @@ minote.desktop.flutter/.dart_tool/
 minote.desktop.flutter/.flutter-plugins
 minote.desktop.flutter/.flutter-plugins-dependencies
 minote.desktop.flutter/windows/flutter/ephemeral/
+
+# Android Flutter build outputs, native libs & signing secrets
+minote.android.flutter/build/
+minote.android.flutter/.dart_tool/
+minote.android.flutter/.flutter-plugins
+minote.android.flutter/.flutter-plugins-dependencies
+minote.android.flutter/android/app/src/main/jniLibs/**/*.so
+minote.android.flutter/android/key.properties
+minote.android.flutter/android/**/*.jks
+minote.android.flutter/android/**/*.keystore
+*.jks
+*.keystore
