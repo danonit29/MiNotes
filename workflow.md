@@ -173,15 +173,22 @@ J:\MiNotes\
         │       │   └── shapes_floating_pill.dart # Thanh pill hình học nổi ngang (Fill, Elbow/Curved, Rect/Ellipse/Triangle/Diamond/RoundedRect)
         │       ├── dialogs/settings_dialog.dart# Modal Settings: Theme, Pen Backend (Windows Ink/WinTab), Pressure Curve & Test Pad
         │       ├── screens/
-        │       │   ├── library_screen.dart     # Màn hình Library (layout, filter, dialogs)
+        │       │   ├── library_screen.dart     # Màn hình Library (layout, sidebar resizer, 4-state grid & filters)
         │       │   ├── library/
         │       │   │   ├── library_sidebar_widgets.dart # Sidebar nav, folder rows & + New menu 7 mục
-        │       │   │   └── library_cards.dart  # Document cards, bìa vở/PDF & Folder grid cards
-        │       │   ├── editor_screen.dart      # Màn hình Editor (TabBar, Toolbar, Canvas viewport & gestures)
+        │       │   │   ├── library_cards.dart  # _DocumentGridCard (cover stack, badges & actions)
+        │       │   │   ├── library_cover_painters.dart # Bìa vở gáy màu & bìa PDF núi tuyết (_AlpineCoverPainter)
+        │       │   │   ├── library_folder_cards.dart # Folder grid cards, preview & painters
+        │       │   │   ├── library_selection_bar.dart # Thanh chọn nhiều Liquid Glass & _LiquidBarButton
+        │       │   │   └── library_dialogs.dart # Dialogs Move, New Folder, Rename Folder & Rename Document
+        │       │   ├── editor_screen.dart      # Màn hình Editor (TabBar, shell layout, Drawer, Flyouts & Toast)
         │       │   └── editor/
+        │       │       ├── editor_main_toolbar.dart # Main Toolbar responsive (left/center/right, breakpoint 1120px)
+        │       │       ├── editor_canvas_viewport.dart # Canvas viewport, pointer/scroll router, TextDoc view & contextual pill
         │       │       ├── editor_painters.dart # _CanvasScenePainter & _LiveOverlayPainter (GPU ui.Vertices)
         │       │       ├── editor_drawer.dart  # Left Drawer (Pages, Bookmarks, Outline, PDF Search)
-        │       │       └── editor_flyouts.dart # Popovers Pen/Width/Color/More & Toolbar chips
+        │       │       ├── editor_toolbar_items.dart # Nút công cụ tùy chỉnh & pill dropdown trên toolbar
+        │       │       └── editor_flyouts.dart # Popovers Pen/Width/Color/More & Export flyout
         └── test/
             └── widget_test.dart                # Kiểm thử Design Tokens & Window Chrome widgets
 ```
