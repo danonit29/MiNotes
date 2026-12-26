@@ -1,19 +1,17 @@
-//! Pen/stylus input routing, active shape drag, lasso transforms, and ink finishing.
+//! Pen/stylus input routing, active shape drag, and ink stroke finishing.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use minote_core::{ObjectId, PenSample, PointerKind, ScreenPoint, ToolKind, pen::PenButtonAction};
+use minote_core::{ObjectId, PenSample, PointerKind, ToolKind, pen::PenButtonAction};
 use minote_engine::{
-    ImageObject, LaserTrailPoint, PageLayoutMode, ShapeObject, TapeObject, erase_partial_stroke,
-    recognize_smart_shape,
+    ImageObject, LaserTrailPoint, PageLayoutMode, ShapeObject, TapeObject, recognize_smart_shape,
 };
 use minote_graphics::probe_image_natural_size;
 use minote_storage::DocumentCommand;
 
-use crate::input::shape_ops::{
-    apply_lasso_transform, begin_lasso_transform, build_drag_shape, eraser_hits_shape,
-    selected_content,
-};
+use crate::input::eraser_ops::handle_eraser_point;
+use crate::input::lasso_ops::handle_lasso_point;
+use crate::input::shape_ops::build_drag_shape;
 use crate::{MiNoteEngineHandle, PALETTE};
 
 impl MiNoteEngineHandle {
@@ -41,188 +39,6 @@ impl MiNoteEngineHandle {
                 self.active_shape_style,
             ),
         ))
-    }
-
-    /// Removes every lasso-selected stroke / shape / text as one undoable step.
-    pub(crate) fn delete_lasso_selection(&mut self) {
-        let Some(page_idx) = self.lasso.page_index else {
-            return;
-        };
-        if !self.lasso.has_selection() {
-            return;
-        }
-        let Some(doc_id) = self.active_doc_id else {
-            return;
-        };
-        let jp = self.workspace.journal_path(doc_id);
-        let Some(s) = self.sessions.get_mut(&doc_id) else {
-            return;
-        };
-        let Some(page) = s.doc.pages.get(page_idx) else {
-            return;
-        };
-        let sel = selected_content(&self.lasso, page);
-        let cmd = DocumentCommand::PatchPageContent {
-            page_index: page_idx,
-            removed_strokes: sel.strokes,
-            added_strokes: Vec::new(),
-            removed_shapes: sel.shapes,
-            added_shapes: Vec::new(),
-            removed_texts: sel.texts,
-            added_texts: Vec::new(),
-            removed_images: sel.images,
-            added_images: Vec::new(),
-        };
-        s.history.execute(cmd, &mut s.doc, Some(&jp));
-        s.doc.modified_at = chrono::Utc::now();
-        self.lasso.clear();
-        self.dirty_canvas = true;
-    }
-
-    /// Commits a finished lasso move / resize / rotate drag into history as a single undo step.
-    pub(crate) fn commit_lasso_transform(&mut self) {
-        self.lasso.preview_box = None;
-        let Some(tf) = self.lasso_transform.take() else {
-            return;
-        };
-        if tf.mode == super::shape_ops::LassoDragMode::Rotate {
-            self.lasso.rotate_side =
-                minote_engine::rotate_handle_side_by_angle(self.lasso.rotate_side, tf.last_delta_rad);
-        }
-        if !tf.changed {
-            return;
-        }
-        let Some(doc_id) = self.active_doc_id else {
-            return;
-        };
-        let jp = self.workspace.journal_path(doc_id);
-        let Some(s) = self.sessions.get_mut(&doc_id) else {
-            return;
-        };
-        let Some(page) = s.doc.pages.get_mut(tf.page_index) else {
-            return;
-        };
-        let added = selected_content(&self.lasso, page);
-        let removed_strokes = tf
-            .before_strokes
-            .iter()
-            .filter(|st| self.lasso.selected_strokes.contains(&st.id))
-            .cloned()
-            .collect();
-        let removed_shapes = tf
-            .before_shapes
-            .iter()
-            .filter(|sh| self.lasso.selected_shapes.contains(&sh.id))
-            .cloned()
-            .collect();
-        let removed_texts = tf
-            .before_texts
-            .iter()
-            .filter(|tx| self.lasso.selected_texts.contains(&tx.id))
-            .cloned()
-            .collect();
-        let removed_images = tf
-            .before_images
-            .iter()
-            .filter(|img| self.lasso.selected_images.contains(&img.id))
-            .cloned()
-            .collect();
-        page.strokes = tf.before_strokes;
-        page.shapes = tf.before_shapes;
-        page.texts = tf.before_texts;
-        page.images = tf.before_images;
-        s.history.execute(
-            DocumentCommand::PatchPageContent {
-                page_index: tf.page_index,
-                removed_strokes,
-                added_strokes: added.strokes,
-                removed_shapes,
-                added_shapes: added.shapes,
-                removed_texts,
-                added_texts: added.texts,
-                removed_images,
-                added_images: added.images,
-            },
-            &mut s.doc,
-            Some(&jp),
-        );
-        s.doc.modified_at = chrono::Utc::now();
-        self.dirty_canvas = true;
-    }
-
-    fn update_lasso_hover_side(&mut self, screen_pos: ScreenPoint) -> bool {
-        let Some(sb) = self.lasso.selected_bounds else {
-            return false;
-        };
-        let Some(sel_page) = self.lasso.page_index else {
-            return false;
-        };
-        let Some(doc_id) = self.active_doc_id else {
-            return false;
-        };
-        self.hydrate_visible_pages(doc_id);
-        let Some(session) = self.sessions.get(&doc_id) else {
-            return false;
-        };
-        let Some(placed) = session
-            .viewport
-            .visible_pages(&session.doc.pages)
-            .into_iter()
-            .find(|p| p.page_index == sel_page)
-        else {
-            return false;
-        };
-        let xf = placed.xform;
-        let pt = xf.screen_to_page(screen_pos);
-        if pt.x >= sb[0] && pt.x <= sb[2] && pt.y >= sb[1] && pt.y <= sb[3] {
-            return false;
-        }
-        let (vw, vh) = (session.viewport.viewport_w, session.viewport.viewport_h);
-        let (cur_side, _, cur_handle_pt) =
-            minote_engine::resolve_lasso_rotate_handle(sb, self.lasso.rotate_side, &xf, vw, vh, 1.0);
-        let cur_handle_px = xf.page_to_screen(cur_handle_pt);
-        let cur_dist = ((screen_pos.x - cur_handle_px.x).powi(2)
-            + (screen_pos.y - cur_handle_px.y).powi(2))
-        .sqrt();
-        if cur_dist <= 28.0 {
-            return false;
-        }
-
-        let offset_pt = 24.0 / xf.scale.max(0.25);
-        let mut best_side = None;
-        let mut best_dist = f32::MAX;
-        for cand in [
-            minote_engine::RotateHandleSide::Top,
-            minote_engine::RotateHandleSide::Right,
-            minote_engine::RotateHandleSide::Bottom,
-            minote_engine::RotateHandleSide::Left,
-        ] {
-            let (resolved, _, h_pt) =
-                minote_engine::resolve_lasso_rotate_handle(sb, cand, &xf, vw, vh, 1.0);
-            if resolved != cand {
-                continue;
-            }
-            let (_, raw_h) = minote_engine::side_midpoint_and_handle(sb, cand, offset_pt);
-            if raw_h.distance_to(h_pt) > 1.0 {
-                continue;
-            }
-            let h_px = xf.page_to_screen(h_pt);
-            let d = ((screen_pos.x - h_px.x).powi(2) + (screen_pos.y - h_px.y).powi(2)).sqrt();
-            if d < best_dist {
-                best_dist = d;
-                best_side = Some(cand);
-            }
-        }
-        if let Some(next_side) = best_side
-            && next_side != cur_side
-            && best_dist <= 68.0
-            && best_dist + 16.0 < cur_dist
-        {
-            self.lasso.rotate_side = next_side;
-            self.dirty_canvas = true;
-            return true;
-        }
-        false
     }
 
     pub(crate) fn handle_pen(&mut self, kind_code: i32, sample: PenSample) -> bool {
@@ -265,7 +81,10 @@ impl MiNoteEngineHandle {
         if !sample.barrel_pressed || kind_code == 2 {
             self.barrel_was_down = false;
         }
-        if sample.barrel_pressed && !sample.eraser_inverted && barrel_action == PenButtonAction::ColorCycle {
+        if sample.barrel_pressed
+            && !sample.eraser_inverted
+            && barrel_action == PenButtonAction::ColorCycle
+        {
             if kind_code != 2 && !self.barrel_was_down {
                 self.barrel_was_down = true;
                 if self.stroke_builder.active.is_some() {
@@ -277,7 +96,8 @@ impl MiNoteEngineHandle {
             return false;
         }
 
-        let effective_tool = if kind_code == 2 && (self.lasso.drawing || self.lasso_transform.is_some()) {
+        let effective_tool = if kind_code == 2 && (self.lasso.drawing || self.lasso_transform.is_some())
+        {
             ToolKind::Lasso
         } else if sample.eraser_inverted {
             ToolKind::PartialEraser
@@ -424,78 +244,16 @@ impl MiNoteEngineHandle {
                 }
             }
             ToolKind::PartialEraser | ToolKind::WholeEraser => {
-                if (kind_code == 0 || kind_code == 1)
-                    && let Some(page) = session.doc.pages.get(page_idx)
-                {
-                    let radius = self.eraser_radius_pt;
-                    let candidates = page.spatial_index.query_rect(
-                        page_pt.x - radius,
-                        page_pt.y - radius,
-                        page_pt.x + radius,
-                        page_pt.y + radius,
+                if kind_code == 0 || kind_code == 1 {
+                    needs_redraw = handle_eraser_point(
+                        session,
+                        &mut self.lasso,
+                        &jp,
+                        page_idx,
+                        page_pt,
+                        self.eraser_radius_pt,
+                        effective_tool == ToolKind::WholeEraser,
                     );
-                    let hit_shape_ids: Vec<ObjectId> = page
-                        .shapes
-                        .iter()
-                        .filter(|sh| eraser_hits_shape(page_pt, sh, radius))
-                        .map(|sh| sh.id)
-                        .collect();
-                    if !candidates.is_empty() || !hit_shape_ids.is_empty() {
-                        let mut removed_strokes = Vec::new();
-                        let mut added_strokes = Vec::new();
-                        for s in &page.strokes {
-                            if !candidates.contains(&s.id) {
-                                continue;
-                            }
-                            if effective_tool == ToolKind::WholeEraser {
-                                if s.points.iter().any(|pt| pt.pos().distance_to(page_pt) <= radius) {
-                                    removed_strokes.push(s.clone());
-                                }
-                            } else {
-                                let (hit, parts) = erase_partial_stroke(s, page_pt, radius);
-                                if hit {
-                                    removed_strokes.push(s.clone());
-                                    added_strokes.extend(parts);
-                                }
-                            }
-                        }
-                        let removed_shapes: Vec<ShapeObject> = if hit_shape_ids.is_empty() {
-                            Vec::new()
-                        } else {
-                            page.shapes
-                                .iter()
-                                .filter(|sh| hit_shape_ids.contains(&sh.id))
-                                .cloned()
-                                .collect()
-                        };
-                        if !removed_strokes.is_empty() || !removed_shapes.is_empty() {
-                            let cleared_selected_shape = !removed_shapes.is_empty()
-                                && self
-                                    .lasso
-                                    .selected_shapes
-                                    .iter()
-                                    .any(|id| hit_shape_ids.contains(id));
-                            session.history.execute(
-                                DocumentCommand::PatchPageContent {
-                                    page_index: page_idx,
-                                    removed_strokes,
-                                    added_strokes,
-                                    removed_shapes,
-                                    added_shapes: Vec::new(),
-                                    removed_texts: Vec::new(),
-                                    added_texts: Vec::new(),
-                                    removed_images: Vec::new(),
-                                    added_images: Vec::new(),
-                                },
-                                &mut session.doc,
-                                Some(&jp),
-                            );
-                            if cleared_selected_shape {
-                                self.lasso.clear();
-                            }
-                            needs_redraw = true;
-                        }
-                    }
                 }
             }
             ToolKind::Shape => match kind_code {
@@ -537,58 +295,18 @@ impl MiNoteEngineHandle {
                 }
                 _ => {}
             },
-            ToolKind::Lasso => match kind_code {
-                0 => {
-                    let xf = self.active_pen_xform.map(|(_, xf)| xf);
-                    let (vw, vh) = (session.viewport.viewport_w, session.viewport.viewport_h);
-                    let started = xf.and_then(|xform| {
-                        session.doc.pages.get(page_idx).and_then(|page| {
-                            begin_lasso_transform(&mut self.lasso, page, page_idx, page_pt, &xform, vw, vh)
-                        })
-                    });
-                    if let Some(tf) = started {
-                        self.lasso_transform = Some(tf);
-                    } else {
-                        self.lasso.clear();
-                        self.lasso.drawing = true;
-                        self.lasso.polygon.push(page_pt);
-                    }
-                    needs_redraw = true;
-                }
-                1 => {
-                    if let Some(tf) = self.lasso_transform.as_mut() {
-                        let tf_page = tf.page_index;
-                        if let Some(page) = session.doc.pages.get_mut(tf_page) {
-                            apply_lasso_transform(tf, &mut self.lasso, page, page_pt);
-                            session.doc.revisions.bump(tf_page);
-                        }
-                        needs_redraw = true;
-                    } else if self.lasso.drawing {
-                        self.lasso.polygon.push(page_pt);
-                        needs_redraw = true;
-                    }
-                }
-                2 => {
-                    if self.lasso_transform.is_some() {
-                        self.commit_lasso_transform();
-                        needs_redraw = true;
-                    } else if self.lasso.drawing {
-                        self.lasso.drawing = false;
-                        if let Some(page) = session.doc.pages.get(page_idx) {
-                            self.lasso.select_on_page_with_images(
-                                page_idx,
-                                &page.strokes,
-                                &page.spatial_index,
-                                &page.shapes,
-                                &page.texts,
-                                &page.images,
-                            );
-                        }
-                        needs_redraw = true;
-                    }
-                }
-                _ => {}
-            },
+            ToolKind::Lasso => {
+                needs_redraw = handle_lasso_point(
+                    session,
+                    &mut self.lasso,
+                    &mut self.lasso_transform,
+                    &jp,
+                    self.active_pen_xform,
+                    kind_code,
+                    page_idx,
+                    page_pt,
+                );
+            }
             ToolKind::ImageTool => {
                 if kind_code == 2 {
                     let assets_dir = self.workspace.doc_dir(doc_id).join("assets");
@@ -638,7 +356,8 @@ impl MiNoteEngineHandle {
                         } else {
                             page_pt
                         };
-                        self.stroke_builder.push(effective_pt, &sample, &self.settings.pen);
+                        self.stroke_builder
+                            .push(effective_pt, &sample, &self.settings.pen);
                     }
                     2 => {
                         self.finish_stroke();

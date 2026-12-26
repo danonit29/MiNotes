@@ -95,7 +95,12 @@ J:\MiNotes\
 │   │       ├── cache.rs                        # LruTileCache giới hạn ngân sách RAM (256 MB mặc định)
 │   │       ├── database.rs                     # LibraryDb (SQLite WAL + 10 bảng gồm search_index FTS5)
 │   │       ├── history.rs                      # DocumentCommand, OperationJournal (replay khi crash), HistoryManager (Undo/Redo 256 bước)
-│   │       └── workspace.rs                    # MiNoteWorkspace, AppSettings (settings.toml), save/load document, export/import .minote (Zstd)
+│   │       └── workspace/
+│   │           ├── mod.rs                      # MiNoteWorkspace, save/load document, manifest & DB summary
+│   │           ├── settings.rs                 # AppSettings & load/save settings.toml
+│   │           ├── save_worker.rs              # BackgroundDocSaveJob, hàng đợi ghi nền & coalescing
+│   │           ├── archive.rs                  # Export/Import .minote (Zstd) & chống path traversal
+│   │           └── tests.rs                    # Kiểm thử roundtrip, background save & lazy load
 │   │
 │   ├── minote-graphics/                        # [L3] Bộ kết xuất 6 lớp tách biệt
 │   │   ├── Cargo.toml
@@ -136,12 +141,21 @@ J:\MiNotes\
 │           │   └── worker.rs                   # FrameRenderWorker luồng render khung hình nền
 │           ├── input/
 │           │   ├── mod.rs
-│           │   ├── pen_input.rs                # handle_pen() điều phối XP-Pen/chuột, Shape drag, Lasso transform & Eraser
+│           │   ├── pen_input.rs                # handle_pen() điều phối XP-Pen/chuột, Shape drag, Ink & Image
+│           │   ├── eraser_ops.rs               # Xử lý tẩy từng phần/toàn nét & tẩy shape
+│           │   ├── lasso_ops.rs                # Xử lý chọn vùng Lasso, hover xoay, transform & xóa
 │           │   └── shape_ops.rs                # Helper thuần: kéo-vẽ hình (build_drag_shape), Lasso move/resize/delete, eraser_hits_shape
 │           └── commands/
-│               ├── mod.rs                      # execute() điều phối EngineCommand
+│               ├── mod.rs                      # execute() router điều phối EngineCommand
 │               ├── doc_ops.rs                  # Mở/đóng tab, tạo mới tài liệu, nhập PDF
-│               └── export_ops.rs               # Xuất Vector PDF, .minote, merge/split PDF
+│               ├── folder_ops.rs               # CRUD thư mục, favorite, trash & rename
+│               ├── viewport_ops.rs             # Zoom, layout, trang, bookmark, PDF search & quick insert
+│               ├── pdf_poll_ops.rs             # Lên lịch/poll PDF tile nền & fade laser trail
+│               ├── text_ops.rs                 # CRUD/paste/duplicate inline text box
+│               └── export_ops/
+│                   ├── mod.rs                  # sanitize_export_stem(), export_minote(), merge/split PDF & tests
+│                   ├── pdf.rs                  # Export Vector PDF & phân trang TextDocument
+│                   └── image.rs                # Export PNG/JPEG đa trang, crop whiteboard & mã hóa ảnh
 │
 └── minote.desktop.flutter/                     # [L6] Ứng dụng Flutter Desktop (xuất ra MiNote.exe + nhúng minote_ffi.dll)
         ├── pubspec.yaml                        # material_ui: ^1.1.0, ffi: ^2.1.3, cupertino_icons: ^1.0.8
