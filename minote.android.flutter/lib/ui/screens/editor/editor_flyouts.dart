@@ -100,16 +100,17 @@ class _MoreToolsFlyout extends StatelessWidget {
                   onClose();
                 },
               ),
-              _FlyoutRow(
-                icon: Icons.search_rounded,
-                label: 'Search Document',
-                active: c.editorDrawerOpen && c.editorSidebarTab == 'search',
-                tokens: t,
-                onTap: () {
-                  c.setEditorSidebarTab('search');
-                  onClose();
-                },
-              ),
+              if (c.layoutMode != 'infinite')
+                _FlyoutRow(
+                  icon: Icons.search_rounded,
+                  label: 'Search Document',
+                  active: c.editorDrawerOpen && c.editorSidebarTab == 'search',
+                  tokens: t,
+                  onTap: () {
+                    c.setEditorSidebarTab('search');
+                    onClose();
+                  },
+                ),
               _FlyoutRow(
                 icon: Icons.fit_screen_rounded,
                 label: 'Zoom: ${c.zoomPercent}% (Fit Page)',

@@ -250,7 +250,7 @@ class _EditorScreenState extends State<EditorScreen> {
                     ),
 
                     // Overlay Left Drawer (slides with GPU transform: 0 canvas resize / 0 Rust re-render!)
-                    if (!c.focusMode && !c.activeIsTextDoc)
+                    if (!c.focusMode && !c.activeIsTextDoc && c.layoutMode != 'infinite')
                       Positioned(
                         left: 12,
                         top: 6,

@@ -152,7 +152,7 @@ class _EditorFloatingTopBar extends StatelessWidget {
               ),
             ),
           ),
-          if (!c.activeIsTextDoc) ...[
+          if (!c.activeIsTextDoc && c.layoutMode != 'infinite') ...[
             const SizedBox(width: 4),
             AnimatedIconBtn(
               lucideIcon: MiIcon.panelLeft,
