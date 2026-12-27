@@ -110,6 +110,8 @@ pub(super) fn handle_eraser_point(
             added_texts: Vec::new(),
             removed_images: Vec::new(),
             added_images: Vec::new(),
+            removed_tapes: Vec::new(),
+            added_tapes: Vec::new(),
         },
         &mut session.doc,
         Some(journal_path),

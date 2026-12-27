@@ -196,8 +196,9 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
       _seedPinchMetrics();
       return;
     }
+    final handSelDrag = c.activeTool == 'hand' && c.hasSelection && !c.readOnly;
     final fingerTapeActive = c.activeTool == 'tape' && !c.readOnly;
-    if (!fingerTapeActive && (!c.fingerDrawEnabled || c.readOnly)) {
+    if (!fingerTapeActive && !handSelDrag && (!c.fingerDrawEnabled || c.readOnly)) {
       _stopFling();
       c.beginTouchGesture(isPinch: false);
       _panPointerId = e.pointer;
@@ -252,8 +253,9 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
     if (_pinchActive) {
       return;
     }
+    final handSelDrag = c.activeTool == 'hand' && c.hasSelection && !c.readOnly;
     final fingerTapeActive = c.activeTool == 'tape' && !c.readOnly;
-    if (!fingerTapeActive && (!c.fingerDrawEnabled || c.readOnly)) {
+    if (!fingerTapeActive && !handSelDrag && (!c.fingerDrawEnabled || c.readOnly)) {
       if (_panPointerId == e.pointer && _lastPanPos != null) {
         final dx = e.localPosition.dx - _lastPanPos!.dx;
         final dy = e.localPosition.dy - _lastPanPos!.dy;
@@ -283,13 +285,14 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
       _maxTouchCountInSeq = 0;
       _touchSeqMoved = false;
       _touchStartPositions.clear();
+      final handSelDrag = c.activeTool == 'hand' && c.hasSelection && !c.readOnly;
       final fingerTapeActive = c.activeTool == 'tape' && !c.readOnly;
       final isQuickSingleTap = hadTouch &&
           e is PointerUpEvent &&
           !_touchSeqMoved &&
           elapsedMs <= 320 &&
           tapCount == 1;
-      final wasPanning = !wasPinch && !fingerTapeActive && (!c.fingerDrawEnabled || c.readOnly);
+      final wasPanning = !wasPinch && !fingerTapeActive && !handSelDrag && (!c.fingerDrawEnabled || c.readOnly);
       final flingVel = (wasPanning && e is PointerUpEvent)
           ? (_panVelocityTracker?.getVelocity().pixelsPerSecond ?? Offset.zero)
           : Offset.zero;
@@ -302,10 +305,15 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
           c.endTouchGesture();
         }
       }
-      // Single-finger quick tap in Pen/Hand/Read-Only toggles any study tape under the fingertip!
-      if (isQuickSingleTap && wasPanning && !wasPinch) {
-        c.toggleTapeAtScreen(e.localPosition);
-        return;
+      if (isQuickSingleTap && !wasPinch) {
+        if (c.readOnly) {
+          c.toggleTapeAtScreen(e.localPosition);
+          return;
+        }
+        if (wasPanning || handSelDrag) {
+          c.selectObjectAtScreen(e.localPosition);
+          return;
+        }
       }
       if (isQuickMultiTap && !c.readOnly) {
         if (tapCount == 2 && c.effectiveCanUndo) {
@@ -320,14 +328,17 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
     } else if (_touchPointers.length == 1 &&
         !wasPinch &&
         !c.fingerDrawEnabled &&
-        c.activeTool != 'tape') {
+        c.activeTool != 'tape' &&
+        !(c.activeTool == 'hand' && c.hasSelection)) {
       final entry = _touchPointers.entries.first;
       _panPointerId = entry.key;
       _lastPanPos = entry.value;
     }
     if (hadTouch &&
         !wasPinch &&
-        (c.fingerDrawEnabled || c.activeTool == 'tape') &&
+        (c.fingerDrawEnabled ||
+            c.activeTool == 'tape' ||
+            (c.activeTool == 'hand' && c.hasSelection)) &&
         !c.readOnly) {
       c.handlePointer(2, e);
     }
@@ -494,6 +505,9 @@ Widget _buildEditorContextualPill({
   required VoidCallback onToggleColorFlyout,
   required VoidCallback onOpenMoreShapes,
 }) {
+  if (controller.hasSelection) {
+    return SelectionFloatingPill(controller: controller, tokens: tokens);
+  }
   if (_isPenToolFamily(controller.activeTool)) {
     return PenFloatingPill(
       controller: controller,

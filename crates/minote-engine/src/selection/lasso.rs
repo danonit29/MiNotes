@@ -3,7 +3,7 @@
 use minote_core::{ColorRgba, ObjectId, PagePoint, PageTransform, StrokeId};
 
 use super::spatial_index::StrokeSpatialIndex;
-use crate::document::{ImageObject, ShapeKind, ShapeObject, TextObject};
+use crate::document::{ImageObject, ShapeKind, ShapeObject, TapeObject, TextObject};
 use crate::ink::Stroke;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RotateHandleSide {
@@ -23,6 +23,7 @@ pub struct LassoState {
     pub selected_shapes: Vec<ObjectId>,
     pub selected_texts: Vec<ObjectId>,
     pub selected_images: Vec<ObjectId>,
+    pub selected_tapes: Vec<ObjectId>,
     pub selected_bounds: Option<[f32; 4]>,
     /// Oriented preview box `[cx, cy, half_w, half_h, angle_rad]` while rotating.
     pub preview_box: Option<[f32; 5]>,
@@ -36,6 +37,7 @@ impl LassoState {
             || !self.selected_shapes.is_empty()
             || !self.selected_texts.is_empty()
             || !self.selected_images.is_empty()
+            || !self.selected_tapes.is_empty()
     }
 
     pub fn clear(&mut self) {
@@ -54,6 +56,18 @@ impl LassoState {
         shapes: &[ShapeObject],
         texts: &[TextObject],
         images: &[ImageObject],
+    ) {
+        self.recompute_bounds_with_all(strokes, shapes, texts, images, &[]);
+    }
+
+    /// Recomputes the union bounding box including selected images and study tapes.
+    pub fn recompute_bounds_with_all(
+        &mut self,
+        strokes: &[Stroke],
+        shapes: &[ShapeObject],
+        texts: &[TextObject],
+        images: &[ImageObject],
+        tapes: &[TapeObject],
     ) {
         let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
         let mut any = false;
@@ -75,6 +89,9 @@ impl LassoState {
         }
         for img in images.iter().filter(|i| self.selected_images.contains(&i.id)) {
             grow(rotated_rect_bounds(img.rect_pt, img.rotation_rad));
+        }
+        for tp in tapes.iter().filter(|t| self.selected_tapes.contains(&t.id)) {
+            grow(normalized_rect(tp.rect_pt));
         }
         self.selected_bounds = any.then_some(b);
     }
@@ -101,10 +118,73 @@ impl LassoState {
         texts: &[TextObject],
         images: &[ImageObject],
     ) {
+        self.select_on_page_with_all(page_index, strokes, index, shapes, texts, images, &[]);
+    }
+
+    /// Selects the topmost single object (tape / shape / text / image / stroke) at `pt`
+    /// with a generous touch-friendly hit radius. Returns `true` if something was selected.
+    #[allow(clippy::too_many_arguments)]
+    pub fn select_single_at_point(
+        &mut self,
+        page_index: usize,
+        pt: PagePoint,
+        strokes: &[Stroke],
+        index: &StrokeSpatialIndex,
+        shapes: &[ShapeObject],
+        texts: &[TextObject],
+        images: &[ImageObject],
+        tapes: &[TapeObject],
+    ) -> bool {
         self.selected_strokes.clear();
         self.selected_shapes.clear();
         self.selected_texts.clear();
         self.selected_images.clear();
+        self.selected_tapes.clear();
+        self.selected_bounds = None;
+        self.page_index = None;
+
+        if let Some(tp) = tapes.iter().rev().find(|t| point_hits_tape(pt, t, 8.0)) {
+            self.selected_tapes.push(tp.id);
+        } else if let Some(sh) = shapes.iter().rev().find(|s| point_hits_shape(pt, s, 9.0)) {
+            self.selected_shapes.push(sh.id);
+        } else if let Some(tx) = texts.iter().rev().find(|t| point_hits_text(pt, t, 8.0)) {
+            self.selected_texts.push(tx.id);
+        } else if let Some(img) = images.iter().rev().find(|i| point_hits_image(pt, i, 8.0)) {
+            self.selected_images.push(img.id);
+        } else {
+            let cands = index.query_rect(pt.x - 10.0, pt.y - 10.0, pt.x + 10.0, pt.y + 10.0);
+            if let Some(s) = strokes
+                .iter()
+                .rev()
+                .find(|s| cands.contains(&s.id) && stroke_near_point(s, pt, 10.0))
+            {
+                self.selected_strokes.push(s.id);
+            }
+        }
+        self.recompute_bounds_with_all(strokes, shapes, texts, images, tapes);
+        self.rotate_side = RotateHandleSide::Right;
+        let hit = self.has_selection();
+        self.page_index = hit.then_some(page_index);
+        hit
+    }
+
+    /// Finalizes a lasso gesture including page images and study tapes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn select_on_page_with_all(
+        &mut self,
+        page_index: usize,
+        strokes: &[Stroke],
+        index: &StrokeSpatialIndex,
+        shapes: &[ShapeObject],
+        texts: &[TextObject],
+        images: &[ImageObject],
+        tapes: &[TapeObject],
+    ) {
+        self.selected_strokes.clear();
+        self.selected_shapes.clear();
+        self.selected_texts.clear();
+        self.selected_images.clear();
+        self.selected_tapes.clear();
         self.selected_bounds = None;
         self.page_index = None;
 
@@ -117,22 +197,8 @@ impl LassoState {
             let Some(pt) = self.polygon.first().copied() else {
                 return;
             };
-            if let Some(sh) = shapes.iter().rev().find(|s| point_hits_shape(pt, s, 8.0)) {
-                self.selected_shapes.push(sh.id);
-            } else if let Some(tx) = texts.iter().rev().find(|t| point_hits_text(pt, t, 6.0)) {
-                self.selected_texts.push(tx.id);
-            } else if let Some(img) = images.iter().rev().find(|i| point_hits_image(pt, i, 6.0)) {
-                self.selected_images.push(img.id);
-            } else {
-                let cands = index.query_rect(pt.x - 8.0, pt.y - 8.0, pt.x + 8.0, pt.y + 8.0);
-                if let Some(s) = strokes
-                    .iter()
-                    .rev()
-                    .find(|s| cands.contains(&s.id) && stroke_near_point(s, pt, 8.0))
-                {
-                    self.selected_strokes.push(s.id);
-                }
-            }
+            let _ = self.select_single_at_point(page_index, pt, strokes, index, shapes, texts, images, tapes);
+            return;
         } else if self.polygon.len() >= 3 {
             let (sel, _) = self.hit_test(strokes, index);
             self.selected_strokes = sel;
@@ -160,8 +226,16 @@ impl LassoState {
                     self.selected_images.push(img.id);
                 }
             }
+            for tp in tapes {
+                if rect_sample_points(tp.rect_pt, 0.0)
+                    .iter()
+                    .any(|p| point_in_polygon(*p, &self.polygon))
+                {
+                    self.selected_tapes.push(tp.id);
+                }
+            }
         }
-        self.recompute_bounds_with_images(strokes, shapes, texts, images);
+        self.recompute_bounds_with_all(strokes, shapes, texts, images, tapes);
         self.rotate_side = RotateHandleSide::Right;
         self.page_index = self.has_selection().then_some(page_index);
     }
@@ -597,9 +671,24 @@ pub fn translate_texts(texts: &mut [TextObject], ids: &[ObjectId], dx: f32, dy: 
     }
 }
 
+pub fn point_hits_tape(pt: PagePoint, tape: &TapeObject, tol: f32) -> bool {
+    let r = normalized_rect(tape.rect_pt);
+    let cx = (r[0] + r[2]) * 0.5;
+    let cy = (r[1] + r[3]) * 0.5;
+    let hw = ((r[2] - r[0]) * 0.5 + tol).max(20.0);
+    let hh = ((r[3] - r[1]) * 0.5 + tol).max(20.0);
+    pt.x >= cx - hw && pt.x <= cx + hw && pt.y >= cy - hh && pt.y <= cy + hh
+}
+
 pub fn translate_images(images: &mut [ImageObject], ids: &[ObjectId], dx: f32, dy: f32) {
     for img in images.iter_mut().filter(|i| ids.contains(&i.id)) {
         translate_rect(&mut img.rect_pt, dx, dy);
+    }
+}
+
+pub fn translate_tapes(tapes: &mut [TapeObject], ids: &[ObjectId], dx: f32, dy: f32) {
+    for tp in tapes.iter_mut().filter(|t| ids.contains(&t.id)) {
+        translate_rect(&mut tp.rect_pt, dx, dy);
     }
 }
 
@@ -620,6 +709,12 @@ pub fn scale_texts_in_box(texts: &mut [TextObject], ids: &[ObjectId], pivot: Pag
 pub fn scale_images_in_box(images: &mut [ImageObject], ids: &[ObjectId], pivot: PagePoint, sx: f32, sy: f32) {
     for img in images.iter_mut().filter(|i| ids.contains(&i.id)) {
         scale_rect(&mut img.rect_pt, pivot, sx, sy);
+    }
+}
+
+pub fn scale_tapes_in_box(tapes: &mut [TapeObject], ids: &[ObjectId], pivot: PagePoint, sx: f32, sy: f32) {
+    for tp in tapes.iter_mut().filter(|t| ids.contains(&t.id)) {
+        scale_rect(&mut tp.rect_pt, pivot, sx, sy);
     }
 }
 

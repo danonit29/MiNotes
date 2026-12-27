@@ -458,6 +458,119 @@ class TapeFloatingPill extends StatelessWidget {
   }
 }
 
+/// Compact floating action bar shown when an object (Tape / Shape / Text / Image / Stroke)
+/// is selected via Hand tap, finger tap, or Lasso.
+class SelectionFloatingPill extends StatelessWidget {
+  final MiNoteController controller;
+  final MiNoteTokens tokens;
+
+  const SelectionFloatingPill({
+    super.key,
+    required this.controller,
+    required this.tokens,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final t = tokens;
+    final fg = t.isDark ? Colors.white : const Color(0xFF18181B);
+    final muted = t.isDark ? Colors.white70 : const Color(0xFF52525B);
+    final hasTape = c.selectedTapeCount > 0;
+    final allRevealed = c.selectedTapeAllRevealed;
+
+    return _PillShell(
+      tokens: t,
+      height: 48,
+      horizontalPadding: 12,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            hasTape ? Icons.edit_road_rounded : Icons.select_all_rounded,
+            size: 18,
+            color: t.accent,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            hasTape ? (c.selectedTapeCount > 1 ? 'Tapes (${c.selectedTapeCount})' : 'Tape') : 'Selected',
+            style: TextStyle(color: fg, fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+          _pillDivider(t, height: 22, horizontalMargin: 8),
+          if (hasTape) ...[
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => c.dispatch({'cmd': 'toggle_selected_tapes'}),
+              child: Container(
+                height: 32,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: t.isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      allRevealed ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                      size: 16,
+                      color: fg,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      allRevealed ? 'Cover' : 'Reveal',
+                      style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w500),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => c.dispatch({'cmd': 'delete_selection'}),
+            child: Container(
+              height: 32,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: t.accent.withValues(alpha: t.isDark ? 0.24 : 0.12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: t.accent.withValues(alpha: 0.7)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.delete_outline_rounded, size: 16, color: t.accent),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Delete',
+                    style: TextStyle(
+                      color: t.isDark ? Colors.white : t.accent,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          _PillBtn(
+            tooltip: 'Clear Selection',
+            active: false,
+            tokens: t,
+            size: 32,
+            radius: 12,
+            onTap: () => c.dispatch({'cmd': 'clear_selection'}),
+            child: Icon(Icons.close_rounded, size: 18, color: muted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _EraserModeChip extends StatelessWidget {
   final String label;
   final bool active;

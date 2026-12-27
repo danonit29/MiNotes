@@ -83,6 +83,112 @@ impl MiNoteEngineHandle {
         true
     }
 
+    pub(crate) fn selected_tapes_all_revealed(&self) -> bool {
+        if self.lasso.selected_tapes.is_empty() {
+            return false;
+        }
+        let Some(page_idx) = self.lasso.page_index else {
+            return false;
+        };
+        let Some(doc_id) = self.active_doc_id else {
+            return false;
+        };
+        let Some(session) = self.sessions.get(&doc_id) else {
+            return false;
+        };
+        let Some(page) = session.doc.pages.get(page_idx) else {
+            return false;
+        };
+        let mut any = false;
+        for tp in page
+            .tapes
+            .iter()
+            .filter(|t| self.lasso.selected_tapes.contains(&t.id))
+        {
+            any = true;
+            if !tp.revealed {
+                return false;
+            }
+        }
+        any
+    }
+
+    pub(crate) fn select_object_at_screen(&mut self, x: f32, y: f32) -> bool {
+        let Some(doc_id) = self.active_doc_id else {
+            return false;
+        };
+        self.hydrate_visible_pages(doc_id);
+        let Some(session) = self.sessions.get(&doc_id) else {
+            return false;
+        };
+        let sp = ScreenPoint { x, y };
+        let Some((page_idx, page_pt)) = session.viewport.hit_test_page(&session.doc.pages, sp)
+        else {
+            if self.lasso.has_selection() {
+                self.lasso.clear();
+                self.dirty_canvas = true;
+            }
+            return false;
+        };
+        let Some(page) = session.doc.pages.get(page_idx) else {
+            return false;
+        };
+        let hit = self.lasso.select_single_at_point(
+            page_idx,
+            page_pt,
+            &page.strokes,
+            &page.spatial_index,
+            &page.shapes,
+            &page.texts,
+            &page.images,
+            &page.tapes,
+        );
+        self.dirty_canvas = true;
+        hit
+    }
+
+    pub(crate) fn toggle_selected_tapes(&mut self) {
+        if self.lasso.selected_tapes.is_empty() {
+            return;
+        }
+        let Some(page_idx) = self.lasso.page_index else {
+            return;
+        };
+        let Some(doc_id) = self.active_doc_id else {
+            return;
+        };
+        let target_revealed = !self.selected_tapes_all_revealed();
+        let jp = self.workspace.journal_path(doc_id);
+        let Some(session) = self.sessions.get_mut(&doc_id) else {
+            return;
+        };
+        let Some(page) = session.doc.pages.get(page_idx) else {
+            return;
+        };
+        let before = page.tapes.clone();
+        let after: Vec<_> = before
+            .iter()
+            .cloned()
+            .map(|mut tp| {
+                if self.lasso.selected_tapes.contains(&tp.id) {
+                    tp.revealed = target_revealed;
+                }
+                tp
+            })
+            .collect();
+        session.history.execute(
+            DocumentCommand::ReplacePageTapes {
+                page_index: page_idx,
+                before,
+                after,
+            },
+            &mut session.doc,
+            Some(&jp),
+        );
+        self.tape_toggle_seq = self.tape_toggle_seq.wrapping_add(1);
+        self.dirty_canvas = true;
+    }
+
     pub(crate) fn current_live_shape(&self) -> Option<(usize, ShapeObject)> {
         let (page, p0, p1) = self.shape_drag?;
         if p0.distance_to(p1) < 6.0 {
@@ -175,9 +281,55 @@ impl MiNoteEngineHandle {
         self.cursor = None;
 
         if effective_tool == ToolKind::Hand {
+            // Allow dragging/resizing/rotating an active Lasso selection directly with Hand tool or finger.
+            let jp = self.workspace.journal_path(doc_id);
             match kind_code {
-                0 => self.last_drag_screen = Some(sample.pos),
+                0 => {
+                    if self.lasso.has_selection()
+                        && let Some((page_idx, page_pt, xf)) = session
+                            .viewport
+                            .hit_test_page_with_xform(&session.doc.pages, sample.pos)
+                    {
+                        let (vw, vh) = (session.viewport.viewport_w, session.viewport.viewport_h);
+                        let started = session.doc.pages.get(page_idx).and_then(|page| {
+                            crate::input::shape_ops::begin_lasso_transform(
+                                &mut self.lasso,
+                                page,
+                                page_idx,
+                                page_pt,
+                                &xf,
+                                vw,
+                                vh,
+                            )
+                        });
+                        if let Some(tf) = started {
+                            self.lasso_transform = Some(tf);
+                            self.active_pen_xform = Some((page_idx, xf));
+                            self.last_drag_screen = None;
+                            self.dirty_canvas = true;
+                            return true;
+                        }
+                    }
+                    self.last_drag_screen = Some(sample.pos);
+                }
                 1 => {
+                    if let Some(tf) = self.lasso_transform.as_mut()
+                        && let Some((cached_idx, xf)) = self.active_pen_xform
+                        && cached_idx == tf.page_index
+                    {
+                        let page_pt = xf.screen_to_page(sample.pos);
+                        if let Some(page) = session.doc.pages.get_mut(cached_idx) {
+                            crate::input::shape_ops::apply_lasso_transform(
+                                tf,
+                                &mut self.lasso,
+                                page,
+                                page_pt,
+                            );
+                            session.doc.revisions.bump(cached_idx);
+                        }
+                        self.dirty_canvas = true;
+                        return true;
+                    }
                     if let Some(prev) = self.last_drag_screen {
                         session.viewport.scroll_by(
                             &session.doc.pages,
@@ -188,7 +340,20 @@ impl MiNoteEngineHandle {
                         self.request_visible_pdf_tiles();
                     }
                 }
-                _ => self.last_drag_screen = None,
+                _ => {
+                    if self.lasso_transform.is_some() {
+                        crate::input::lasso_ops::commit_lasso_transform_in_session(
+                            &mut self.lasso,
+                            &mut self.lasso_transform,
+                            session,
+                            &jp,
+                        );
+                        self.active_pen_xform = None;
+                        self.dirty_canvas = true;
+                        return true;
+                    }
+                    self.last_drag_screen = None;
+                }
             }
             self.dirty_canvas = true;
             return true;

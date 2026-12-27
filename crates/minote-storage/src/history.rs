@@ -80,7 +80,7 @@ pub enum DocumentCommand {
         #[serde(default)]
         after_images: Vec<ImageObject>,
     },
-    /// Memory-efficient delta edit of strokes + shapes + texts + images on one page.
+    /// Memory-efficient delta edit of strokes + shapes + texts + images + tapes on one page.
     PatchPageContent {
         page_index: usize,
         removed_strokes: Vec<Stroke>,
@@ -93,6 +93,10 @@ pub enum DocumentCommand {
         removed_images: Vec<ImageObject>,
         #[serde(default)]
         added_images: Vec<ImageObject>,
+        #[serde(default)]
+        removed_tapes: Vec<TapeObject>,
+        #[serde(default)]
+        added_tapes: Vec<TapeObject>,
     },
 }
 
@@ -220,6 +224,8 @@ impl DocumentCommand {
                 added_texts,
                 removed_images,
                 added_images,
+                removed_tapes,
+                added_tapes,
             } => {
                 if let Some(p) = doc.pages.get_mut(*page_index) {
                     if !removed_strokes.is_empty() {
@@ -242,6 +248,11 @@ impl DocumentCommand {
                             .retain(|img| !removed_images.iter().any(|r| r.id == img.id));
                     }
                     p.images.extend(added_images.iter().cloned());
+                    if !removed_tapes.is_empty() {
+                        p.tapes
+                            .retain(|tp| !removed_tapes.iter().any(|r| r.id == tp.id));
+                    }
+                    p.tapes.extend(added_tapes.iter().cloned());
                     p.rebuild_spatial_index();
                     doc.revisions.bump(*page_index);
                 }
@@ -372,6 +383,8 @@ impl DocumentCommand {
                 added_texts,
                 removed_images,
                 added_images,
+                removed_tapes,
+                added_tapes,
             } => {
                 if let Some(p) = doc.pages.get_mut(*page_index) {
                     if !added_strokes.is_empty() {
@@ -394,6 +407,11 @@ impl DocumentCommand {
                             .retain(|img| !added_images.iter().any(|a| a.id == img.id));
                     }
                     p.images.extend(removed_images.iter().cloned());
+                    if !added_tapes.is_empty() {
+                        p.tapes
+                            .retain(|tp| !added_tapes.iter().any(|a| a.id == tp.id));
+                    }
+                    p.tapes.extend(removed_tapes.iter().cloned());
                     p.rebuild_spatial_index();
                     doc.revisions.bump(*page_index);
                 }

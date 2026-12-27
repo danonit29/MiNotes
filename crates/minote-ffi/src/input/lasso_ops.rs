@@ -57,10 +57,17 @@ pub(super) fn commit_lasso_transform_in_session(
         .filter(|img| lasso.selected_images.contains(&img.id))
         .cloned()
         .collect();
+    let removed_tapes = tf
+        .before_tapes
+        .iter()
+        .filter(|tp| lasso.selected_tapes.contains(&tp.id))
+        .cloned()
+        .collect();
     page.strokes = tf.before_strokes;
     page.shapes = tf.before_shapes;
     page.texts = tf.before_texts;
     page.images = tf.before_images;
+    page.tapes = tf.before_tapes;
     session.history.execute(
         DocumentCommand::PatchPageContent {
             page_index: tf.page_index,
@@ -72,6 +79,8 @@ pub(super) fn commit_lasso_transform_in_session(
             added_texts: added.texts,
             removed_images,
             added_images: added.images,
+            removed_tapes,
+            added_tapes: added.tapes,
         },
         &mut session.doc,
         Some(journal_path),
@@ -131,13 +140,14 @@ pub(super) fn handle_lasso_point(
             } else if lasso.drawing {
                 lasso.drawing = false;
                 if let Some(page) = session.doc.pages.get(page_idx) {
-                    lasso.select_on_page_with_images(
+                    lasso.select_on_page_with_all(
                         page_idx,
                         &page.strokes,
                         &page.spatial_index,
                         &page.shapes,
                         &page.texts,
                         &page.images,
+                        &page.tapes,
                     );
                 }
                 true
@@ -179,6 +189,8 @@ impl MiNoteEngineHandle {
             added_texts: Vec::new(),
             removed_images: sel.images,
             added_images: Vec::new(),
+            removed_tapes: sel.tapes,
+            added_tapes: Vec::new(),
         };
         s.history.execute(cmd, &mut s.doc, Some(&jp));
         s.doc.modified_at = chrono::Utc::now();

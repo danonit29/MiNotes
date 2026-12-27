@@ -2,11 +2,12 @@
 
 use minote_core::{ColorRgba, ObjectId, PagePoint, PageTransform};
 use minote_engine::{
-    ImageObject, LassoState, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, Stroke, TextObject,
-    is_outer_corner_rotate_hit, normalized_rect, point_hits_shape, resolve_lasso_rotate_handle,
-    rotate_images_around, rotate_shapes_around, rotate_texts_around, scale_images_in_box,
-    scale_rotate_strokes, scale_shapes_in_box, scale_strokes_anisotropic, scale_texts_in_box,
-    translate_images, translate_shapes, translate_strokes, translate_texts,
+    ImageObject, LassoState, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, Stroke, TapeObject,
+    TextObject, is_outer_corner_rotate_hit, normalized_rect, point_hits_shape,
+    resolve_lasso_rotate_handle, rotate_images_around, rotate_shapes_around, rotate_texts_around,
+    scale_images_in_box, scale_rotate_strokes, scale_shapes_in_box, scale_strokes_anisotropic,
+    scale_tapes_in_box, scale_texts_in_box, translate_images, translate_shapes, translate_strokes,
+    translate_tapes, translate_texts,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub(crate) struct ActiveLassoTransform {
     pub before_shapes: Vec<ShapeObject>,
     pub before_texts: Vec<TextObject>,
     pub before_images: Vec<ImageObject>,
+    pub before_tapes: Vec<TapeObject>,
     pub changed: bool,
 }
 
@@ -36,6 +38,7 @@ pub(crate) struct SelectedContent {
     pub shapes: Vec<ShapeObject>,
     pub texts: Vec<TextObject>,
     pub images: Vec<ImageObject>,
+    pub tapes: Vec<TapeObject>,
 }
 
 pub(crate) fn shape_kind_from_str(kind: &str) -> ShapeKind {
@@ -179,6 +182,7 @@ pub(crate) fn begin_lasso_transform(
         before_shapes: page.shapes.clone(),
         before_texts: page.texts.clone(),
         before_images: page.images.clone(),
+        before_tapes: page.tapes.clone(),
         changed: false,
     })
 }
@@ -204,6 +208,7 @@ pub(crate) fn apply_lasso_transform(
     page.shapes.clone_from(&tf.before_shapes);
     page.texts.clone_from(&tf.before_texts);
     page.images.clone_from(&tf.before_images);
+    page.tapes.clone_from(&tf.before_tapes);
     let ib = tf.initial_bounds;
     match tf.mode {
         LassoDragMode::Move => {
@@ -213,6 +218,7 @@ pub(crate) fn apply_lasso_transform(
             translate_shapes(&mut page.shapes, &lasso.selected_shapes, dx, dy);
             translate_texts(&mut page.texts, &lasso.selected_texts, dx, dy);
             translate_images(&mut page.images, &lasso.selected_images, dx, dy);
+            translate_tapes(&mut page.tapes, &lasso.selected_tapes, dx, dy);
         }
         LassoDragMode::Resize => {
             lasso.preview_box = None;
@@ -223,6 +229,7 @@ pub(crate) fn apply_lasso_transform(
             scale_shapes_in_box(&mut page.shapes, &lasso.selected_shapes, pivot, sx, sy);
             scale_texts_in_box(&mut page.texts, &lasso.selected_texts, pivot, sx, sy);
             scale_images_in_box(&mut page.images, &lasso.selected_images, pivot, sx, sy);
+            scale_tapes_in_box(&mut page.tapes, &lasso.selected_tapes, pivot, sx, sy);
         }
         LassoDragMode::Rotate => {
             let pivot = PagePoint::new((ib[0] + ib[2]) * 0.5, (ib[1] + ib[3]) * 0.5);
@@ -250,7 +257,13 @@ pub(crate) fn apply_lasso_transform(
         }
     }
     page.rebuild_spatial_index();
-    lasso.recompute_bounds_with_images(&page.strokes, &page.shapes, &page.texts, &page.images);
+    lasso.recompute_bounds_with_all(
+        &page.strokes,
+        &page.shapes,
+        &page.texts,
+        &page.images,
+        &page.tapes,
+    );
     tf.changed = true;
 }
 
@@ -279,6 +292,12 @@ pub(crate) fn selected_content(lasso: &LassoState, page: &Page) -> SelectedConte
             .images
             .iter()
             .filter(|img| lasso.selected_images.contains(&img.id))
+            .cloned()
+            .collect(),
+        tapes: page
+            .tapes
+            .iter()
+            .filter(|tp| lasso.selected_tapes.contains(&tp.id))
             .cloned()
             .collect(),
     }
@@ -310,6 +329,12 @@ pub(crate) fn content_without_selection(lasso: &LassoState, page: &Page) -> Sele
             .images
             .iter()
             .filter(|img| !lasso.selected_images.contains(&img.id))
+            .cloned()
+            .collect(),
+        tapes: page
+            .tapes
+            .iter()
+            .filter(|tp| !lasso.selected_tapes.contains(&tp.id))
             .cloned()
             .collect(),
     }

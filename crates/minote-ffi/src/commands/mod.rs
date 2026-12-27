@@ -464,6 +464,18 @@ impl MiNoteEngineHandle {
             EngineCommand::ToggleTapeAtScreen { x, y } => {
                 let _ = self.toggle_tape_at_screen(x, y);
             }
+            EngineCommand::SelectObjectAtScreen { x, y } => {
+                let _ = self.select_object_at_screen(x, y);
+            }
+            EngineCommand::ToggleSelectedTapes => {
+                self.toggle_selected_tapes();
+            }
+            EngineCommand::ClearSelection => {
+                if self.lasso.has_selection() {
+                    self.lasso.clear();
+                    self.dirty_canvas = true;
+                }
+            }
             EngineCommand::CoverAllTapes | EngineCommand::RevealAllTapes => {
                 let revealed = matches!(cmd, EngineCommand::RevealAllTapes);
                 if let Some(doc_id) = self.active_doc_id

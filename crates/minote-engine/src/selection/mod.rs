@@ -7,12 +7,12 @@ mod spatial_index;
 pub use eraser::erase_partial_stroke;
 pub use lasso::{
     LassoState, RotateHandleSide, is_outer_corner_rotate_hit, lasso_rotate_handle_pos,
-    nearest_side_to_point, normalized_rect, point_hits_image, point_hits_shape, point_hits_text,
-    point_in_polygon, recolor_strokes, resolve_lasso_rotate_handle, rotate_handle_side_by_angle,
-    rotate_images_around, rotate_shapes_around, rotate_texts_around, rotated_rect_bounds,
-    scale_images_in_box, scale_shapes_in_box, scale_strokes_anisotropic, scale_rotate_strokes,
-    scale_texts_in_box, side_midpoint_and_handle, translate_images, translate_shapes,
-    translate_strokes, translate_texts,
+    nearest_side_to_point, normalized_rect, point_hits_image, point_hits_shape, point_hits_tape,
+    point_hits_text, point_in_polygon, recolor_strokes, resolve_lasso_rotate_handle,
+    rotate_handle_side_by_angle, rotate_images_around, rotate_shapes_around, rotate_texts_around,
+    rotated_rect_bounds, scale_images_in_box, scale_shapes_in_box, scale_strokes_anisotropic,
+    scale_rotate_strokes, scale_tapes_in_box, scale_texts_in_box, side_midpoint_and_handle,
+    translate_images, translate_shapes, translate_strokes, translate_tapes, translate_texts,
 };
 pub use spatial_index::{IndexedStroke, StrokeSpatialIndex};
 #[cfg(test)]

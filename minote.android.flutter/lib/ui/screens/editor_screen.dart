@@ -341,16 +341,17 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                       ),
 
-                    // Contextual Bottom Floating Pill (Pen / Eraser / Shapes / Tape) — draggable!
+                    // Contextual Bottom Floating Pill (Selection / Pen / Eraser / Shapes / Tape) — draggable!
                     if (!c.readOnly &&
                         !c.focusMode &&
                         !c.activeIsTextDoc &&
-                        !c.subBarCollapsed &&
-                        (c.activeTool == 'shape' ||
-                            c.activeTool == 'tape' ||
-                            c.activeTool == 'partial_eraser' ||
-                            c.activeTool == 'whole_eraser' ||
-                            _isPenToolFamily(c.activeTool)))
+                        (c.hasSelection ||
+                            (!c.subBarCollapsed &&
+                                (c.activeTool == 'shape' ||
+                                    c.activeTool == 'tape' ||
+                                    c.activeTool == 'partial_eraser' ||
+                                    c.activeTool == 'whole_eraser' ||
+                                    _isPenToolFamily(c.activeTool)))))
                       Positioned.fill(
                         child: LayoutBuilder(
                           builder: (context, pillBounds) {

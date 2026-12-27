@@ -453,6 +453,23 @@ extension MiNotePenHandlers on MiNoteController {
     requestCanvasRender();
   }
 
+  void selectObjectAtScreen(Offset pos) {
+    if (_disposed || !inEditor || activeIsTextDoc) {
+      return;
+    }
+    final prevSel = hasSelection;
+    _ffi.dispatch({'cmd': 'select_object_at_screen', 'x': pos.dx, 'y': pos.dy});
+    _applyHud(_ffi.getHud());
+    if (hasSelection && !prevSel) {
+      AndroidPlatformBridge.hapticSelection();
+      if (activeTool != 'hand' && activeTool != 'lasso') {
+        _ffi.dispatch({'cmd': 'select_tool', 'tool': 'hand'});
+        _applyHud(_ffi.getHud());
+      }
+    }
+    requestCanvasRender();
+  }
+
   bool _isInkTool(String t) =>
       t == 'fountain' ||
       t == 'ballpoint' ||
