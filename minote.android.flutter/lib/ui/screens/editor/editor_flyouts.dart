@@ -49,16 +49,6 @@ class _MoreToolsFlyout extends StatelessWidget {
                 },
               ),
               _FlyoutRow(
-                icon: Icons.flare_rounded,
-                label: 'Laser Pointer',
-                active: c.activeTool == 'laser',
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'select_tool', 'tool': 'laser'});
-                  onClose();
-                },
-              ),
-              _FlyoutRow(
                 icon: Icons.straighten_rounded,
                 label: c.rulerVisible ? 'Hide Ruler' : 'Show Ruler',
                 active: c.rulerVisible,
@@ -80,27 +70,27 @@ class _MoreToolsFlyout extends StatelessWidget {
                   },
                 ),
               Divider(color: t.border, height: 8),
-              _FlyoutRow(
-                icon: Icons.note_add_outlined,
-                label: 'Insert Blank Page',
-                active: false,
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'insert_blank_page'}, refreshThumbs: true);
-                  onClose();
-                },
-              ),
-              _FlyoutRow(
-                icon: Icons.content_copy_rounded,
-                label: 'Duplicate Page',
-                active: false,
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'duplicate_page'}, refreshThumbs: true);
-                  onClose();
-                },
-              ),
-              if (c.layoutMode != 'infinite')
+              if (c.layoutMode != 'infinite') ...[
+                _FlyoutRow(
+                  icon: Icons.note_add_outlined,
+                  label: 'Insert Blank Page',
+                  active: false,
+                  tokens: t,
+                  onTap: () {
+                    c.dispatch({'cmd': 'insert_blank_page'}, refreshThumbs: true);
+                    onClose();
+                  },
+                ),
+                _FlyoutRow(
+                  icon: Icons.content_copy_rounded,
+                  label: 'Duplicate Page',
+                  active: false,
+                  tokens: t,
+                  onTap: () {
+                    c.dispatch({'cmd': 'duplicate_page'}, refreshThumbs: true);
+                    onClose();
+                  },
+                ),
                 _FlyoutRow(
                   icon: Icons.search_rounded,
                   label: 'Search Document',
@@ -111,47 +101,45 @@ class _MoreToolsFlyout extends StatelessWidget {
                     onClose();
                   },
                 ),
+              ],
               _FlyoutRow(
                 icon: Icons.fit_screen_rounded,
-                label: 'Zoom: ${c.zoomPercent}% (Fit Page)',
+                label: c.layoutMode == 'infinite'
+                    ? 'Zoom: ${c.zoomPercent}% (Reset Origin)'
+                    : 'Zoom: ${c.zoomPercent}% (Fit Page)',
                 active: false,
                 tokens: t,
                 onTap: () {
-                  c.dispatch({'cmd': 'zoom_fit_page'});
+                  c.dispatch({
+                    'cmd': c.layoutMode == 'infinite'
+                        ? 'reset_viewport_origin'
+                        : 'zoom_fit_page',
+                  });
                   onClose();
                 },
               ),
-              if (c.layoutMode == 'infinite')
+              if (c.layoutMode != 'infinite') ...[
                 _FlyoutRow(
-                  icon: Icons.center_focus_strong_rounded,
-                  label: 'Reset Origin',
+                  icon: Icons.view_agenda_outlined,
+                  label: 'Layout: ${c.layoutMode}',
                   active: false,
                   tokens: t,
                   onTap: () {
-                    c.dispatch({'cmd': 'reset_viewport_origin'});
+                    c.dispatch({'cmd': 'cycle_layout'});
                     onClose();
                   },
                 ),
-              _FlyoutRow(
-                icon: Icons.view_agenda_outlined,
-                label: 'Layout: ${c.layoutMode}',
-                active: false,
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'cycle_layout'});
-                  onClose();
-                },
-              ),
-              _FlyoutRow(
-                icon: Icons.view_day_outlined,
-                label: c.showGaps ? 'Gaps: Shown (Join)' : 'Gaps: Joined',
-                active: !c.showGaps,
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'toggle_gaps'});
-                  onClose();
-                },
-              ),
+                _FlyoutRow(
+                  icon: Icons.view_day_outlined,
+                  label: c.showGaps ? 'Gaps: Shown (Join)' : 'Gaps: Joined',
+                  active: !c.showGaps,
+                  tokens: t,
+                  onTap: () {
+                    c.dispatch({'cmd': 'toggle_gaps'});
+                    onClose();
+                  },
+                ),
+              ],
               Divider(color: t.border, height: 8),
               _FlyoutRow(
                 icon: Icons.gesture_rounded,

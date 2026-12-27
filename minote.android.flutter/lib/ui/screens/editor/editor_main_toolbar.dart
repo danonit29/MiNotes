@@ -329,6 +329,19 @@ class _EditorFloatingTopBar extends StatelessWidget {
               c.dispatch({'cmd': 'insert_image'});
             },
           ),
+          const SizedBox(width: 2),
+          AnimatedIconBtn(
+            icon: Icons.flare_rounded,
+            tokens: t,
+            size: 38,
+            iconSize: 20,
+            active: c.activeTool == 'laser',
+            tooltip: 'Laser Pointer',
+            onTap: () {
+              onCloseFlyouts();
+              c.dispatch({'cmd': 'select_tool', 'tool': 'laser'});
+            },
+          ),
         ],
       ),
     );
@@ -396,7 +409,7 @@ class _EditorFloatingTopBar extends StatelessWidget {
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 820;
         if (wide) {
-          final maxTitleW = ((constraints.maxWidth - 620.0) * 0.48).clamp(110.0, 220.0);
+          final maxTitleW = ((constraints.maxWidth - 660.0) * 0.48).clamp(110.0, 220.0);
           return Padding(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
             child: Row(
