@@ -401,16 +401,31 @@ extension MiNotePenHandlers on MiNoteController {
     _syncVsyncTicker();
   }
 
-  void beginTouchGesture() {
+  void beginTouchGesture({bool isPinch = false}) {
     _touchSettleTimer?.cancel();
     _touchGestureActive = true;
+    _touchPinchActive = isPinch;
   }
 
   void endTouchGesture() {
+    final wasPinch = _touchPinchActive;
+    _touchPinchActive = false;
     _touchSettleTimer?.cancel();
-    _touchSettleTimer = Timer(const Duration(milliseconds: 70), () {
+    if (!wasPinch) {
+      _touchGestureActive = false;
+      if (!_disposed && inEditor && !activeIsTextDoc) {
+        _applyHud(_ffi.getHud());
+        requestCanvasRender();
+        _syncVsyncTicker();
+      }
+      return;
+    }
+    _touchSettleTimer = Timer(const Duration(milliseconds: 36), () {
       if (_disposed) return;
       _touchGestureActive = false;
+      if (inEditor && !activeIsTextDoc) {
+        _applyHud(_ffi.getHud());
+      }
       requestCanvasRender();
       _syncVsyncTicker();
     });

@@ -56,28 +56,18 @@ class _CanvasScenePainter extends CustomPainter {
     }
 
     final pureTranslate = (previewScale - 1.0).abs() <= 1e-4;
-    if (pureTranslate && dpiAligned) {
-      final snapDx = (previewDx * dpr).roundToDouble() / dpr;
-      final snapDy = (previewDy * dpr).roundToDouble() / dpr;
-      canvas.translate(snapDx, snapDy);
-      canvas.drawImageRect(
-        img,
-        src,
-        dst,
-        Paint()..filterQuality = FilterQuality.none,
-      );
-    } else {
-      canvas.translate(previewDx, previewDy);
+    canvas.translate(previewDx, previewDy);
+    if (!pureTranslate) {
       canvas.scale(previewScale, previewScale);
-      canvas.drawImageRect(
-        img,
-        src,
-        dst,
-        Paint()
-          ..filterQuality =
-              pureTranslate ? FilterQuality.low : FilterQuality.medium,
-      );
     }
+    canvas.drawImageRect(
+      img,
+      src,
+      dst,
+      Paint()
+        ..filterQuality =
+            pureTranslate ? FilterQuality.low : FilterQuality.medium,
+    );
     canvas.restore();
   }
 

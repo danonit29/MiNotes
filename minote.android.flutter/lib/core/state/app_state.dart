@@ -45,6 +45,8 @@ class MiNoteController extends ChangeNotifier {
   Offset _pendingScrollPos = Offset.zero;
   bool _hasPendingPan = false;
   bool _touchGestureActive = false;
+  bool _touchPinchActive = false;
+  int _lastHudScrollSyncMs = 0;
   Timer? _touchSettleTimer;
   int _lastStylusEventAtMs = 0;
   int _lastStylusHoverAtMs = 0;

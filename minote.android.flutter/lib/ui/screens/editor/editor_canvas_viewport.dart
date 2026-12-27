@@ -69,9 +69,15 @@ class _EditorCanvasViewport extends StatefulWidget {
   State<_EditorCanvasViewport> createState() => _EditorCanvasViewportState();
 }
 
-class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
+class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
+    with SingleTickerProviderStateMixin {
   final Map<int, Offset> _touchPointers = <int, Offset>{};
   final Map<int, Offset> _touchStartPositions = <int, Offset>{};
+  VelocityTracker? _panVelocityTracker;
+  Ticker? _flingTicker;
+  Duration _lastFlingElapsed = Duration.zero;
+  Offset _flingVelocity = Offset.zero;
+  Offset _flingFocalPos = Offset.zero;
   int? _panPointerId;
   Offset? _lastPanPos;
   Offset? _lastPinchMid;
@@ -80,6 +86,66 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
   int _maxTouchCountInSeq = 0;
   int _touchSeqStartMs = 0;
   bool _touchSeqMoved = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _flingTicker = createTicker(_onFlingTick);
+  }
+
+  @override
+  void dispose() {
+    _flingTicker?.dispose();
+    super.dispose();
+  }
+
+  void _stopFling({bool settle = false}) {
+    final ticker = _flingTicker;
+    if (ticker != null && ticker.isActive) {
+      ticker.stop();
+      _flingVelocity = Offset.zero;
+      if (settle) {
+        widget.controller.endTouchGesture();
+      }
+    }
+  }
+
+  void _onFlingTick(Duration elapsed) {
+    final dtRaw = (elapsed - _lastFlingElapsed).inMicroseconds / 1e6;
+    _lastFlingElapsed = elapsed;
+    if (dtRaw <= 0.0) return;
+    final dt = dtRaw.clamp(0.001, 0.05);
+    final decay = math.exp(-4.6 * dt);
+    final vx = _flingVelocity.dx;
+    final vy = _flingVelocity.dy;
+    final dx = vx * dt;
+    final dy = vy * dt;
+    _flingVelocity = Offset(vx * decay, vy * decay);
+    if (dx.abs() > 0.1 || dy.abs() > 0.1) {
+      widget.controller.handleScroll(-dx, -dy, false, _flingFocalPos);
+    }
+    if (_flingVelocity.distance < 28.0) {
+      _stopFling(settle: true);
+    }
+  }
+
+  void _startFlingIfNeeded(Offset velocity, Offset focal) {
+    final speed = velocity.distance;
+    if (speed < 95.0) {
+      widget.controller.endTouchGesture();
+      return;
+    }
+    // Clamp absurd touch spikes so fling always feels controlled and natural.
+    final scale = speed > 4200.0 ? 4200.0 / speed : 1.0;
+    _flingVelocity = velocity * scale;
+    _flingFocalPos = focal;
+    _lastFlingElapsed = Duration.zero;
+    widget.controller.beginTouchGesture(isPinch: false);
+    final ticker = _flingTicker;
+    if (ticker != null && !ticker.isActive) {
+      ticker.start();
+    }
+  }
 
   bool _isStylus(PointerEvent e) =>
       e.kind == PointerDeviceKind.stylus || e.kind == PointerDeviceKind.invertedStylus;
@@ -123,17 +189,23 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
     }
     if (_touchPointers.length >= 2) {
       // Second finger cancels any active stroke and starts smooth continuous pinch-zoom + pan.
+      _stopFling();
+      _panVelocityTracker = null;
       c.cancelActiveStrokeForGesture();
-      c.beginTouchGesture();
+      c.beginTouchGesture(isPinch: true);
       _seedPinchMetrics();
       return;
     }
     if (!c.fingerDrawEnabled || c.readOnly) {
-      c.beginTouchGesture();
+      _stopFling();
+      c.beginTouchGesture(isPinch: false);
       _panPointerId = e.pointer;
       _lastPanPos = e.localPosition;
+      _panVelocityTracker = VelocityTracker.withKind(e.kind)
+        ..addPosition(e.timeStamp, e.localPosition);
       return;
     }
+    _stopFling();
     _routeDirectDrawingDown(e);
   }
 
@@ -184,7 +256,8 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
         final dx = e.localPosition.dx - _lastPanPos!.dx;
         final dy = e.localPosition.dy - _lastPanPos!.dy;
         _lastPanPos = e.localPosition;
-        if (dx.abs() > 0.25 || dy.abs() > 0.25) {
+        _panVelocityTracker?.addPosition(e.timeStamp, e.localPosition);
+        if (dx.abs() > 0.1 || dy.abs() > 0.1) {
           c.handleScroll(-dx, -dy, false, e.localPosition);
         }
       }
@@ -208,9 +281,18 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
       _maxTouchCountInSeq = 0;
       _touchSeqMoved = false;
       _touchStartPositions.clear();
+      final wasPanning = !wasPinch && (!c.fingerDrawEnabled || c.readOnly);
+      final flingVel = (wasPanning && e is PointerUpEvent)
+          ? (_panVelocityTracker?.getVelocity().pixelsPerSecond ?? Offset.zero)
+          : Offset.zero;
+      _panVelocityTracker = null;
       _resetTouchGesture();
-      if (hadTouch && (wasPinch || !c.fingerDrawEnabled || c.readOnly)) {
-        c.endTouchGesture();
+      if (hadTouch && (wasPinch || wasPanning)) {
+        if (wasPanning && flingVel.distance >= 95.0 && !isQuickMultiTap) {
+          _startFlingIfNeeded(flingVel, e.localPosition);
+        } else {
+          c.endTouchGesture();
+        }
       }
       if (isQuickMultiTap && !c.readOnly) {
         if (tapCount == 2 && c.effectiveCanUndo) {
@@ -233,6 +315,7 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport> {
   }
 
   void _routeDirectDrawingDown(PointerDownEvent e) {
+    _stopFling();
     final c = widget.controller;
     final hadEditingText = c.editingText != null;
     if (hadEditingText) {

@@ -71,11 +71,24 @@ extension MiNoteRenderSync on MiNoteController {
     }
     if (anyChanged) {
       _armPdfWatch();
-      _applyHud(_ffi.getHud());
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (!_touchGestureActive || (nowMs - _lastHudScrollSyncMs) >= 120) {
+        _lastHudScrollSyncMs = nowMs;
+        _applyHud(_ffi.getHud());
+      }
       _updateGpuPreviewTransform();
       canvasNotifier.emit();
       if (!_touchGestureActive) {
         requestCanvasRender();
+      } else if (!_touchPinchActive) {
+        final ovX = gpuPreviewOverscanX > 0.0 ? gpuPreviewOverscanX : 96.0;
+        final ovY = gpuPreviewOverscanY > 0.0 ? gpuPreviewOverscanY : 200.0;
+        if (gpuPreviewDx.abs() >= ovX * 0.45 ||
+            gpuPreviewDy.abs() >= ovY * 0.45) {
+          if (_activeAsyncRenderGen == 0) {
+            requestCanvasRender();
+          }
+        }
       }
     }
   }
@@ -206,7 +219,9 @@ extension MiNoteRenderSync on MiNoteController {
   }
 
   void _pollAsyncRenderedFrame() {
-    if (_disposed || _rendering || liveStroke != null || _touchGestureActive) return;
+    if (_disposed || _rendering || liveStroke != null || _touchPinchActive) {
+      return;
+    }
     final buf = _ffi.pollRenderedFrameZeroCopy();
     if (buf == null) return;
     _rendering = true;
