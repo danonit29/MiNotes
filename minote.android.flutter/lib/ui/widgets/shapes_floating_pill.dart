@@ -27,30 +27,179 @@ class _ShapesFloatingPillState extends State<ShapesFloatingPill> {
   Widget build(BuildContext context) {
     final c = widget.controller;
     final t = widget.tokens;
-    final bg = t.isDark ? const Color(0xFF1E1E22) : const Color(0xFF26262B);
-    final fg = Colors.white;
-    final muted = Colors.white54;
+    final bg = t.isDark ? const Color(0xEE222227) : const Color(0xF6FFFFFF);
+    final fg = t.isDark ? Colors.white : const Color(0xFF18181B);
+    final muted = t.isDark ? Colors.white54 : const Color(0xFF71717A);
+    final borderColor = t.isDark ? Colors.white12 : t.border;
+    final shadowColor = t.isDark
+        ? Colors.black.withValues(alpha: 0.45)
+        : Colors.black.withValues(alpha: 0.13);
     final isShape = c.activeTool == 'shape';
 
     return Material(
       color: Colors.transparent,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (_showExtra)
+            Container(
+              width: 268,
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: borderColor),
+                boxShadow: [
+                  BoxShadow(color: shadowColor, blurRadius: 16, offset: const Offset(0, -4)),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Stroke Settings',
+                        style: TextStyle(
+                          color: fg,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        '${c.strokeWidthPt.toStringAsFixed(1)} pt',
+                        style: TextStyle(color: muted, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      for (final st in const [
+                        ('solid', 'Solid'),
+                        ('dashed', 'Dashed'),
+                        ('dotted', 'Dotted'),
+                      ])
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () => c.dispatch({
+                                'cmd': 'set_shape_stroke_style',
+                                'style': st.$1,
+                              }),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: c.activeShapeStyle == st.$1
+                                      ? t.accent.withValues(alpha: t.isDark ? 0.22 : 0.12)
+                                      : (t.isDark
+                                          ? Colors.white10
+                                          : Colors.black.withValues(alpha: 0.05)),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: c.activeShapeStyle == st.$1
+                                        ? t.accent
+                                        : Colors.transparent,
+                                    width: 1.2,
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      st.$1 == 'solid'
+                                          ? '———'
+                                          : (st.$1 == 'dashed' ? '- - -' : '•••••'),
+                                      style: TextStyle(
+                                        color: fg,
+                                        fontSize: 12,
+                                        letterSpacing: 1.2,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      st.$2,
+                                      style: TextStyle(color: muted, fontSize: 11.5),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Pen Thickness',
+                    style: TextStyle(color: muted, fontSize: 11.5),
+                  ),
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      activeTrackColor: t.accent,
+                      inactiveTrackColor: t.isDark ? Colors.white24 : Colors.black12,
+                      thumbColor: t.accent,
+                      trackHeight: 3,
+                    ),
+                    child: Slider(
+                      min: 1.0,
+                      max: 8.0,
+                      divisions: 14,
+                      value: c.strokeWidthPt.clamp(1.0, 8.0),
+                      onChanged: (v) => c.dispatch({'cmd': 'set_stroke_width', 'width': v}),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      for (final ex in const [('line', 'Line'), ('arrow', 'Arrow')])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => c.dispatch({'cmd': 'select_shape_tool', 'kind': ex.$1}),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: isShape && c.activeShapeKind == ex.$1
+                                    ? t.accent
+                                    : (t.isDark
+                                        ? Colors.white10
+                                        : Colors.black.withValues(alpha: 0.06)),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                ex.$2,
+                                style: TextStyle(
+                                  color: isShape && c.activeShapeKind == ex.$1 ? Colors.white : fg,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           Container(
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            height: 48,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
               color: bg,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: Colors.white12),
-              boxShadow: const [
-                BoxShadow(
-                  color: Colors.black45,
-                  blurRadius: 16,
-                  offset: Offset(0, 6),
-                ),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: borderColor),
+              boxShadow: [
+                BoxShadow(color: shadowColor, blurRadius: 18, offset: const Offset(0, 6)),
               ],
             ),
             child: Row(
@@ -91,7 +240,7 @@ class _ShapesFloatingPillState extends State<ShapesFloatingPill> {
                   width: 1,
                   height: 22,
                   margin: const EdgeInsets.symmetric(horizontal: 6),
-                  color: Colors.white24,
+                  color: t.isDark ? Colors.white24 : t.border,
                 ),
                 for (final item in const [
                   ('rectangle', 'Rectangle (Drag)'),
@@ -114,7 +263,7 @@ class _ShapesFloatingPillState extends State<ShapesFloatingPill> {
                   width: 1,
                   height: 22,
                   margin: const EdgeInsets.symmetric(horizontal: 6),
-                  color: Colors.white24,
+                  color: t.isDark ? Colors.white24 : t.border,
                 ),
                 _PillIconButton(
                   tooltip: 'Stroke Settings (${c.activeShapeStyle}, ${c.strokeWidthPt.toStringAsFixed(1)} pt)',
@@ -123,155 +272,12 @@ class _ShapesFloatingPillState extends State<ShapesFloatingPill> {
                   onTap: () => setState(() => _showExtra = !_showExtra),
                   child: CustomPaint(
                     size: const Size(20, 20),
-                    painter: _WidthGlyphPainter(c.strokeWidthPt),
+                    painter: _WidthGlyphPainter(c.strokeWidthPt, fg),
                   ),
                 ),
               ],
             ),
           ),
-          if (_showExtra)
-            Container(
-              width: 268,
-              margin: const EdgeInsets.only(top: 8, left: 120),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white12),
-                boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 16, offset: Offset(0, 6))],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Stroke Settings',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        '${c.strokeWidthPt.toStringAsFixed(1)} pt',
-                        style: const TextStyle(color: Colors.white60, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      for (final st in const [
-                        ('solid', 'Solid'),
-                        ('dashed', 'Dashed'),
-                        ('dotted', 'Dotted'),
-                      ])
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 3),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: () => c.dispatch({
-                                'cmd': 'set_shape_stroke_style',
-                                'style': st.$1,
-                              }),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(vertical: 10),
-                                decoration: BoxDecoration(
-                                  color: c.activeShapeStyle == st.$1
-                                      ? t.accent.withValues(alpha: 0.22)
-                                      : Colors.white10,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: c.activeShapeStyle == st.$1
-                                        ? Colors.white
-                                        : Colors.transparent,
-                                    width: 1.2,
-                                  ),
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      st.$1 == 'solid'
-                                          ? '———'
-                                          : (st.$1 == 'dashed' ? '- - -' : '•••••'),
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12,
-                                        letterSpacing: 1.2,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      st.$2,
-                                      style: const TextStyle(color: Colors.white70, fontSize: 11.5),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Pen Thickness',
-                    style: TextStyle(color: Colors.white60, fontSize: 11.5),
-                  ),
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      activeTrackColor: t.accent,
-                      inactiveTrackColor: Colors.white24,
-                      thumbColor: Colors.white,
-                      trackHeight: 3,
-                    ),
-                    child: Slider(
-                      min: 1.0,
-                      max: 8.0,
-                      divisions: 14,
-                      value: c.strokeWidthPt.clamp(1.0, 8.0),
-                      onChanged: (v) => c.dispatch({'cmd': 'set_stroke_width', 'width': v}),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      for (final ex in const [('line', 'Line'), ('arrow', 'Arrow')])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: () => c.dispatch({'cmd': 'select_shape_tool', 'kind': ex.$1}),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: isShape && c.activeShapeKind == ex.$1
-                                    ? t.accent
-                                    : Colors.white10,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                ex.$2,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
         ],
       ),
     );
@@ -417,7 +423,8 @@ class _ShapeGlyphPainter extends CustomPainter {
 
 class _WidthGlyphPainter extends CustomPainter {
   final double widthPt;
-  _WidthGlyphPainter(this.widthPt);
+  final Color color;
+  _WidthGlyphPainter(this.widthPt, this.color);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -426,7 +433,7 @@ class _WidthGlyphPainter extends CustomPainter {
     for (var i = 0; i < 3; i++) {
       final y = 5.0 + i * 5.0;
       final p = Paint()
-        ..color = i == activeIdx ? Colors.white : Colors.white38
+        ..color = i == activeIdx ? color : color.withValues(alpha: 0.35)
         ..strokeWidth = thicknesses[i]
         ..strokeCap = StrokeCap.round;
       canvas.drawLine(Offset(3, y), Offset(size.width - 3, y), p);
@@ -434,7 +441,8 @@ class _WidthGlyphPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _WidthGlyphPainter old) => old.widthPt != widthPt;
+  bool shouldRepaint(covariant _WidthGlyphPainter old) =>
+      old.widthPt != widthPt || old.color != color;
 }
 
 /// Toolbar icon resembling Goodnotes' Shapes badge (triangle + circle + square + arrow).

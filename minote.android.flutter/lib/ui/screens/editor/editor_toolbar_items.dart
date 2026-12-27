@@ -224,7 +224,7 @@ class _ActiveColorButtonState extends State<_ActiveColorButton> {
   }
 }
 
-enum _ExtraToolGlyph { tape, laser }
+enum _ExtraToolGlyph { tape }
 
 class _ExtraToolIconBtn extends StatefulWidget {
   final _ExtraToolGlyph glyph;
@@ -308,15 +308,6 @@ class _ExtraToolGlyphPainter extends CustomPainter {
         ..lineTo(w * 0.88, h * 0.32)
         ..lineTo(w * 0.48, h * 0.78);
       canvas.drawPath(tail, p);
-    } else {
-      final wand = Path()
-        ..moveTo(w * 0.16, h * 0.84)
-        ..lineTo(w * 0.62, h * 0.38);
-      canvas.drawPath(wand, p);
-      canvas.drawLine(Offset(w * 0.68, h * 0.14), Offset(w * 0.68, h * 0.26), p);
-      canvas.drawLine(Offset(w * 0.86, h * 0.32), Offset(w * 0.74, h * 0.32), p);
-      canvas.drawLine(Offset(w * 0.52, h * 0.18), Offset(w * 0.58, h * 0.24), p);
-      canvas.drawLine(Offset(w * 0.82, h * 0.48), Offset(w * 0.76, h * 0.42), p);
     }
   }
 
@@ -365,62 +356,6 @@ class _ColorSwatchDot extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _PillDropdown extends StatelessWidget {
-  final String label;
-  final MiNoteTokens tokens;
-  final VoidCallback onTap;
-  const _PillDropdown({required this.label, required this.tokens, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: tokens.surface,
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: tokens.border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  color: tokens.textPrimary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(width: 4),
-              LucideIcon(MiIcon.chevronDown, size: 14, color: tokens.textSecondary),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ToolbarDivider extends StatelessWidget {
-  final MiNoteTokens tokens;
-  const _ToolbarDivider({required this.tokens});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: 22,
-      margin: const EdgeInsets.symmetric(horizontal: 8),
-      color: tokens.border,
     );
   }
 }

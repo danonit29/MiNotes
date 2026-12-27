@@ -7,350 +7,433 @@ bool _isPenToolFamily(String t) =>
     t == 'brush' ||
     t == 'highlighter';
 
-class _EditorMainToolbar extends StatelessWidget {
+/// 3-capsule floating top bar inspired by minimalist tablet note editors:
+/// [Left: Back + Brand M + Doc Title/Saved + Drawer]  [Center: 7 Core Tools]  [Right: Undo/Redo/Share/More]
+class _EditorFloatingTopBar extends StatelessWidget {
   final MiNoteController controller;
   final MiNoteTokens tokens;
+  final LayerLink tabsLink;
   final LayerLink moreLink;
   final LayerLink exportLink;
+  final bool showTabsFlyout;
   final bool showMoreTools;
   final bool showExportFlyout;
   final VoidCallback onCloseFlyouts;
+  final VoidCallback onToggleTabsFlyout;
   final VoidCallback onToggleMoreTools;
   final VoidCallback onToggleExportFlyout;
-  final VoidCallback onOpenSettings;
 
-  const _EditorMainToolbar({
+  const _EditorFloatingTopBar({
     required this.controller,
     required this.tokens,
+    required this.tabsLink,
     required this.moreLink,
     required this.exportLink,
+    required this.showTabsFlyout,
     required this.showMoreTools,
     required this.showExportFlyout,
     required this.onCloseFlyouts,
+    required this.onToggleTabsFlyout,
     required this.onToggleMoreTools,
     required this.onToggleExportFlyout,
-    required this.onOpenSettings,
   });
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _capsule({required Widget child, EdgeInsetsGeometry padding = const EdgeInsets.symmetric(horizontal: 8)}) {
+    final t = tokens;
+    final bg = t.isDark ? const Color(0xEE222227) : const Color(0xF8FFFFFF);
+    final border = t.isDark ? Colors.white12 : t.border;
+    final shadow = t.isDark
+        ? Colors.black.withValues(alpha: 0.42)
+        : Colors.black.withValues(alpha: 0.08);
+    return Container(
+      height: 48,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: border),
+        boxShadow: [
+          BoxShadow(color: shadow, blurRadius: 14, offset: const Offset(0, 4)),
+        ],
+      ),
+      child: child,
+    );
+  }
+
+  Widget _buildLeftCapsule({required double maxTitleWidth}) {
     final c = controller;
     final t = tokens;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final leftItems = <Widget>[
+    final docTitle = c.activeDocTitle.isNotEmpty ? c.activeDocTitle : 'MiNotes';
+    final tabBadge = c.openTabs.length > 1 ? ' (${c.openTabs.length})' : '';
+    return _capsule(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
           AnimatedIconBtn(
-            lucideIcon: MiIcon.panelLeft,
+            lucideIcon: MiIcon.chevronLeft,
             tokens: t,
-            size: 38,
-            iconSize: 22,
-            active: c.editorDrawerOpen,
-            tooltip: 'Toggle Left Drawer',
-            onTap: c.toggleEditorDrawer,
-          ),
-          const SizedBox(width: 4),
-          AnimatedIconBtn(
-            lucideIcon: MiIcon.search,
-            tokens: t,
-            size: 38,
-            iconSize: 22,
-            active: c.editorDrawerOpen && c.editorSidebarTab == 'search',
-            tooltip: 'Search Document',
-            onTap: () => c.setEditorSidebarTab('search'),
-          ),
-          const SizedBox(width: 4),
-          AnimatedIconBtn(
-            icon: c.readOnly ? Icons.lock_rounded : Icons.menu_book_rounded,
-            tokens: t,
-            size: 38,
-            iconSize: 22,
-            active: c.readOnly,
-            tooltip: c.readOnly
-                ? 'Read-Only Mode: ON (Tap to Edit)'
-                : 'Read-Only Mode (Hide Tools)',
+            size: 36,
+            iconSize: 20,
+            tooltip: 'Back to Library',
             onTap: () {
               onCloseFlyouts();
-              c.toggleReadOnly();
+              c.dispatch({'cmd': 'go_home'});
             },
           ),
+          const SizedBox(width: 2),
+          MiNoteBrandMark(size: 24, tokens: t),
           const SizedBox(width: 8),
+          CompositedTransformTarget(
+            link: tabsLink,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: onToggleTabsFlyout,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxTitleWidth),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              '$docTitle$tabBadge',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: t.textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                height: 1.15,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            showTabsFlyout
+                                ? Icons.keyboard_arrow_up_rounded
+                                : Icons.keyboard_arrow_down_rounded,
+                            size: 16,
+                            color: t.textSecondary,
+                          ),
+                        ],
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: c.readOnly ? t.textSecondary : const Color(0xFF22C55E),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            c.readOnly ? 'Read-Only' : 'Đã lưu',
+                            style: TextStyle(
+                              color: t.textSecondary,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w500,
+                              height: 1.1,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (!c.activeIsTextDoc) ...[
+            const SizedBox(width: 4),
+            AnimatedIconBtn(
+              lucideIcon: MiIcon.panelLeft,
+              tokens: t,
+              size: 36,
+              iconSize: 19,
+              active: c.editorDrawerOpen,
+              tooltip: 'Pages & Outline',
+              onTap: () {
+                onCloseFlyouts();
+                c.toggleEditorDrawer();
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToolsCapsule() {
+    final c = controller;
+    final t = tokens;
+    if (c.readOnly) {
+      return _capsule(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.menu_book_rounded, size: 17, color: t.accent),
+            const SizedBox(width: 6),
+            Text(
+              'Reading',
+              style: TextStyle(
+                color: t.textPrimary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(width: 8),
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: c.toggleReadOnly,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: t.accent.withValues(alpha: t.isDark ? 0.25 : 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  'Edit',
+                  style: TextStyle(
+                    color: t.accent,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final penActive = _isPenToolFamily(c.activeTool);
+    final eraserActive =
+        c.activeTool == 'partial_eraser' || c.activeTool == 'whole_eraser';
+    return _capsule(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedIconBtn(
+            lucideIcon: MiIcon.hand,
+            tokens: t,
+            size: 38,
+            iconSize: 20,
+            active: c.activeTool == 'hand',
+            tooltip: 'Hand (Pan)',
+            onTap: () {
+              onCloseFlyouts();
+              c.dispatch({'cmd': 'select_tool', 'tool': 'hand'});
+            },
+          ),
+          const SizedBox(width: 2),
+          AnimatedIconBtn(
+            lucideIcon: MiIcon.pen,
+            tokens: t,
+            size: 38,
+            iconSize: 20,
+            active: penActive,
+            tooltip: 'Pen (Tap again to hide/show bottom bar)',
+            onTap: () {
+              onCloseFlyouts();
+              if (penActive) {
+                c.toggleSubBarCollapsed();
+              } else {
+                c.setSubBarCollapsed(false);
+                c.dispatch({'cmd': 'select_tool', 'tool': 'ballpoint'});
+              }
+            },
+          ),
+          const SizedBox(width: 2),
+          AnimatedIconBtn(
+            lucideIcon: MiIcon.eraser,
+            tokens: t,
+            size: 38,
+            iconSize: 20,
+            active: eraserActive,
+            tooltip: 'Eraser',
+            onTap: () {
+              onCloseFlyouts();
+              if (eraserActive) {
+                c.toggleSubBarCollapsed();
+              } else {
+                c.setSubBarCollapsed(false);
+                c.dispatch({'cmd': 'select_tool', 'tool': 'partial_eraser'});
+              }
+            },
+          ),
+          const SizedBox(width: 2),
+          _ShapesToolButton(
+            active: c.activeTool == 'shape',
+            tokens: t,
+            onTap: () {
+              onCloseFlyouts();
+              if (c.activeTool != 'shape') {
+                c.setSubBarCollapsed(false);
+                c.dispatch({
+                  'cmd': 'select_shape_tool',
+                  'kind': c.activeShapeKind,
+                });
+              } else {
+                c.toggleSubBarCollapsed();
+              }
+            },
+          ),
+          const SizedBox(width: 2),
+          AnimatedIconBtn(
+            lucideIcon: MiIcon.lasso,
+            tokens: t,
+            size: 38,
+            iconSize: 20,
+            active: c.activeTool == 'lasso',
+            tooltip: 'Lasso Selection',
+            onTap: () {
+              onCloseFlyouts();
+              c.dispatch({'cmd': 'select_tool', 'tool': 'lasso'});
+            },
+          ),
+          const SizedBox(width: 2),
+          AnimatedIconBtn(
+            lucideIcon: MiIcon.type,
+            tokens: t,
+            size: 38,
+            iconSize: 20,
+            active: c.activeTool == 'text',
+            tooltip: 'Text Box',
+            onTap: () {
+              onCloseFlyouts();
+              c.commitEditingText();
+              c.dispatch({'cmd': 'select_tool', 'tool': 'text'});
+            },
+          ),
+          const SizedBox(width: 2),
+          AnimatedIconBtn(
+            lucideIcon: MiIcon.image,
+            tokens: t,
+            size: 38,
+            iconSize: 20,
+            active: c.activeTool == 'image',
+            tooltip: 'Insert Image / SVG',
+            onTap: () {
+              onCloseFlyouts();
+              c.dispatch({'cmd': 'insert_image'});
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRightCapsule() {
+    final c = controller;
+    final t = tokens;
+    return _capsule(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
           AnimatedIconBtn(
             lucideIcon: MiIcon.undo,
             tokens: t,
-            size: 38,
-            iconSize: 22,
+            size: 36,
+            iconSize: 19,
             enabled: c.effectiveCanUndo && !c.readOnly,
             tooltip: 'Undo',
             onTap: c.undo,
           ),
-          const SizedBox(width: 2),
           AnimatedIconBtn(
             lucideIcon: MiIcon.redo,
             tokens: t,
-            size: 38,
-            iconSize: 22,
+            size: 36,
+            iconSize: 19,
             enabled: c.effectiveCanRedo && !c.readOnly,
             tooltip: 'Redo',
             onTap: c.redo,
           ),
-        ];
-
-        final centerItems = c.readOnly
-            ? const <Widget>[]
-            : <Widget>[
-                AnimatedIconBtn(
-                  lucideIcon: MiIcon.hand,
-                  tokens: t,
-                  size: 38,
-                  iconSize: 22,
-                  active: c.activeTool == 'hand',
-                  tooltip: 'Hand (Pan)',
-                  onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'hand'}),
-                ),
-                const SizedBox(width: 4),
-                AnimatedIconBtn(
-                  lucideIcon: MiIcon.lasso,
-                  tokens: t,
-                  size: 38,
-                  iconSize: 22,
-                  active: c.activeTool == 'lasso',
-                  tooltip: 'Lasso Selection',
-                  onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'lasso'}),
-                ),
-                const SizedBox(width: 4),
-                _PrimaryPenButton(
-                  activeTool: c.activeTool,
-                  tokens: t,
-                  onTap: () {
-                    onCloseFlyouts();
-                    if (_isPenToolFamily(c.activeTool)) {
-                      c.toggleSubBarCollapsed();
-                    } else {
-                      c.setSubBarCollapsed(false);
-                      c.dispatch({'cmd': 'select_tool', 'tool': 'ballpoint'});
-                    }
-                  },
-                ),
-                const SizedBox(width: 4),
-                AnimatedIconBtn(
-                  lucideIcon: MiIcon.eraser,
-                  tokens: t,
-                  size: 38,
-                  iconSize: 22,
-                  active: c.activeTool == 'partial_eraser' || c.activeTool == 'whole_eraser',
-                  tooltip: 'Eraser (Tap again to toggle sub-bar)',
-                  onTap: () {
-                    if (c.activeTool == 'partial_eraser' || c.activeTool == 'whole_eraser') {
-                      c.toggleSubBarCollapsed();
-                    } else {
-                      c.setSubBarCollapsed(false);
-                      c.dispatch({'cmd': 'select_tool', 'tool': 'partial_eraser'});
-                    }
-                  },
-                ),
-                const SizedBox(width: 4),
-                AnimatedIconBtn(
-                  lucideIcon: MiIcon.type,
-                  tokens: t,
-                  size: 38,
-                  iconSize: 22,
-                  active: c.activeTool == 'text',
-                  tooltip: 'Text Tool',
-                  onTap: () {
-                    c.commitEditingText();
-                    c.dispatch({'cmd': 'select_tool', 'tool': 'text'});
-                  },
-                ),
-                const SizedBox(width: 4),
-                AnimatedIconBtn(
-                  lucideIcon: MiIcon.image,
-                  tokens: t,
-                  size: 38,
-                  iconSize: 22,
-                  active: c.activeTool == 'image',
-                  tooltip: 'Insert Image / SVG',
-                  onTap: () => c.dispatch({'cmd': 'insert_image'}),
-                ),
-                const SizedBox(width: 4),
-                _ShapesToolButton(
-                  active: c.activeTool == 'shape',
-                  tokens: t,
-                  onTap: () {
-                    onCloseFlyouts();
-                    if (c.activeTool != 'shape') {
-                      c.setSubBarCollapsed(false);
-                      c.dispatch({
-                        'cmd': 'select_shape_tool',
-                        'kind': c.activeShapeKind,
-                      });
-                    } else {
-                      c.toggleSubBarCollapsed();
-                    }
-                  },
-                ),
-                const SizedBox(width: 4),
-                _ExtraToolIconBtn(
-                  glyph: _ExtraToolGlyph.tape,
-                  active: c.activeTool == 'tape',
-                  tokens: t,
-                  tooltip: 'Tape Tool (Study Recall)',
-                  onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'tape'}),
-                ),
-                const SizedBox(width: 4),
-                _ExtraToolIconBtn(
-                  glyph: _ExtraToolGlyph.laser,
-                  active: c.activeTool == 'laser',
-                  tokens: t,
-                  tooltip: 'Laser Pointer',
-                  onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'laser'}),
-                ),
-                _ToolbarDivider(tokens: t),
-                CompositedTransformTarget(
-                  link: moreLink,
-                  child: _MoreCircleButton(
-                    tokens: t,
-                    active: showMoreTools,
-                    onTap: onToggleMoreTools,
-                  ),
-                ),
-              ];
-
-        final rightItems = <Widget>[
-          AnimatedIconBtn(
-            lucideIcon: MiIcon.filePlus,
-            tokens: t,
-            size: 38,
-            iconSize: 22,
-            tooltip: 'Insert Blank Page',
-            onTap: () => c.dispatch(
-              {'cmd': 'insert_blank_page'},
-              refreshThumbs: true,
-            ),
-          ),
-          if (c.layoutMode == 'infinite') ...[
-            const SizedBox(width: 4),
-            _PillDropdown(
-              label: 'Origin',
-              tokens: t,
-              onTap: () => c.dispatch({'cmd': 'reset_viewport_origin'}),
-            ),
-          ],
-          const SizedBox(width: 6),
-          AnimatedIconBtn(
-            icon: Icons.gesture_rounded,
-            tokens: t,
-            size: 38,
-            iconSize: 20,
-            active: c.fingerDrawEnabled,
-            tooltip: c.fingerDrawEnabled
-                ? 'Finger drawing ON (2 fingers pan & zoom)'
-                : 'Stylus-only draw (1 finger pans, tap to draw with finger)',
-            onTap: c.toggleFingerDraw,
-          ),
-          const SizedBox(width: 6),
-          _PillDropdown(
-            label: '${c.zoomPercent}%',
-            tokens: t,
-            onTap: () => c.dispatch({'cmd': 'zoom_fit_page'}),
-          ),
-          const SizedBox(width: 6),
-          AnimatedIconBtn(
-            lucideIcon: MiIcon.layers,
-            tokens: t,
-            size: 38,
-            iconSize: 22,
-            active: c.editorSidebarTab == 'outline',
-            tooltip: 'Layers & Outline',
-            onTap: () => c.setEditorSidebarTab('outline'),
-          ),
           const SizedBox(width: 2),
-          AnimatedIconBtn(
-            icon: c.orientationLocked
-                ? Icons.screen_lock_rotation_rounded
-                : Icons.screen_rotation_rounded,
-            tokens: t,
-            size: 38,
-            iconSize: 20,
-            active: c.orientationLocked,
-            tooltip: c.orientationLocked ? 'Unlock rotation' : 'Lock rotation',
-            onTap: () => c.toggleOrientationLock(MediaQuery.orientationOf(context)),
-          ),
-          const SizedBox(width: 2),
-          AnimatedIconBtn(
-            lucideIcon: MiIcon.maximize,
-            tokens: t,
-            size: 38,
-            iconSize: 22,
-            tooltip: 'Focus Mode',
-            onTap: c.toggleFocusMode,
-          ),
-          const SizedBox(width: 4),
           CompositedTransformTarget(
             link: exportLink,
             child: AnimatedIconBtn(
               lucideIcon: MiIcon.exportDoc,
               tokens: t,
-              size: 38,
-              iconSize: 20,
+              size: 36,
+              iconSize: 19,
               active: showExportFlyout,
-              tooltip: 'Export',
+              tooltip: 'Export & Share',
               onTap: onToggleExportFlyout,
             ),
           ),
-          const SizedBox(width: 4),
-          _TuneDropdownBtn(
-            tokens: t,
-            tooltip: 'Stylus Pressure & Theme Settings',
-            onTap: onOpenSettings,
+          CompositedTransformTarget(
+            link: moreLink,
+            child: AnimatedIconBtn(
+              icon: Icons.more_horiz_rounded,
+              tokens: t,
+              size: 36,
+              iconSize: 21,
+              active: showMoreTools,
+              tooltip: 'More Tools & Settings',
+              onTap: onToggleMoreTools,
+            ),
           ),
-        ];
+        ],
+      ),
+    );
+  }
 
-        return Container(
-          height: 52,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: t.sidebar,
-            border: Border(bottom: BorderSide(color: t.border)),
-          ),
-          child: constraints.maxWidth >= 1120
-              ? Row(
-                  children: [
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: leftItems,
-                        ),
-                      ),
-                    ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: centerItems,
-                    ),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: rightItems,
-                        ),
-                      ),
-                    ),
-                  ],
-                )
-              : SingleChildScrollView(
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 820;
+        if (wide) {
+          final maxTitleW = ((constraints.maxWidth - 620.0) * 0.48).clamp(110.0, 220.0);
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+            child: Row(
+              children: [
+                _buildLeftCapsule(maxTitleWidth: maxTitleW),
+                const Spacer(),
+                if (!controller.activeIsTextDoc) _buildToolsCapsule(),
+                const Spacer(),
+                _buildRightCapsule(),
+              ],
+            ),
+          );
+        }
+
+        // Compact phone / narrow split-screen layout: 2 tidy floating rows, 0 overflow.
+        final maxTitleW = (constraints.maxWidth - 310.0).clamp(64.0, 160.0);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Flexible(child: _buildLeftCapsule(maxTitleWidth: maxTitleW)),
+                  const SizedBox(width: 8),
+                  _buildRightCapsule(),
+                ],
+              ),
+              if (!controller.activeIsTextDoc) ...[
+                const SizedBox(height: 8),
+                SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      ...leftItems,
-                      _ToolbarDivider(tokens: t),
-                      ...centerItems,
-                      _ToolbarDivider(tokens: t),
-                      ...rightItems,
-                    ],
-                  ),
+                  child: _buildToolsCapsule(),
                 ),
+              ],
+            ],
+          ),
         );
       },
     );

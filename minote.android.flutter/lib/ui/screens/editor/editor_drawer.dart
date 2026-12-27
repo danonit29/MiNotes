@@ -17,7 +17,43 @@ class _EditorLeftDrawer extends StatelessWidget {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+          padding: const EdgeInsets.fromLTRB(8, 8, 6, 4),
+          child: Row(
+            children: [
+              for (final item in const [
+                ('pages', MiIcon.layoutGrid, 'Pages'),
+                ('bookmarks', MiIcon.bookmark, 'Bookmarks'),
+                ('outline', MiIcon.layers, 'Outline'),
+                ('search', MiIcon.search, 'Search PDF'),
+              ])
+                AnimatedIconBtn(
+                  lucideIcon: item.$2,
+                  tokens: t,
+                  size: 32,
+                  iconSize: 16,
+                  active: c.editorSidebarTab == item.$1,
+                  tooltip: item.$3,
+                  onTap: () {
+                    if (c.editorSidebarTab != item.$1) {
+                      c.setEditorSidebarTab(item.$1);
+                    }
+                  },
+                ),
+              const Spacer(),
+              AnimatedIconBtn(
+                lucideIcon: MiIcon.chevronLeft,
+                tokens: t,
+                size: 28,
+                iconSize: 16,
+                tooltip: 'Hide Drawer',
+                onTap: c.toggleEditorDrawer,
+              ),
+            ],
+          ),
+        ),
+        Divider(color: t.border, height: 1),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
           child: Row(
             children: [
               Text(
@@ -38,14 +74,14 @@ class _EditorLeftDrawer extends StatelessWidget {
                 AnimatedIconBtn(
                   lucideIcon: MiIcon.plusCircle,
                   tokens: t,
-                  size: 24,
+                  size: 26,
                   tooltip: 'Add Bookmark',
                   onTap: () => c.dispatch({'cmd': 'toggle_bookmark', 'index': c.currentPage}),
                 ),
                 AnimatedIconBtn(
                   lucideIcon: MiIcon.plus,
                   tokens: t,
-                  size: 24,
+                  size: 26,
                   tooltip: 'Insert Blank Page',
                   onTap: () => c.dispatch({'cmd': 'insert_blank_page'}, refreshThumbs: true),
                 ),

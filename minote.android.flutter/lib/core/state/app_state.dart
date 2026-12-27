@@ -135,7 +135,7 @@ class MiNoteController extends ChangeNotifier {
 
   // Local UI Animation & Shell State
   bool sidebarCollapsed = false;
-  bool editorDrawerOpen = true;
+  bool editorDrawerOpen = false;
   String editorSidebarTab = 'pages';
   bool focusMode = false;
   bool readOnly = false;

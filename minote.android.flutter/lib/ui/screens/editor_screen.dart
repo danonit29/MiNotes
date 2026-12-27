@@ -38,11 +38,13 @@ class _EditorScreenState extends State<EditorScreen> {
   final TextEditingController _pdfSearchCtrl = TextEditingController();
   final TextEditingController _textDocCtrl = TextEditingController();
   final GlobalKey _canvasViewportKey = GlobalKey();
+  final LayerLink _tabsLink = LayerLink();
   final LayerLink _moreLink = LayerLink();
   final LayerLink _exportLink = LayerLink();
   DateTime? _lastCanvasTapAt;
   Offset? _lastCanvasTapPos;
   String? _syncedTextDocId;
+  bool _showTabsFlyout = false;
   bool _showMoreTools = false;
   bool _showColorFlyout = false;
   bool _showExportFlyout = false;
@@ -85,6 +87,7 @@ class _EditorScreenState extends State<EditorScreen> {
     setState(() {
       _showExportFlyout = !_showExportFlyout;
       if (_showExportFlyout) {
+        _showTabsFlyout = false;
         _showMoreTools = false;
         _showColorFlyout = false;
       }
@@ -92,8 +95,9 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   void _closeToolbarFlyouts() {
-    if (_showMoreTools || _showColorFlyout || _showExportFlyout) {
+    if (_showTabsFlyout || _showMoreTools || _showColorFlyout || _showExportFlyout) {
       setState(() {
+        _showTabsFlyout = false;
         _showMoreTools = false;
         _showColorFlyout = false;
         _showExportFlyout = false;
@@ -142,6 +146,7 @@ class _EditorScreenState extends State<EditorScreen> {
         c.activeIsTextDoc ||
         c.readOnly ||
         c.activeTool == 'text' ||
+        _showTabsFlyout ||
         _showMoreTools ||
         _showColorFlyout ||
         _showExportFlyout ||
@@ -175,57 +180,48 @@ class _EditorScreenState extends State<EditorScreen> {
         }
         WidgetsBinding.instance.addPostFrameCallback((_) => _syncHwCanvasBounds());
 
+        final bottomSafe = MediaQuery.paddingOf(context).bottom;
+        final kbInset = MediaQuery.viewInsetsOf(context).bottom;
+        final pillBottomBase = 14.0 + (kbInset > bottomSafe ? kbInset : bottomSafe);
+
         return Container(
           color: t.appBg,
           child: Column(
             children: [
-              // ==================== ROW 1: INTEGRATED TITLE & TAB BAR ====================
+              // ==================== SINGLE FLOATING 3-CAPSULE TOP BAR ====================
               AnimatedSize(
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
                 child: c.focusMode
                     ? const SizedBox.shrink()
-                    : MiNoteBrowserTabStrip(
-                        tokens: t,
-                        tabs: c.openTabs,
-                        homeActive: false,
-                        onHomeTap: () => c.dispatch({'cmd': 'go_home'}),
-                        onSwitchTab: (id) => c.dispatch({'cmd': 'switch_tab', 'id': id}),
-                        onCloseTab: (id) => c.dispatch({'cmd': 'close_tab', 'id': id}),
-                        onNewTab: () => c.dispatch({'cmd': 'create_new', 'kind': 'notebook'}),
-                        onRenameTab: (id, title) => c.dispatch({
-                          'cmd': 'rename_document',
-                          'id': id,
-                          'title': title,
-                        }),
-                      ),
-              ),
-
-              // ==================== ROW 2: MAIN TOOLBAR ====================
-              AnimatedSize(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                child: c.focusMode
-                    ? const SizedBox.shrink()
-                    : _EditorMainToolbar(
+                    : _EditorFloatingTopBar(
                         controller: c,
                         tokens: t,
+                        tabsLink: _tabsLink,
                         moreLink: _moreLink,
                         exportLink: _exportLink,
+                        showTabsFlyout: _showTabsFlyout,
                         showMoreTools: _showMoreTools,
                         showExportFlyout: _showExportFlyout,
                         onCloseFlyouts: _closeToolbarFlyouts,
+                        onToggleTabsFlyout: () => setState(() {
+                          _showTabsFlyout = !_showTabsFlyout;
+                          _showMoreTools = false;
+                          _showColorFlyout = false;
+                          _showExportFlyout = false;
+                        }),
                         onToggleMoreTools: () => setState(() {
                           _showMoreTools = !_showMoreTools;
+                          _showTabsFlyout = false;
                           _showColorFlyout = false;
                           _showExportFlyout = false;
                         }),
                         onToggleExportFlyout: () => setState(() {
                           _showExportFlyout = !_showExportFlyout;
+                          _showTabsFlyout = false;
                           _showMoreTools = false;
                           _showColorFlyout = false;
                         }),
-                        onOpenSettings: () => _openSettings(context),
                       ),
               ),
 
@@ -233,98 +229,57 @@ class _EditorScreenState extends State<EditorScreen> {
               Expanded(
                 child: Stack(
                   children: [
-                    Row(
-                      children: [
-                        // Far-left Vertical Icon Rail (44px)
-                        if (!c.focusMode && !c.activeIsTextDoc)
-                          Container(
-                            width: 44,
-                            decoration: BoxDecoration(
-                              color: t.sidebar,
-                              border: Border(right: BorderSide(color: t.border)),
-                            ),
-                            child: Column(
-                              children: [
-                                const SizedBox(height: 10),
-                                AnimatedIconBtn(
-                                  lucideIcon: MiIcon.layoutGrid,
-                                  tokens: t,
-                                  active: c.editorSidebarTab == 'pages',
-                                  tooltip: 'Pages',
-                                  onTap: () => c.setEditorSidebarTab('pages'),
-                                ),
-                                const SizedBox(height: 6),
-                                AnimatedIconBtn(
-                                  lucideIcon: MiIcon.bookmark,
-                                  tokens: t,
-                                  active: c.editorSidebarTab == 'bookmarks',
-                                  tooltip: 'Bookmarks',
-                                  onTap: () => c.setEditorSidebarTab('bookmarks'),
-                                ),
-                                const SizedBox(height: 6),
-                                AnimatedIconBtn(
-                                  lucideIcon: MiIcon.layers,
-                                  tokens: t,
-                                  active: c.editorSidebarTab == 'outline',
-                                  tooltip: 'PDF Outline / Layers',
-                                  onTap: () => c.setEditorSidebarTab('outline'),
-                                ),
-                                const SizedBox(height: 6),
-                                AnimatedIconBtn(
-                                  lucideIcon: MiIcon.search,
-                                  tokens: t,
-                                  active: c.editorSidebarTab == 'search',
-                                  tooltip: 'Search PDF',
-                                  onTap: () => c.setEditorSidebarTab('search'),
-                                ),
-                              ],
-                            ),
-                          ),
-
-                        // Center Document Canvas or Text Document Editor
-                        Expanded(
-                          child: RepaintBoundary(
-                            child: c.activeIsTextDoc
-                                ? _EditorTextDocumentView(
-                                    controller: c,
-                                    tokens: t,
-                                    textDocCtrl: _textDocCtrl,
-                                  )
-                                : _EditorCanvasViewport(
-                                    controller: c,
-                                    tokens: t,
-                                    canvasViewportKey: _canvasViewportKey,
-                                    onMeasure: _handleCanvasMeasure,
-                                    onDismissFlyouts: _closeToolbarFlyouts,
-                                    onCheckDoubleTap: _checkCanvasDoubleTap,
-                                  ),
-                          ),
-                        ),
-                      ],
+                    // Full-bleed Document Canvas or Text Document Editor
+                    Positioned.fill(
+                      child: RepaintBoundary(
+                        child: c.activeIsTextDoc
+                            ? _EditorTextDocumentView(
+                                controller: c,
+                                tokens: t,
+                                textDocCtrl: _textDocCtrl,
+                              )
+                            : _EditorCanvasViewport(
+                                controller: c,
+                                tokens: t,
+                                canvasViewportKey: _canvasViewportKey,
+                                onMeasure: _handleCanvasMeasure,
+                                onDismissFlyouts: _closeToolbarFlyouts,
+                                onCheckDoubleTap: _checkCanvasDoubleTap,
+                              ),
+                      ),
                     ),
 
                     // Overlay Left Drawer (slides with GPU transform: 0 canvas resize / 0 Rust re-render!)
                     if (!c.focusMode && !c.activeIsTextDoc)
                       Positioned(
-                        left: 44,
-                        top: 0,
-                        bottom: 0,
-                        width: 172,
-                        child: ClipRect(
-                          child: IgnorePointer(
-                            ignoring: !c.editorDrawerOpen,
-                            child: RepaintBoundary(
-                              child: AnimatedSlide(
-                                duration: const Duration(milliseconds: 190),
-                                curve: Curves.easeOutCubic,
-                                offset: c.editorDrawerOpen
-                                    ? Offset.zero
-                                    : const Offset(-1.05, 0),
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: t.sidebar,
-                                    border: Border(right: BorderSide(color: t.border)),
-                                  ),
+                        left: 12,
+                        top: 6,
+                        bottom: 14 + bottomSafe,
+                        width: 196,
+                        child: IgnorePointer(
+                          ignoring: !c.editorDrawerOpen,
+                          child: RepaintBoundary(
+                            child: AnimatedSlide(
+                              duration: const Duration(milliseconds: 190),
+                              curve: Curves.easeOutCubic,
+                              offset: c.editorDrawerOpen
+                                  ? Offset.zero
+                                  : const Offset(-1.15, 0),
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: t.sidebar,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(color: t.border),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: t.isDark ? 0.36 : 0.12),
+                                      blurRadius: 20,
+                                      offset: const Offset(0, 6),
+                                    ),
+                                  ],
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(18),
                                   child: _EditorLeftDrawer(
                                     controller: c,
                                     tokens: t,
@@ -337,107 +292,163 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                       ),
 
-                    // Floating Tool Popovers & Contextual Floating Sub-bars
-                    if (_showMoreTools && !c.readOnly)
+                    // Outside-tap barrier for top bar popovers
+                    if ((_showTabsFlyout || _showMoreTools || _showExportFlyout || _showColorFlyout) &&
+                        !c.focusMode)
+                      Positioned.fill(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onTap: _closeToolbarFlyouts,
+                        ),
+                      ),
+
+                    // Open Documents Dropdown Switcher
+                    if (_showTabsFlyout && !c.focusMode)
+                      Positioned(
+                        left: 0,
+                        top: 0,
+                        child: CompositedTransformFollower(
+                          link: _tabsLink,
+                          targetAnchor: Alignment.bottomLeft,
+                          followerAnchor: Alignment.topLeft,
+                          offset: const Offset(0, 8),
+                          showWhenUnlinked: false,
+                          child: _TabsDropdownFlyout(
+                            controller: c,
+                            tokens: t,
+                            onClose: () => setState(() => _showTabsFlyout = false),
+                          ),
+                        ),
+                      ),
+
+                    // More Tools & Settings Flyout
+                    if (_showMoreTools && !c.focusMode)
                       Positioned(
                         left: 0,
                         top: 0,
                         child: CompositedTransformFollower(
                           link: _moreLink,
-                          targetAnchor: Alignment.bottomCenter,
-                          followerAnchor: Alignment.topCenter,
-                          offset: const Offset(0, 6),
+                          targetAnchor: Alignment.bottomRight,
+                          followerAnchor: Alignment.topRight,
+                          offset: const Offset(0, 8),
                           showWhenUnlinked: false,
                           child: _MoreToolsFlyout(
                             controller: c,
                             tokens: t,
                             onClose: () => setState(() => _showMoreTools = false),
+                            onOpenSettings: () => _openSettings(context),
                           ),
                         ),
                       ),
-                    if (!c.readOnly && !c.focusMode && !c.activeIsTextDoc && !c.subBarCollapsed)
+
+                    // Contextual Bottom Floating Pill (Pen / Eraser / Shapes) — draggable!
+                    if (!c.readOnly &&
+                        !c.focusMode &&
+                        !c.activeIsTextDoc &&
+                        !c.subBarCollapsed &&
+                        (c.activeTool == 'shape' ||
+                            c.activeTool == 'partial_eraser' ||
+                            c.activeTool == 'whole_eraser' ||
+                            _isPenToolFamily(c.activeTool)))
                       Positioned.fill(
                         child: LayoutBuilder(
                           builder: (context, pillBounds) {
                             final off = _livePillOffset ??
                                 Offset(c.pillOffsetX, c.pillOffsetY);
                             final maxX = math.max(0.0, (pillBounds.maxWidth - 220.0) * 0.5);
-                            final maxY = math.max(0.0, pillBounds.maxHeight - 84.0);
+                            final maxY = math.max(0.0, pillBounds.maxHeight - pillBottomBase - 76.0);
                             final clampedX = off.dx.clamp(-maxX, maxX);
-                            final clampedY = off.dy.clamp(0.0, maxY);
+                            final clampedY = off.dy.clamp(-maxY, 0.0);
+                            final handleBg = t.isDark
+                                ? const Color(0xEE222227)
+                                : const Color(0xF6FFFFFF);
+                            final handleFg = t.isDark ? Colors.white54 : const Color(0xFF71717A);
                             return Stack(
                               children: [
                                 Positioned(
                                   left: 0,
                                   right: 0,
-                                  top: 10 + clampedY,
+                                  bottom: pillBottomBase - clampedY,
                                   child: Align(
-                                    alignment: Alignment.topCenter,
+                                    alignment: Alignment.bottomCenter,
                                     child: Transform.translate(
                                       offset: Offset(clampedX, 0),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Tooltip(
-                                            message: 'Drag to move (double-tap to reset)',
-                                            child: GestureDetector(
-                                              behavior: HitTestBehavior.opaque,
-                                              onPanStart: (_) {
-                                                setState(() {
-                                                  _livePillOffset = Offset(clampedX, clampedY);
-                                                });
-                                              },
-                                              onPanUpdate: (d) {
-                                                final cur = _livePillOffset ??
-                                                    Offset(clampedX, clampedY);
-                                                setState(() {
-                                                  _livePillOffset = Offset(
-                                                    (cur.dx + d.delta.dx).clamp(-maxX, maxX),
-                                                    (cur.dy + d.delta.dy).clamp(0.0, maxY),
-                                                  );
-                                                });
-                                              },
-                                              onPanEnd: (_) {
-                                                final finalOff = _livePillOffset;
-                                                if (finalOff != null) {
-                                                  c.setPillOffset(finalOff.dx, finalOff.dy);
-                                                }
-                                              },
-                                              onDoubleTap: () {
-                                                AndroidPlatformBridge.hapticSelection();
-                                                setState(() => _livePillOffset = Offset.zero);
-                                                c.resetPillOffset();
-                                              },
-                                              child: Container(
-                                                width: 34,
-                                                height: 48,
-                                                margin: const EdgeInsets.only(right: 4),
-                                                decoration: BoxDecoration(
-                                                  color: t.isDark
-                                                      ? const Color(0xCC1E1E22)
-                                                      : const Color(0xD826262B),
-                                                  borderRadius: BorderRadius.circular(12),
-                                                  border: Border.all(color: Colors.white12),
-                                                ),
-                                                alignment: Alignment.center,
-                                                child: const Icon(
-                                                  Icons.drag_indicator_rounded,
-                                                  size: 16,
-                                                  color: Colors.white54,
+                                      child: SingleChildScrollView(
+                                        scrollDirection: Axis.horizontal,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment: CrossAxisAlignment.end,
+                                          children: [
+                                            Tooltip(
+                                              message: 'Drag to move (double-tap to reset)',
+                                              child: GestureDetector(
+                                                behavior: HitTestBehavior.opaque,
+                                                onPanStart: (_) {
+                                                  setState(() {
+                                                    _livePillOffset = Offset(clampedX, clampedY);
+                                                  });
+                                                },
+                                                onPanUpdate: (d) {
+                                                  final cur = _livePillOffset ??
+                                                      Offset(clampedX, clampedY);
+                                                  setState(() {
+                                                    _livePillOffset = Offset(
+                                                      (cur.dx + d.delta.dx).clamp(-maxX, maxX),
+                                                      (cur.dy + d.delta.dy).clamp(-maxY, 0.0),
+                                                    );
+                                                  });
+                                                },
+                                                onPanEnd: (_) {
+                                                  final finalOff = _livePillOffset;
+                                                  if (finalOff != null) {
+                                                    c.setPillOffset(finalOff.dx, finalOff.dy);
+                                                  }
+                                                },
+                                                onDoubleTap: () {
+                                                  AndroidPlatformBridge.hapticSelection();
+                                                  setState(() => _livePillOffset = Offset.zero);
+                                                  c.resetPillOffset();
+                                                },
+                                                child: Container(
+                                                  width: 32,
+                                                  height: 46,
+                                                  margin: const EdgeInsets.only(right: 6, bottom: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: handleBg,
+                                                    borderRadius: BorderRadius.circular(14),
+                                                    border: Border.all(
+                                                      color: t.isDark ? Colors.white12 : t.border,
+                                                    ),
+                                                    boxShadow: [
+                                                      BoxShadow(
+                                                        color: Colors.black.withValues(
+                                                          alpha: t.isDark ? 0.35 : 0.09,
+                                                        ),
+                                                        blurRadius: 12,
+                                                        offset: const Offset(0, 4),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  alignment: Alignment.center,
+                                                  child: Icon(
+                                                    Icons.drag_indicator_rounded,
+                                                    size: 16,
+                                                    color: handleFg,
+                                                  ),
                                                 ),
                                               ),
                                             ),
-                                          ),
-                                          _buildEditorContextualPill(
-                                            controller: c,
-                                            tokens: t,
-                                            onToggleColorFlyout: () => setState(
-                                              () => _showColorFlyout = !_showColorFlyout,
+                                            _buildEditorContextualPill(
+                                              controller: c,
+                                              tokens: t,
+                                              onToggleColorFlyout: () => setState(
+                                                () => _showColorFlyout = !_showColorFlyout,
+                                              ),
+                                              onOpenMoreShapes: () =>
+                                                  setState(() => _showMoreTools = true),
                                             ),
-                                            onOpenMoreShapes: () =>
-                                                setState(() => _showMoreTools = true),
-                                          ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -448,13 +459,6 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                       ),
                     if (_showExportFlyout && !c.focusMode)
-                      Positioned.fill(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          onTap: () => setState(() => _showExportFlyout = false),
-                        ),
-                      ),
-                    if (_showExportFlyout && !c.focusMode)
                       Positioned(
                         left: 0,
                         top: 0,
@@ -462,7 +466,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           link: _exportLink,
                           targetAnchor: Alignment.bottomRight,
                           followerAnchor: Alignment.topRight,
-                          offset: const Offset(0, 6),
+                          offset: const Offset(0, 8),
                           showWhenUnlinked: false,
                           child: _ExportFlyout(
                             controller: c,
@@ -494,9 +498,9 @@ class _EditorScreenState extends State<EditorScreen> {
                       Positioned(
                         left: 0,
                         right: 0,
-                        top: 62,
+                        bottom: pillBottomBase + 62,
                         child: Align(
-                          alignment: Alignment.topCenter,
+                          alignment: Alignment.bottomCenter,
                           child: _ColorPaletteFlyout(
                             controller: c,
                             tokens: t,
@@ -505,10 +509,10 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                       ),
 
-                    // Floating Export / Status Toast Pill
+                    // Floating Export / Status Toast Pill (top-right so it never covers bottom pill)
                     Positioned(
                       right: 18,
-                      bottom: 18,
+                      top: 10,
                       child: IgnorePointer(
                         ignoring: !_toastVisible,
                         child: AnimatedOpacity(

@@ -14,13 +14,17 @@ class _PillShell extends StatelessWidget {
   const _PillShell({
     required this.tokens,
     required this.child,
-    this.height = 44,
-    this.horizontalPadding = 8,
+    this.height = 46,
+    this.horizontalPadding = 10,
   });
 
   @override
   Widget build(BuildContext context) {
-    final bg = tokens.isDark ? const Color(0xFF1E1E22) : const Color(0xFF26262B);
+    final bg = tokens.isDark ? const Color(0xEE222227) : const Color(0xF6FFFFFF);
+    final borderColor = tokens.isDark ? Colors.white12 : tokens.border;
+    final shadowColor = tokens.isDark
+        ? Colors.black.withValues(alpha: 0.48)
+        : Colors.black.withValues(alpha: 0.13);
     return Material(
       color: Colors.transparent,
       child: Container(
@@ -29,9 +33,9 @@ class _PillShell extends StatelessWidget {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(height / 2),
-          border: Border.all(color: Colors.white12),
-          boxShadow: const [
-            BoxShadow(color: Colors.black45, blurRadius: 16, offset: Offset(0, 6)),
+          border: Border.all(color: borderColor),
+          boxShadow: [
+            BoxShadow(color: shadowColor, blurRadius: 18, offset: const Offset(0, 6)),
           ],
         ),
         child: child,
@@ -43,7 +47,7 @@ class _PillShell extends StatelessWidget {
 class _PillBtn extends StatelessWidget {
   final String tooltip;
   final bool active;
-  final Color accent;
+  final MiNoteTokens tokens;
   final VoidCallback onTap;
   final Widget child;
   final double size;
@@ -51,7 +55,7 @@ class _PillBtn extends StatelessWidget {
   const _PillBtn({
     required this.tooltip,
     required this.active,
-    required this.accent,
+    required this.tokens,
     required this.onTap,
     required this.child,
     this.size = 34,
@@ -60,12 +64,14 @@ class _PillBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hoverBg = tokens.isDark ? Colors.white12 : Colors.black.withValues(alpha: 0.06);
+    final activeBg = tokens.accent.withValues(alpha: tokens.isDark ? 0.28 : 0.14);
     return Tooltip(
       message: tooltip,
       child: MiAccessibleTap(
         label: tooltip,
         selected: active,
-        focusColor: accent,
+        focusColor: tokens.accent,
         borderRadius: BorderRadius.circular(radius),
         onTap: onTap,
         builder: (ctx, hovered, _) => AnimatedContainer(
@@ -73,11 +79,9 @@ class _PillBtn extends StatelessWidget {
           width: size,
           height: size,
           decoration: BoxDecoration(
-            color: active
-                ? accent.withValues(alpha: 0.28)
-                : (hovered ? Colors.white12 : Colors.transparent),
+            color: active ? activeBg : (hovered ? hoverBg : Colors.transparent),
             borderRadius: BorderRadius.circular(radius),
-            border: active ? Border.all(color: accent, width: 1.2) : null,
+            border: active ? Border.all(color: tokens.accent, width: 1.2) : null,
           ),
           alignment: Alignment.center,
           child: child,
@@ -87,14 +91,15 @@ class _PillBtn extends StatelessWidget {
   }
 }
 
-Widget _pillDivider({double height = 22, double horizontalMargin = 6}) => Container(
+Widget _pillDivider(MiNoteTokens tokens, {double height = 22, double horizontalMargin = 6}) =>
+    Container(
       width: 1,
       height: height,
       margin: EdgeInsets.symmetric(horizontal: horizontalMargin),
-      color: Colors.white24,
+      color: tokens.isDark ? Colors.white24 : tokens.border,
     );
 
-/// Contextual floating pill for Pen & Highlighter tools (Photos 1-5).
+/// Contextual floating pill for Pen & Highlighter tools.
 class PenFloatingPill extends StatelessWidget {
   final MiNoteController controller;
   final MiNoteTokens tokens;
@@ -114,10 +119,12 @@ class PenFloatingPill extends StatelessWidget {
     const quickWidths = [1.5, 3.0, 6.0];
     const quickColors = [0, 1, 2, 4];
     final isHighlighter = c.activeTool == 'highlighter';
+    final fg = t.isDark ? Colors.white : const Color(0xFF18181B);
+    final muted = t.isDark ? Colors.white70 : const Color(0xFF52525B);
 
     return _PillShell(
       tokens: t,
-      height: 52,
+      height: 50,
       horizontalPadding: 12,
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -132,20 +139,20 @@ class PenFloatingPill extends StatelessWidget {
             _PillBtn(
               tooltip: item.$2,
               active: c.activeTool == item.$1,
-              accent: t.accent,
-              size: 40,
-              radius: 16,
+              tokens: t,
+              size: 38,
+              radius: 15,
               onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': item.$1}),
               child: item.$3 is MiIcon
                   ? LucideIcon(
                       item.$3 as MiIcon,
-                      size: 22,
-                      color: c.activeTool == item.$1 ? Colors.white : Colors.white70,
+                      size: 20,
+                      color: c.activeTool == item.$1 ? t.accent : muted,
                     )
                   : Icon(
                       item.$3 as IconData,
-                      size: 22,
-                      color: c.activeTool == item.$1 ? Colors.white : Colors.white70,
+                      size: 20,
+                      color: c.activeTool == item.$1 ? t.accent : muted,
                     ),
             ),
           if (isHighlighter) ...[
@@ -158,25 +165,29 @@ class PenFloatingPill extends StatelessWidget {
                 borderRadius: BorderRadius.circular(14),
                 onTap: () => c.dispatch({'cmd': 'toggle_straight_highlighter'}),
                 child: Container(
-                  height: 34,
+                  height: 32,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   decoration: BoxDecoration(
                     color: c.straightHighlighter
-                        ? t.accent.withValues(alpha: 0.28)
-                        : Colors.white10,
+                        ? t.accent.withValues(alpha: t.isDark ? 0.28 : 0.14)
+                        : (t.isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
                     borderRadius: BorderRadius.circular(14),
                     border: c.straightHighlighter ? Border.all(color: t.accent, width: 1.1) : null,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.horizontal_rule_rounded, size: 18, color: Colors.white),
+                      Icon(
+                        Icons.horizontal_rule_rounded,
+                        size: 16,
+                        color: c.straightHighlighter ? t.accent : muted,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         'Smart',
                         style: TextStyle(
-                          color: c.straightHighlighter ? Colors.white : Colors.white70,
-                          fontSize: 12.5,
+                          color: c.straightHighlighter ? (t.isDark ? Colors.white : t.accent) : muted,
+                          fontSize: 12,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -186,25 +197,25 @@ class PenFloatingPill extends StatelessWidget {
               ),
             ),
           ],
-          _pillDivider(height: 26, horizontalMargin: 8),
+          _pillDivider(t, height: 24, horizontalMargin: 7),
           for (var i = 0; i < quickWidths.length; i++)
             _PillBtn(
               tooltip: 'Stroke Width ${quickWidths[i]} pt',
               active: (c.strokeWidthPt - quickWidths[i]).abs() < 0.4,
-              accent: t.accent,
-              size: 40,
-              radius: 16,
+              tokens: t,
+              size: 36,
+              radius: 14,
               onTap: () => c.dispatch({'cmd': 'set_stroke_width', 'width': quickWidths[i]}),
               child: Container(
-                width: 21,
-                height: (2.0 + i * 2.2).clamp(2.0, 6.8),
+                width: 19,
+                height: (2.0 + i * 2.1).clamp(2.0, 6.4),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: (c.strokeWidthPt - quickWidths[i]).abs() < 0.4 ? t.accent : fg,
                   borderRadius: BorderRadius.circular(4),
                 ),
               ),
             ),
-          _pillDivider(height: 26, horizontalMargin: 8),
+          _pillDivider(t, height: 24, horizontalMargin: 7),
           for (final idx in quickColors)
             Tooltip(
               message: 'Quick Color',
@@ -212,18 +223,20 @@ class PenFloatingPill extends StatelessWidget {
                 borderRadius: BorderRadius.circular(18),
                 onTap: () => c.dispatch({'cmd': 'select_color', 'index': idx}),
                 child: Container(
-                  width: 38,
-                  height: 38,
+                  width: 34,
+                  height: 36,
                   alignment: Alignment.center,
                   child: Container(
-                    width: 24,
-                    height: 24,
+                    width: 22,
+                    height: 22,
                     decoration: BoxDecoration(
                       color: idx == 0 ? const Color(0xFF161618) : kInkPalette[idx],
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: c.activeColorIndex == idx ? Colors.white : Colors.white24,
-                        width: c.activeColorIndex == idx ? 2.2 : 1.0,
+                        color: c.activeColorIndex == idx
+                            ? (t.isDark ? Colors.white : t.accent)
+                            : (t.isDark ? Colors.white24 : Colors.black12),
+                        width: c.activeColorIndex == idx ? 2.4 : 1.0,
                       ),
                     ),
                   ),
@@ -233,11 +246,11 @@ class PenFloatingPill extends StatelessWidget {
           _PillBtn(
             tooltip: 'More Ink Colors',
             active: false,
-            accent: t.accent,
-            size: 40,
-            radius: 16,
+            tokens: t,
+            size: 36,
+            radius: 14,
             onTap: onOpenFullColors,
-            child: const Icon(Icons.add_circle_outline_rounded, size: 23, color: Colors.white70),
+            child: Icon(Icons.add_circle_outline_rounded, size: 21, color: muted),
           ),
         ],
       ),
@@ -245,7 +258,7 @@ class PenFloatingPill extends StatelessWidget {
   }
 }
 
-/// Contextual floating pill for Eraser modes and 3 tip sizes (Photo 6).
+/// Contextual floating pill for Eraser modes and 3 tip sizes.
 class EraserFloatingPill extends StatelessWidget {
   final MiNoteController controller;
   final MiNoteTokens tokens;
@@ -261,6 +274,7 @@ class EraserFloatingPill extends StatelessWidget {
     final c = controller;
     final t = tokens;
     final isWhole = c.activeTool == 'whole_eraser';
+    final fg = t.isDark ? Colors.white : const Color(0xFF18181B);
     const sizes = [
       (7.0, 9.0, 'Small Eraser'),
       (13.0, 14.0, 'Medium Eraser'),
@@ -269,36 +283,37 @@ class EraserFloatingPill extends StatelessWidget {
 
     return _PillShell(
       tokens: t,
+      height: 48,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           _EraserModeChip(
             label: 'Standard',
             active: !isWhole,
-            accent: t.accent,
+            tokens: t,
             onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'partial_eraser'}),
           ),
           const SizedBox(width: 4),
           _EraserModeChip(
             label: 'Whole Stroke',
             active: isWhole,
-            accent: t.accent,
+            tokens: t,
             onTap: () => c.dispatch({'cmd': 'select_tool', 'tool': 'whole_eraser'}),
           ),
-          _pillDivider(),
+          _pillDivider(t),
           for (final item in sizes)
             _PillBtn(
               tooltip: item.$3,
               active: (c.eraserRadiusPt - item.$1).abs() < 2.0,
-              accent: t.accent,
+              tokens: t,
               onTap: () => c.dispatch({'cmd': 'set_eraser_radius', 'radius_pt': item.$1}),
               child: Container(
                 width: item.$2,
                 height: item.$2,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.85),
+                  color: fg.withValues(alpha: 0.85),
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white54, width: 1.0),
+                  border: Border.all(color: fg.withValues(alpha: 0.45), width: 1.0),
                 ),
               ),
             ),
@@ -311,17 +326,19 @@ class EraserFloatingPill extends StatelessWidget {
 class _EraserModeChip extends StatelessWidget {
   final String label;
   final bool active;
-  final Color accent;
+  final MiNoteTokens tokens;
   final VoidCallback onTap;
   const _EraserModeChip({
     required this.label,
     required this.active,
-    required this.accent,
+    required this.tokens,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final t = tokens;
+    final inactiveBg = t.isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05);
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: onTap,
@@ -329,17 +346,19 @@ class _EraserModeChip extends StatelessWidget {
         height: 30,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
-          color: active ? accent.withValues(alpha: 0.28) : Colors.white10,
+          color: active ? t.accent.withValues(alpha: t.isDark ? 0.28 : 0.14) : inactiveBg,
           borderRadius: BorderRadius.circular(14),
-          border: active ? Border.all(color: accent, width: 1.1) : null,
+          border: active ? Border.all(color: t.accent, width: 1.1) : null,
         ),
         alignment: Alignment.center,
         child: Text(
           label,
           style: TextStyle(
-            color: active ? Colors.white : Colors.white70,
+            color: active
+                ? (t.isDark ? Colors.white : t.accent)
+                : (t.isDark ? Colors.white70 : const Color(0xFF52525B)),
             fontSize: 12,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
           ),
         ),
       ),
