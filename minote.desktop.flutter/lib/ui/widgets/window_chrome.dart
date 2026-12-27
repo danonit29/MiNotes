@@ -111,33 +111,17 @@ class MiNoteBrandMark extends StatelessWidget {
           ),
         ],
       ),
-      child: CustomPaint(painter: _BrandSquigglePainter()),
+      child: Image.asset(
+        'assets/images/minotes_brand_mark.png',
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.high,
+        gaplessPlayback: true,
+        excludeFromSemantics: true,
+      ),
     );
   }
-}
-
-class _BrandSquigglePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = size.width * 0.105
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    final w = size.width;
-    final h = size.height;
-    final path = Path()
-      ..moveTo(w * 0.24, h * 0.72)
-      ..lineTo(w * 0.34, h * 0.30)
-      ..lineTo(w * 0.48, h * 0.62)
-      ..lineTo(w * 0.62, h * 0.30)
-      ..lineTo(w * 0.75, h * 0.68);
-    canvas.drawPath(path, p);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class WindowControlsBar extends StatelessWidget {
