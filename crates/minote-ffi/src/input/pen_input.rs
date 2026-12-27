@@ -113,7 +113,7 @@ impl MiNoteEngineHandle {
         any
     }
 
-    pub(crate) fn select_object_at_screen(&mut self, x: f32, y: f32) -> bool {
+    pub(crate) fn select_object_at_screen(&mut self, x: f32, y: f32, only_tapes: bool) -> bool {
         let Some(doc_id) = self.active_doc_id else {
             return false;
         };
@@ -124,7 +124,7 @@ impl MiNoteEngineHandle {
         let sp = ScreenPoint { x, y };
         let Some((page_idx, page_pt)) = session.viewport.hit_test_page(&session.doc.pages, sp)
         else {
-            if self.lasso.has_selection() {
+            if !only_tapes && self.lasso.has_selection() {
                 self.lasso.clear();
                 self.dirty_canvas = true;
             }
@@ -133,6 +133,24 @@ impl MiNoteEngineHandle {
         let Some(page) = session.doc.pages.get(page_idx) else {
             return false;
         };
+        if only_tapes {
+            let Some((tape_id, _)) = Self::find_tape_hit(page, page_pt) else {
+                return false;
+            };
+            self.lasso.clear();
+            self.lasso.selected_tapes.push(tape_id);
+            self.lasso.recompute_bounds_with_all(
+                &page.strokes,
+                &page.shapes,
+                &page.texts,
+                &page.images,
+                &page.tapes,
+            );
+            self.lasso.rotate_side = minote_engine::RotateHandleSide::Right;
+            self.lasso.page_index = Some(page_idx);
+            self.dirty_canvas = true;
+            return true;
+        }
         let hit = self.lasso.select_single_at_point(
             page_idx,
             page_pt,
@@ -186,6 +204,59 @@ impl MiNoteEngineHandle {
             Some(&jp),
         );
         self.tape_toggle_seq = self.tape_toggle_seq.wrapping_add(1);
+        self.dirty_canvas = true;
+    }
+
+    pub(crate) fn selected_tape_color_rgba(&self) -> Option<[u8; 4]> {
+        let first_id = self.lasso.selected_tapes.first().copied()?;
+        let page_idx = self.lasso.page_index?;
+        let doc_id = self.active_doc_id?;
+        let page = self.sessions.get(&doc_id)?.doc.pages.get(page_idx)?;
+        let tp = page.tapes.iter().find(|t| t.id == first_id)?;
+        Some([tp.color.r, tp.color.g, tp.color.b, tp.color.a])
+    }
+
+    pub(crate) fn recolor_selected_tapes(&mut self, color: minote_core::ColorRgba) {
+        if self.lasso.selected_tapes.is_empty() {
+            return;
+        }
+        let Some(page_idx) = self.lasso.page_index else {
+            return;
+        };
+        let Some(doc_id) = self.active_doc_id else {
+            return;
+        };
+        let jp = self.workspace.journal_path(doc_id);
+        let Some(session) = self.sessions.get_mut(&doc_id) else {
+            return;
+        };
+        let Some(page) = session.doc.pages.get(page_idx) else {
+            return;
+        };
+        let before = page.tapes.clone();
+        let after: Vec<_> = before
+            .iter()
+            .cloned()
+            .map(|mut tp| {
+                if self.lasso.selected_tapes.contains(&tp.id) {
+                    tp.color = color;
+                }
+                tp
+            })
+            .collect();
+        if before.iter().zip(&after).all(|(a, b)| a.color == b.color) {
+            return;
+        }
+        session.history.execute(
+            DocumentCommand::ReplacePageTapes {
+                page_index: page_idx,
+                before,
+                after,
+            },
+            &mut session.doc,
+            Some(&jp),
+        );
+        self.tape_color = color;
         self.dirty_canvas = true;
     }
 

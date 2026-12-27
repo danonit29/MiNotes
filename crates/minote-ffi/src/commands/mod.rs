@@ -156,7 +156,7 @@ impl MiNoteEngineHandle {
                 if tool == "ruler" {
                     self.ruler.visible = !self.ruler.visible;
                 } else {
-                    if tool != "lasso" {
+                    if tool != "lasso" && tool != "hand" {
                         self.reset_transient_selection();
                     }
                     self.active_tool = match tool.as_str() {
@@ -464,11 +464,16 @@ impl MiNoteEngineHandle {
             EngineCommand::ToggleTapeAtScreen { x, y } => {
                 let _ = self.toggle_tape_at_screen(x, y);
             }
-            EngineCommand::SelectObjectAtScreen { x, y } => {
-                let _ = self.select_object_at_screen(x, y);
+            EngineCommand::SelectObjectAtScreen { x, y, only_tapes } => {
+                let _ = self.select_object_at_screen(x, y, only_tapes);
             }
             EngineCommand::ToggleSelectedTapes => {
                 self.toggle_selected_tapes();
+            }
+            EngineCommand::RecolorSelectedTapes { rgba } => {
+                self.recolor_selected_tapes(minote_core::ColorRgba::new(
+                    rgba[0], rgba[1], rgba[2], rgba[3],
+                ));
             }
             EngineCommand::ClearSelection => {
                 if self.lasso.has_selection() {

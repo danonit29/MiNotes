@@ -292,6 +292,7 @@ impl MiNoteEngineHandle {
             has_selection: self.lasso.has_selection(),
             selected_tape_count: self.lasso.selected_tapes.len(),
             selected_tape_all_revealed: self.selected_tapes_all_revealed(),
+            selected_tape_color_rgba: self.selected_tape_color_rgba(),
             straight_highlighter: self.straight_highlighter,
             windows_ink_available: caps.windows_ink_available,
             wintab_detected: caps.wintab_driver_detected,

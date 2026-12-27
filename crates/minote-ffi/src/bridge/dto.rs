@@ -164,6 +164,7 @@ pub(crate) struct StateSnapshotDto {
     pub has_selection: bool,
     pub selected_tape_count: usize,
     pub selected_tape_all_revealed: bool,
+    pub selected_tape_color_rgba: Option<[u8; 4]>,
     pub straight_highlighter: bool,
     pub windows_ink_available: bool,
     pub wintab_detected: bool,
@@ -494,8 +495,13 @@ pub(crate) enum EngineCommand {
     SelectObjectAtScreen {
         x: f32,
         y: f32,
+        #[serde(default)]
+        only_tapes: bool,
     },
     ToggleSelectedTapes,
+    RecolorSelectedTapes {
+        rgba: [u8; 4],
+    },
     ClearSelection,
     CoverAllTapes,
     RevealAllTapes,
@@ -530,6 +536,7 @@ pub(crate) struct HudSnapshotDto {
     pub has_selection: bool,
     pub selected_tape_count: usize,
     pub selected_tape_all_revealed: bool,
+    pub selected_tape_color_rgba: Option<[u8; 4]>,
     pub active_shape_style: String,
     pub straight_highlighter: bool,
     pub live_pen_pressure: f32,

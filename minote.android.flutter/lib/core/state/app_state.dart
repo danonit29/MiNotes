@@ -123,6 +123,8 @@ class MiNoteController extends ChangeNotifier {
   bool hasSelection = false;
   int selectedTapeCount = 0;
   bool selectedTapeAllRevealed = false;
+  Color? selectedTapeColor;
+  String? _toolBeforeAutoSelect;
   Offset? liveTapeStart;
   Offset? liveTapeEnd;
   bool straightHighlighter = true;
@@ -768,6 +770,15 @@ class MiNoteController extends ChangeNotifier {
     hasSelection = s['has_selection'] as bool? ?? false;
     selectedTapeCount = (s['selected_tape_count'] as num?)?.toInt() ?? 0;
     selectedTapeAllRevealed = s['selected_tape_all_revealed'] as bool? ?? false;
+    final rawSelCol = s['selected_tape_color_rgba'];
+    selectedTapeColor = (rawSelCol is List && rawSelCol.length >= 4)
+        ? Color.fromARGB(
+            (rawSelCol[3] as num).toInt(),
+            (rawSelCol[0] as num).toInt(),
+            (rawSelCol[1] as num).toInt(),
+            (rawSelCol[2] as num).toInt(),
+          )
+        : null;
     straightHighlighter = s['straight_highlighter'] as bool? ?? true;
     livePenPressure = (s['live_pen_pressure'] as num?)?.toDouble() ?? 0.0;
     livePenTiltX = (s['live_pen_tilt_x'] as num?)?.toDouble() ?? 0.0;
@@ -834,6 +845,7 @@ class MiNoteController extends ChangeNotifier {
     final prevHasSel = hasSelection;
     final prevSelTapeCnt = selectedTapeCount;
     final prevSelTapeRev = selectedTapeAllRevealed;
+    final prevSelTapeCol = selectedTapeColor;
 
     canUndo = h['can_undo'] as bool? ?? canUndo;
     canRedo = h['can_redo'] as bool? ?? canRedo;
@@ -864,6 +876,15 @@ class MiNoteController extends ChangeNotifier {
     hasSelection = h['has_selection'] as bool? ?? hasSelection;
     selectedTapeCount = (h['selected_tape_count'] as num?)?.toInt() ?? selectedTapeCount;
     selectedTapeAllRevealed = h['selected_tape_all_revealed'] as bool? ?? selectedTapeAllRevealed;
+    final rawSelCol = h['selected_tape_color_rgba'];
+    selectedTapeColor = (rawSelCol is List && rawSelCol.length >= 4)
+        ? Color.fromARGB(
+            (rawSelCol[3] as num).toInt(),
+            (rawSelCol[0] as num).toInt(),
+            (rawSelCol[1] as num).toInt(),
+            (rawSelCol[2] as num).toInt(),
+          )
+        : null;
     activeShapeStyle = h['active_shape_style'] as String? ?? activeShapeStyle;
     straightHighlighter = h['straight_highlighter'] as bool? ?? straightHighlighter;
     livePenPressure = (h['live_pen_pressure'] as num?)?.toDouble() ?? livePenPressure;
@@ -883,7 +904,8 @@ class MiNoteController extends ChangeNotifier {
         prevCount != pageCount ||
         prevHasSel != hasSelection ||
         prevSelTapeCnt != selectedTapeCount ||
-        prevSelTapeRev != selectedTapeAllRevealed) {
+        prevSelTapeRev != selectedTapeAllRevealed ||
+        prevSelTapeCol != selectedTapeColor) {
       hudNotifier.emit();
     }
   }

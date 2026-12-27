@@ -323,6 +323,7 @@ pub unsafe extern "C" fn minote_get_hud_json(handle: *mut MiNoteEngineHandle) ->
         has_selection: engine.lasso.has_selection(),
         selected_tape_count: engine.lasso.selected_tapes.len(),
         selected_tape_all_revealed: engine.selected_tapes_all_revealed(),
+        selected_tape_color_rgba: engine.selected_tape_color_rgba(),
         active_shape_style: shape_style_to_str(engine.active_shape_style).to_string(),
         straight_highlighter: engine.straight_highlighter,
         live_pen_pressure: engine.last_pen_pressure,

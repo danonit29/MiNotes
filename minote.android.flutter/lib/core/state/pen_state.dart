@@ -453,20 +453,45 @@ extension MiNotePenHandlers on MiNoteController {
     requestCanvasRender();
   }
 
-  void selectObjectAtScreen(Offset pos) {
+  bool selectObjectAtScreen(Offset pos, {bool onlyTapes = false}) {
     if (_disposed || !inEditor || activeIsTextDoc) {
-      return;
+      return false;
     }
     final prevSel = hasSelection;
-    _ffi.dispatch({'cmd': 'select_object_at_screen', 'x': pos.dx, 'y': pos.dy});
+    final prevTool = activeTool;
+    _ffi.dispatch({
+      'cmd': 'select_object_at_screen',
+      'x': pos.dx,
+      'y': pos.dy,
+      'only_tapes': onlyTapes,
+    });
     _applyHud(_ffi.getHud());
     if (hasSelection && !prevSel) {
       AndroidPlatformBridge.hapticSelection();
-      if (activeTool != 'hand' && activeTool != 'lasso') {
+      if (prevTool != 'hand' && prevTool != 'lasso') {
+        _toolBeforeAutoSelect = prevTool;
         _ffi.dispatch({'cmd': 'select_tool', 'tool': 'hand'});
         _applyHud(_ffi.getHud());
       }
+    } else if (!hasSelection && prevSel && _toolBeforeAutoSelect != null) {
+      final restore = _toolBeforeAutoSelect!;
+      _toolBeforeAutoSelect = null;
+      _ffi.dispatch({'cmd': 'select_tool', 'tool': restore});
+      _applyHud(_ffi.getHud());
     }
+    requestCanvasRender();
+    return hasSelection;
+  }
+
+  void clearSelectionAndRestoreTool() {
+    if (_disposed) return;
+    _ffi.dispatch({'cmd': 'clear_selection'});
+    final restore = _toolBeforeAutoSelect;
+    _toolBeforeAutoSelect = null;
+    if (restore != null) {
+      _ffi.dispatch({'cmd': 'select_tool', 'tool': restore});
+    }
+    _applyHud(_ffi.getHud());
     requestCanvasRender();
   }
 

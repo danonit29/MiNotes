@@ -330,7 +330,154 @@ class EraserFloatingPill extends StatelessWidget {
   }
 }
 
-/// Contextual floating pill for Study-Recall Tape Tool (washi heights, pastel colors & bulk actions).
+/// Single circular swatch button showing the active washi color; tapping reveals a compact
+/// popover strip with all 5 pastel options right above the bottom pill.
+class _TapeColorDotPicker extends StatefulWidget {
+  final Color currentColor;
+  final MiNoteTokens tokens;
+  final ValueChanged<Color> onPick;
+
+  const _TapeColorDotPicker({
+    required this.currentColor,
+    required this.tokens,
+    required this.onPick,
+  });
+
+  @override
+  State<_TapeColorDotPicker> createState() => _TapeColorDotPickerState();
+}
+
+class _TapeColorDotPickerState extends State<_TapeColorDotPicker> {
+  final LayerLink _link = LayerLink();
+  OverlayEntry? _entry;
+
+  void _hide() {
+    _entry?.remove();
+    _entry = null;
+  }
+
+  void _toggle() {
+    if (_entry != null) {
+      _hide();
+      return;
+    }
+    final overlay = Overlay.of(context);
+    final t = widget.tokens;
+    final bg = t.isDark ? const Color(0xF2222227) : const Color(0xFAFFFFFF);
+    final border = t.isDark ? Colors.white12 : t.border;
+    _entry = OverlayEntry(
+      builder: (ctx) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _hide,
+            ),
+          ),
+          CompositedTransformFollower(
+            link: _link,
+            showWhenUnlinked: false,
+            targetAnchor: Alignment.topCenter,
+            followerAnchor: Alignment.bottomCenter,
+            offset: const Offset(0, -10),
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: border),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: t.isDark ? 0.48 : 0.14),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final col in TapeFloatingPill.washiPalette)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: () {
+                          _hide();
+                          widget.onPick(col);
+                        },
+                        child: Container(
+                          width: 32,
+                          height: 36,
+                          alignment: Alignment.center,
+                          child: Container(
+                            width: 22,
+                            height: 22,
+                            decoration: BoxDecoration(
+                              color: col,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: widget.currentColor.toARGB32() == col.toARGB32()
+                                    ? (t.isDark ? Colors.white : t.accent)
+                                    : Colors.black26,
+                                width: widget.currentColor.toARGB32() == col.toARGB32() ? 2.4 : 1.0,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    overlay.insert(_entry!);
+  }
+
+  @override
+  void dispose() {
+    _hide();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tokens;
+    return CompositedTransformTarget(
+      link: _link,
+      child: Tooltip(
+        message: 'Change Tape Color',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: _toggle,
+          child: Container(
+            width: 34,
+            height: 34,
+            alignment: Alignment.center,
+            child: Container(
+              width: 23,
+              height: 23,
+              decoration: BoxDecoration(
+                color: widget.currentColor,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: t.isDark ? Colors.white70 : Colors.black38,
+                  width: 1.8,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Contextual floating pill for Study-Recall Tape Tool (washi heights, single color dot & bulk actions).
 class TapeFloatingPill extends StatelessWidget {
   final MiNoteController controller;
   final MiNoteTokens tokens;
@@ -389,41 +536,19 @@ class TapeFloatingPill extends StatelessWidget {
               ),
             ),
           _pillDivider(t, height: 24, horizontalMargin: 7),
-          for (final col in washiPalette)
-            Tooltip(
-              message: 'Tape Color',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(18),
-                onTap: () => c.dispatch({
-                  'cmd': 'set_tape_color',
-                  'rgba': [
-                    (col.r * 255.0).round(),
-                    (col.g * 255.0).round(),
-                    (col.b * 255.0).round(),
-                    255,
-                  ],
-                }),
-                child: Container(
-                  width: 32,
-                  height: 36,
-                  alignment: Alignment.center,
-                  child: Container(
-                    width: 22,
-                    height: 22,
-                    decoration: BoxDecoration(
-                      color: col,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: c.tapeColor.toARGB32() == col.toARGB32()
-                            ? (t.isDark ? Colors.white : t.accent)
-                            : Colors.black26,
-                        width: c.tapeColor.toARGB32() == col.toARGB32() ? 2.4 : 1.0,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          _TapeColorDotPicker(
+            currentColor: c.tapeColor,
+            tokens: t,
+            onPick: (col) => c.dispatch({
+              'cmd': 'set_tape_color',
+              'rgba': [
+                (col.r * 255.0).round(),
+                (col.g * 255.0).round(),
+                (col.b * 255.0).round(),
+                255,
+              ],
+            }),
+          ),
           _pillDivider(t, height: 24, horizontalMargin: 7),
           _PillBtn(
             tooltip: 'Cover All Tapes on Page',
@@ -459,7 +584,7 @@ class TapeFloatingPill extends StatelessWidget {
 }
 
 /// Compact floating action bar shown when an object (Tape / Shape / Text / Image / Stroke)
-/// is selected via Hand tap, finger tap, or Lasso.
+/// is selected via Hand tap, long-press on a tape, finger tap, or Lasso.
 class SelectionFloatingPill extends StatelessWidget {
   final MiNoteController controller;
   final MiNoteTokens tokens;
@@ -498,6 +623,20 @@ class SelectionFloatingPill extends StatelessWidget {
           ),
           _pillDivider(t, height: 22, horizontalMargin: 8),
           if (hasTape) ...[
+            _TapeColorDotPicker(
+              currentColor: c.selectedTapeColor ?? c.tapeColor,
+              tokens: t,
+              onPick: (col) => c.dispatch({
+                'cmd': 'recolor_selected_tapes',
+                'rgba': [
+                  (col.r * 255.0).round(),
+                  (col.g * 255.0).round(),
+                  (col.b * 255.0).round(),
+                  255,
+                ],
+              }),
+            ),
+            const SizedBox(width: 6),
             InkWell(
               borderRadius: BorderRadius.circular(14),
               onTap: () => c.dispatch({'cmd': 'toggle_selected_tapes'}),
@@ -562,7 +701,7 @@ class SelectionFloatingPill extends StatelessWidget {
             tokens: t,
             size: 32,
             radius: 12,
-            onTap: () => c.dispatch({'cmd': 'clear_selection'}),
+            onTap: c.clearSelectionAndRestoreTool,
             child: Icon(Icons.close_rounded, size: 18, color: muted),
           ),
         ],

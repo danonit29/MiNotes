@@ -86,6 +86,48 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
   int _maxTouchCountInSeq = 0;
   int _touchSeqStartMs = 0;
   bool _touchSeqMoved = false;
+  Timer? _tapeLongPressTimer;
+  int? _tapeLongPressPointer;
+  Offset? _tapeLongPressStart;
+  bool _tapeLongPressFired = false;
+
+  void _cancelTapeLongPress() {
+    _tapeLongPressTimer?.cancel();
+    _tapeLongPressTimer = null;
+    _tapeLongPressPointer = null;
+    _tapeLongPressStart = null;
+  }
+
+  void _armTapeLongPress(PointerDownEvent e) {
+    _cancelTapeLongPress();
+    _tapeLongPressFired = false;
+    final c = widget.controller;
+    if (c.readOnly || c.activeIsTextDoc || c.activeTool == 'hand' || c.activeTool == 'lasso') {
+      return;
+    }
+    _tapeLongPressPointer = e.pointer;
+    _tapeLongPressStart = e.localPosition;
+    final targetPos = e.localPosition;
+    _tapeLongPressTimer = Timer(const Duration(milliseconds: 350), () {
+      if (!mounted || c.readOnly) return;
+      _tapeLongPressTimer = null;
+      // Only auto-select on long-press when the pointer is truly resting on an existing tape
+      // so Draw-and-Hold on strokes is never interrupted!
+      final hit = c.selectObjectAtScreen(targetPos, onlyTapes: true);
+      if (hit) {
+        _tapeLongPressFired = true;
+        c.cancelActiveStrokeForGesture();
+      }
+    });
+  }
+
+  void _checkTapeLongPressMove(PointerEvent e) {
+    if (_tapeLongPressPointer == e.pointer && _tapeLongPressStart != null) {
+      if ((e.localPosition - _tapeLongPressStart!).distance > 10.0) {
+        _cancelTapeLongPress();
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -95,6 +137,7 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
 
   @override
   void dispose() {
+    _cancelTapeLongPress();
     _flingTicker?.dispose();
     super.dispose();
   }
@@ -388,6 +431,7 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
                 behavior: HitTestBehavior.opaque,
                 onPointerDown: (e) {
                   widget.onDismissFlyouts();
+                  _armTapeLongPress(e);
                   if (_isTouchLike(e)) {
                     _handleTouchDown(e);
                   } else {
@@ -395,6 +439,10 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
                   }
                 },
                 onPointerMove: (e) {
+                  _checkTapeLongPressMove(e);
+                  if (_tapeLongPressFired && _tapeLongPressPointer == e.pointer) {
+                    return;
+                  }
                   if (_isTouchLike(e)) {
                     _handleTouchMove(e);
                   } else {
@@ -402,6 +450,16 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
                   }
                 },
                 onPointerUp: (e) {
+                  final wasLongPressSelect =
+                      _tapeLongPressFired && _tapeLongPressPointer == e.pointer;
+                  _cancelTapeLongPress();
+                  if (wasLongPressSelect) {
+                    _tapeLongPressFired = false;
+                    _touchPointers.remove(e.pointer);
+                    _touchStartPositions.remove(e.pointer);
+                    _resetTouchGesture();
+                    return;
+                  }
                   if (_isTouchLike(e)) {
                     _handleTouchUpOrCancel(e);
                   } else {
@@ -409,6 +467,10 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
                   }
                 },
                 onPointerCancel: (e) {
+                  if (_tapeLongPressPointer == e.pointer) {
+                    _cancelTapeLongPress();
+                    _tapeLongPressFired = false;
+                  }
                   if (_isTouchLike(e)) {
                     _handleTouchUpOrCancel(e);
                   } else {
