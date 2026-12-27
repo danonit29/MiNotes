@@ -325,14 +325,18 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
           elapsedMs <= 320 &&
           (_maxTouchCountInSeq == 2 || _maxTouchCountInSeq == 3);
       final tapCount = _maxTouchCountInSeq;
+      final firstStart = _touchStartPositions[e.pointer];
       _maxTouchCountInSeq = 0;
       _touchSeqMoved = false;
       _touchStartPositions.clear();
       final handSelDrag = c.activeTool == 'hand' && c.hasSelection && !c.readOnly;
       final fingerTapeActive = c.activeTool == 'tape' && !c.readOnly;
+      final isTightTap = !handSelDrag ||
+          (firstStart != null && (e.localPosition - firstStart).distance <= 12.0);
       final isQuickSingleTap = hadTouch &&
           e is PointerUpEvent &&
           !_touchSeqMoved &&
+          isTightTap &&
           elapsedMs <= 320 &&
           tapCount == 1;
       final wasPanning = !wasPinch && !fingerTapeActive && !handSelDrag && (!c.fingerDrawEnabled || c.readOnly);
@@ -353,7 +357,12 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
           c.toggleTapeAtScreen(e.localPosition);
           return;
         }
-        if (wasPanning || handSelDrag) {
+        if (handSelDrag) {
+          c.handlePointer(2, e);
+          c.selectObjectAtScreen(e.localPosition);
+          return;
+        }
+        if (wasPanning) {
           c.selectObjectAtScreen(e.localPosition);
           return;
         }
@@ -402,7 +411,8 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
     }
     if (!hadEditingText &&
         !c.readOnly &&
-        (c.activeTool == 'hand' || c.activeTool == 'lasso')) {
+        (c.activeTool == 'hand' || c.activeTool == 'lasso') &&
+        c.selectedTapeCount == 0) {
       if (widget.onCheckDoubleTap(e.localPosition)) {
         c.openTextAt(e.localPosition, onlyExisting: true);
         if (c.editingText != null) return;

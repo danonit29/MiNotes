@@ -118,16 +118,55 @@ impl MiNoteEngineHandle {
             return false;
         };
         self.hydrate_visible_pages(doc_id);
-        let Some(session) = self.sessions.get(&doc_id) else {
-            return false;
-        };
-        let sp = ScreenPoint { x, y };
-        let Some((page_idx, page_pt)) = session.viewport.hit_test_page(&session.doc.pages, sp)
-        else {
+        let Some(page_idx_and_pt) = (|| {
+            let session = self.sessions.get(&doc_id)?;
+            let sp = ScreenPoint { x, y };
+            session.viewport.hit_test_page(&session.doc.pages, sp)
+        })() else {
+            self.lasso_transform = None;
             if !only_tapes && self.lasso.has_selection() {
                 self.lasso.clear();
                 self.dirty_canvas = true;
             }
+            return false;
+        };
+        let (page_idx, page_pt) = page_idx_and_pt;
+        self.lasso_transform = None;
+        let toggle_target = if !only_tapes
+            && self.lasso.page_index == Some(page_idx)
+            && self.lasso.selected_tapes.len() == 1
+            && self.lasso.selected_strokes.is_empty()
+            && self.lasso.selected_shapes.is_empty()
+            && self.lasso.selected_texts.is_empty()
+            && self.lasso.selected_images.is_empty()
+        {
+            let selected_id = self.lasso.selected_tapes[0];
+            self.sessions
+                .get(&doc_id)
+                .and_then(|s| s.doc.pages.get(page_idx))
+                .and_then(|page| Self::find_tape_hit(page, page_pt))
+                .filter(|(id, _)| *id == selected_id)
+        } else {
+            None
+        };
+        if let Some((tape_id, was_revealed)) = toggle_target {
+            let jp = self.workspace.journal_path(doc_id);
+            if let Some(session_mut) = self.sessions.get_mut(&doc_id) {
+                session_mut.history.execute(
+                    DocumentCommand::ToggleTape {
+                        page_index: page_idx,
+                        tape_id,
+                        new_revealed: !was_revealed,
+                    },
+                    &mut session_mut.doc,
+                    Some(&jp),
+                );
+            }
+            self.tape_toggle_seq = self.tape_toggle_seq.wrapping_add(1);
+            self.dirty_canvas = true;
+            return true;
+        }
+        let Some(session) = self.sessions.get(&doc_id) else {
             return false;
         };
         let Some(page) = session.doc.pages.get(page_idx) else {
@@ -499,20 +538,21 @@ impl MiNoteEngineHandle {
                         let dy = end.y - p0.y;
                         let dist = (dx * dx + dy * dy).sqrt();
                         if dist < 10.0 {
-                            // Short tap: toggle existing tape (generous hit box) or place default strip.
+                            // Short tap: select existing tape (to open Tape selection pill; 2nd tap reveals) or place default strip.
                             if let Some(page) = session.doc.pages.get(drag_page)
-                                && let Some((tape_id, was_revealed)) = Self::find_tape_hit(page, p0)
+                                && let Some((tape_id, _)) = Self::find_tape_hit(page, p0)
                             {
-                                session.history.execute(
-                                    DocumentCommand::ToggleTape {
-                                        page_index: drag_page,
-                                        tape_id,
-                                        new_revealed: !was_revealed,
-                                    },
-                                    &mut session.doc,
-                                    Some(&jp),
+                                self.lasso.clear();
+                                self.lasso.selected_tapes.push(tape_id);
+                                self.lasso.recompute_bounds_with_all(
+                                    &page.strokes,
+                                    &page.shapes,
+                                    &page.texts,
+                                    &page.images,
+                                    &page.tapes,
                                 );
-                                self.tape_toggle_seq = self.tape_toggle_seq.wrapping_add(1);
+                                self.lasso.rotate_side = minote_engine::RotateHandleSide::Right;
+                                self.lasso.page_index = Some(drag_page);
                             } else {
                                 let hh = self.tape_height_pt.clamp(12.0, 72.0) * 0.5;
                                 session.history.execute(

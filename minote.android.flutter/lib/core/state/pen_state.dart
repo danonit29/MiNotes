@@ -216,6 +216,10 @@ extension MiNotePenHandlers on MiNoteController {
       return;
     }
 
+    final prevSel = hasSelection;
+    final prevTool = activeTool;
+    Offset? tapStart;
+
     if (kindCode == 0) {
       if (_activePointerId != null && _activePointerId != event.pointer) {
         // Force-close previous unclosed stroke so multi-pointer / missed-up never bridges strokes
@@ -299,6 +303,7 @@ extension MiNotePenHandlers on MiNoteController {
         return;
       }
       final wasSnapped = _straightSnapped;
+      tapStart = _strokeStartPos;
       _holdSnapTimer?.cancel();
       _straightSnapped = false;
       _totalTravelPx = 0.0;
@@ -358,6 +363,19 @@ extension MiNotePenHandlers on MiNoteController {
         _armPdfWatch(const Duration(seconds: 3));
       }
       _applyHud(_ffi.getHud());
+      final isTouchEvent = event.kind == PointerDeviceKind.touch ||
+          event.kind == PointerDeviceKind.unknown;
+      if (hasSelection && !prevSel && prevTool == 'tape') {
+        _toolBeforeAutoSelect = 'tape';
+        _ffi.dispatch({'cmd': 'select_tool', 'tool': 'hand'});
+        _applyHud(_ffi.getHud());
+        AndroidPlatformBridge.hapticSelection();
+      } else if (!isTouchEvent &&
+          prevTool == 'hand' &&
+          tapStart != null &&
+          (event.localPosition - tapStart).distance <= 10.0) {
+        selectObjectAtScreen(event.localPosition);
+      }
       requestCanvasRender();
       final pageToRefresh = currentPage;
       _thumbSingleTimer?.cancel();
@@ -445,7 +463,7 @@ extension MiNotePenHandlers on MiNoteController {
   }
 
   void toggleTapeAtScreen(Offset pos) {
-    if (_disposed || !inEditor || activeIsTextDoc || layoutMode == 'infinite') {
+    if (_disposed || !inEditor || activeIsTextDoc) {
       return;
     }
     _ffi.dispatch({'cmd': 'toggle_tape_at_screen', 'x': pos.dx, 'y': pos.dy});
