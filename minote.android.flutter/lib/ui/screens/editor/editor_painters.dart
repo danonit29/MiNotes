@@ -89,6 +89,10 @@ class _LiveOverlayPainter extends CustomPainter {
   final double hoverRadius;
   final bool isEraser;
   final bool isLaser;
+  final Offset? liveTapeStart;
+  final Offset? liveTapeEnd;
+  final double tapeHeightPx;
+  final Color tapeColor;
   final int version;
 
   _LiveOverlayPainter({
@@ -98,6 +102,10 @@ class _LiveOverlayPainter extends CustomPainter {
     required this.hoverRadius,
     required this.isEraser,
     required this.isLaser,
+    this.liveTapeStart,
+    this.liveTapeEnd,
+    this.tapeHeightPx = 26.0,
+    this.tapeColor = const Color(0xFFF4D680),
     required this.version,
   });
 
@@ -109,6 +117,36 @@ class _LiveOverlayPainter extends CustomPainter {
     if (liveStroke != null && liveStroke!.pointCount >= 1) {
       _paintStroke(canvas, liveStroke!);
       _paintSnapFeedback(canvas, liveStroke!, size);
+    }
+    if (liveTapeStart != null && liveTapeEnd != null) {
+      final p0 = liveTapeStart!;
+      final p1 = liveTapeEnd!;
+      final dx = (p1.dx - p0.dx).abs();
+      final dy = (p1.dy - p0.dy).abs();
+      if (dx >= 6.0 || dy >= 6.0) {
+        final Rect rect;
+        if (dx >= dy * 2.2 || dy < tapeHeightPx * 0.85) {
+          final cy = (p0.dy + p1.dy) * 0.5;
+          rect = Rect.fromLTRB(
+            math.min(p0.dx, p1.dx),
+            cy - tapeHeightPx * 0.5,
+            math.max(p0.dx, p1.dx),
+            cy + tapeHeightPx * 0.5,
+          );
+        } else {
+          rect = Rect.fromPoints(p0, p1);
+        }
+        final rr = (rect.height * 0.2).clamp(2.5, 6.0);
+        final rrect = RRect.fromRectAndRadius(rect, Radius.circular(rr));
+        canvas.drawRRect(rrect, Paint()..color = tapeColor.withValues(alpha: 0.78));
+        canvas.drawRRect(
+          rrect,
+          Paint()
+            ..color = Colors.black.withValues(alpha: 0.25)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2,
+        );
+      }
     }
 
     if (hoverPos != null) {

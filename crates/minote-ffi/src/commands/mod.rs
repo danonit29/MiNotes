@@ -452,6 +452,73 @@ impl MiNoteEngineHandle {
             EngineCommand::SetEraserRadius { radius_pt } => {
                 self.eraser_radius_pt = radius_pt.clamp(4.0, 48.0);
             }
+            EngineCommand::ToggleEraserDeletesTape => {
+                self.eraser_deletes_tape = !self.eraser_deletes_tape;
+            }
+            EngineCommand::SetTapeHeight { height_pt } => {
+                self.tape_height_pt = height_pt.clamp(12.0, 72.0);
+            }
+            EngineCommand::SetTapeColor { rgba } => {
+                self.tape_color = minote_core::ColorRgba::new(rgba[0], rgba[1], rgba[2], rgba[3]);
+            }
+            EngineCommand::ToggleTapeAtScreen { x, y } => {
+                let _ = self.toggle_tape_at_screen(x, y);
+            }
+            EngineCommand::CoverAllTapes | EngineCommand::RevealAllTapes => {
+                let revealed = matches!(cmd, EngineCommand::RevealAllTapes);
+                if let Some(doc_id) = self.active_doc_id
+                    && let Some(session) = self.sessions.get_mut(&doc_id)
+                {
+                    let page_idx = session.viewport.current_page;
+                    if let Some(page) = session.doc.pages.get(page_idx)
+                        && page.tapes.iter().any(|t| t.revealed != revealed)
+                    {
+                        let before = page.tapes.clone();
+                        let after: Vec<_> = before
+                            .iter()
+                            .cloned()
+                            .map(|mut t| {
+                                t.revealed = revealed;
+                                t
+                            })
+                            .collect();
+                        let jp = self.workspace.journal_path(doc_id);
+                        session.history.execute(
+                            minote_storage::DocumentCommand::ReplacePageTapes {
+                                page_index: page_idx,
+                                before,
+                                after,
+                            },
+                            &mut session.doc,
+                            Some(&jp),
+                        );
+                        self.dirty_canvas = true;
+                    }
+                }
+            }
+            EngineCommand::ClearAllTapes => {
+                if let Some(doc_id) = self.active_doc_id
+                    && let Some(session) = self.sessions.get_mut(&doc_id)
+                {
+                    let page_idx = session.viewport.current_page;
+                    if let Some(page) = session.doc.pages.get(page_idx)
+                        && !page.tapes.is_empty()
+                    {
+                        let before = page.tapes.clone();
+                        let jp = self.workspace.journal_path(doc_id);
+                        session.history.execute(
+                            minote_storage::DocumentCommand::ReplacePageTapes {
+                                page_index: page_idx,
+                                before,
+                                after: Vec::new(),
+                            },
+                            &mut session.doc,
+                            Some(&jp),
+                        );
+                        self.dirty_canvas = true;
+                    }
+                }
+            }
             EngineCommand::ToggleStraightHighlighter => {
                 self.straight_highlighter = !self.straight_highlighter;
                 self.stroke_builder.smart_highlighter = self.straight_highlighter;

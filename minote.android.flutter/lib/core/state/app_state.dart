@@ -116,6 +116,12 @@ class MiNoteController extends ChangeNotifier {
   String activeShapeStyle = 'solid';
   bool shapeFillEnabled = false;
   double eraserRadiusPt = 13.0;
+  bool eraserDeletesTape = false;
+  double tapeHeightPt = 26.0;
+  Color tapeColor = const Color(0xFFF4D680);
+  int _tapeToggleSeq = 0;
+  Offset? liveTapeStart;
+  Offset? liveTapeEnd;
   bool straightHighlighter = true;
 
   String get stabilizationLabel {
@@ -550,11 +556,13 @@ class MiNoteController extends ChangeNotifier {
 
   void cancelActiveStrokeForGesture() {
     _holdSnapTimer?.cancel();
-    if (_activePointerId != null || liveStroke != null) {
+    if (_activePointerId != null || liveStroke != null || liveTapeStart != null) {
       _activePointerId = null;
       _straightSnapped = false;
       liveStroke?.dispose();
       liveStroke = null;
+      liveTapeStart = null;
+      liveTapeEnd = null;
       _scheduleOverlayEmit();
     }
   }
@@ -742,6 +750,18 @@ class MiNoteController extends ChangeNotifier {
     activeShapeStyle = s['active_shape_style'] as String? ?? 'solid';
     shapeFillEnabled = s['shape_fill_enabled'] as bool? ?? false;
     eraserRadiusPt = (s['eraser_radius_pt'] as num?)?.toDouble() ?? 13.0;
+    eraserDeletesTape = s['eraser_deletes_tape'] as bool? ?? false;
+    tapeHeightPt = (s['tape_height_pt'] as num?)?.toDouble() ?? 26.0;
+    final rawTapeCol = s['tape_color_rgba'];
+    if (rawTapeCol is List && rawTapeCol.length >= 4) {
+      tapeColor = Color.fromARGB(
+        (rawTapeCol[3] as num).toInt(),
+        (rawTapeCol[0] as num).toInt(),
+        (rawTapeCol[1] as num).toInt(),
+        (rawTapeCol[2] as num).toInt(),
+      );
+    }
+    _tapeToggleSeq = (s['tape_toggle_seq'] as num?)?.toInt() ?? _tapeToggleSeq;
     straightHighlighter = s['straight_highlighter'] as bool? ?? true;
     livePenPressure = (s['live_pen_pressure'] as num?)?.toDouble() ?? 0.0;
     livePenTiltX = (s['live_pen_tilt_x'] as num?)?.toDouble() ?? 0.0;
@@ -816,6 +836,22 @@ class MiNoteController extends ChangeNotifier {
     activeColorIndex = (h['active_color_index'] as num?)?.toInt() ?? activeColorIndex;
     strokeWidthPt = (h['stroke_width_pt'] as num?)?.toDouble() ?? strokeWidthPt;
     eraserRadiusPt = (h['eraser_radius_pt'] as num?)?.toDouble() ?? eraserRadiusPt;
+    eraserDeletesTape = h['eraser_deletes_tape'] as bool? ?? eraserDeletesTape;
+    tapeHeightPt = (h['tape_height_pt'] as num?)?.toDouble() ?? tapeHeightPt;
+    final rawTapeCol = h['tape_color_rgba'];
+    if (rawTapeCol is List && rawTapeCol.length >= 4) {
+      tapeColor = Color.fromARGB(
+        (rawTapeCol[3] as num).toInt(),
+        (rawTapeCol[0] as num).toInt(),
+        (rawTapeCol[1] as num).toInt(),
+        (rawTapeCol[2] as num).toInt(),
+      );
+    }
+    final nextTapeSeq = (h['tape_toggle_seq'] as num?)?.toInt() ?? _tapeToggleSeq;
+    if (nextTapeSeq != _tapeToggleSeq) {
+      _tapeToggleSeq = nextTapeSeq;
+      AndroidPlatformBridge.hapticSelection();
+    }
     activeShapeStyle = h['active_shape_style'] as String? ?? activeShapeStyle;
     straightHighlighter = h['straight_highlighter'] as bool? ?? straightHighlighter;
     livePenPressure = (h['live_pen_pressure'] as num?)?.toDouble() ?? livePenPressure;

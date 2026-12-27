@@ -341,12 +341,13 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                       ),
 
-                    // Contextual Bottom Floating Pill (Pen / Eraser / Shapes) — draggable!
+                    // Contextual Bottom Floating Pill (Pen / Eraser / Shapes / Tape) — draggable!
                     if (!c.readOnly &&
                         !c.focusMode &&
                         !c.activeIsTextDoc &&
                         !c.subBarCollapsed &&
                         (c.activeTool == 'shape' ||
+                            c.activeTool == 'tape' ||
                             c.activeTool == 'partial_eraser' ||
                             c.activeTool == 'whole_eraser' ||
                             _isPenToolFamily(c.activeTool)))

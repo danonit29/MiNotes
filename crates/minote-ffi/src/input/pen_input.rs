@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use minote_core::{ObjectId, PenSample, PointerKind, ToolKind, pen::PenButtonAction};
+use minote_core::{ObjectId, PagePoint, PenSample, PointerKind, ScreenPoint, ToolKind, pen::PenButtonAction};
 use minote_engine::{
     ImageObject, LaserTrailPoint, PageLayoutMode, ShapeObject, TapeObject, recognize_smart_shape,
 };
@@ -19,7 +19,68 @@ impl MiNoteEngineHandle {
         self.lasso.clear();
         self.lasso_transform = None;
         self.shape_drag = None;
+        self.tape_drag = None;
         self.editing_text = None;
+    }
+
+    pub(crate) fn find_tape_hit(
+        page: &minote_engine::Page,
+        page_pt: PagePoint,
+    ) -> Option<(ObjectId, bool)> {
+        const MIN_HIT_PAD_PT: f32 = 8.0;
+        const MIN_TOUCH_SPAN_PT: f32 = 44.0;
+        page.tapes.iter().rev().find_map(|t| {
+            let mut x0 = t.rect_pt[0].min(t.rect_pt[2]);
+            let mut x1 = t.rect_pt[0].max(t.rect_pt[2]);
+            let mut y0 = t.rect_pt[1].min(t.rect_pt[3]);
+            let mut y1 = t.rect_pt[1].max(t.rect_pt[3]);
+            let cx = (x0 + x1) * 0.5;
+            let cy = (y0 + y1) * 0.5;
+            let hw = ((x1 - x0) * 0.5 + MIN_HIT_PAD_PT).max(MIN_TOUCH_SPAN_PT * 0.5);
+            let hh = ((y1 - y0) * 0.5 + MIN_HIT_PAD_PT).max(MIN_TOUCH_SPAN_PT * 0.5);
+            x0 = cx - hw;
+            x1 = cx + hw;
+            y0 = cy - hh;
+            y1 = cy + hh;
+            if page_pt.x >= x0 && page_pt.x <= x1 && page_pt.y >= y0 && page_pt.y <= y1 {
+                Some((t.id, t.revealed))
+            } else {
+                None
+            }
+        })
+    }
+
+    pub(crate) fn toggle_tape_at_screen(&mut self, x: f32, y: f32) -> bool {
+        let Some(doc_id) = self.active_doc_id else {
+            return false;
+        };
+        let Some(session) = self.sessions.get_mut(&doc_id) else {
+            return false;
+        };
+        let sp = ScreenPoint { x, y };
+        let Some((page_idx, page_pt)) = session.viewport.hit_test_page(&session.doc.pages, sp)
+        else {
+            return false;
+        };
+        let Some(page) = session.doc.pages.get(page_idx) else {
+            return false;
+        };
+        let Some((tape_id, was_revealed)) = Self::find_tape_hit(page, page_pt) else {
+            return false;
+        };
+        let jp = self.workspace.journal_path(doc_id);
+        session.history.execute(
+            DocumentCommand::ToggleTape {
+                page_index: page_idx,
+                tape_id,
+                new_revealed: !was_revealed,
+            },
+            &mut session.doc,
+            Some(&jp),
+        );
+        self.tape_toggle_seq = self.tape_toggle_seq.wrapping_add(1);
+        self.dirty_canvas = true;
+        true
     }
 
     pub(crate) fn current_live_shape(&self) -> Option<(usize, ShapeObject)> {
@@ -184,48 +245,91 @@ impl MiNoteEngineHandle {
         let jp = self.workspace.journal_path(doc_id);
         let mut needs_redraw = false;
         match effective_tool {
-            ToolKind::TapeTool => {
-                if kind_code == 0 {
-                    if let Some(page) = session.doc.pages.get(page_idx)
-                        && let Some(hit) = page.tapes.iter().find(|t| {
-                            page_pt.x >= t.rect_pt[0]
-                                && page_pt.x <= t.rect_pt[2]
-                                && page_pt.y >= t.rect_pt[1]
-                                && page_pt.y <= t.rect_pt[3]
-                        })
-                    {
-                        session.history.execute(
-                            DocumentCommand::ToggleTape {
-                                page_index: page_idx,
-                                tape_id: hit.id,
-                                new_revealed: !hit.revealed,
-                            },
-                            &mut session.doc,
-                            Some(&jp),
-                        );
-                    } else {
-                        session.history.execute(
-                            DocumentCommand::AddTape {
-                                page_index: page_idx,
-                                tape: TapeObject {
-                                    id: ObjectId::new(),
-                                    rect_pt: [
-                                        page_pt.x - 75.0,
-                                        page_pt.y - 16.0,
-                                        page_pt.x + 75.0,
-                                        page_pt.y + 16.0,
-                                    ],
-                                    color: PALETTE[self.active_color_index],
-                                    revealed: false,
-                                },
-                            },
-                            &mut session.doc,
-                            Some(&jp),
-                        );
-                    }
-                    needs_redraw = true;
+            ToolKind::TapeTool => match kind_code {
+                0 => {
+                    self.tape_drag = Some((page_idx, page_pt, page_pt));
                 }
-            }
+                1 => {
+                    if let Some((drag_page, _, cur)) = self.tape_drag.as_mut()
+                        && *drag_page == page_idx
+                    {
+                        *cur = page_pt;
+                    }
+                }
+                2 => {
+                    if let Some((drag_page, p0, p1)) = self.tape_drag.take() {
+                        let end = if drag_page == page_idx { page_pt } else { p1 };
+                        let dx = end.x - p0.x;
+                        let dy = end.y - p0.y;
+                        let dist = (dx * dx + dy * dy).sqrt();
+                        if dist < 10.0 {
+                            // Short tap: toggle existing tape (generous hit box) or place default strip.
+                            if let Some(page) = session.doc.pages.get(drag_page)
+                                && let Some((tape_id, was_revealed)) = Self::find_tape_hit(page, p0)
+                            {
+                                session.history.execute(
+                                    DocumentCommand::ToggleTape {
+                                        page_index: drag_page,
+                                        tape_id,
+                                        new_revealed: !was_revealed,
+                                    },
+                                    &mut session.doc,
+                                    Some(&jp),
+                                );
+                                self.tape_toggle_seq = self.tape_toggle_seq.wrapping_add(1);
+                            } else {
+                                let hh = self.tape_height_pt.clamp(12.0, 72.0) * 0.5;
+                                session.history.execute(
+                                    DocumentCommand::AddTape {
+                                        page_index: drag_page,
+                                        tape: TapeObject {
+                                            id: ObjectId::new(),
+                                            rect_pt: [p0.x - 70.0, p0.y - hh, p0.x + 70.0, p0.y + hh],
+                                            color: self.tape_color,
+                                            revealed: false,
+                                        },
+                                    },
+                                    &mut session.doc,
+                                    Some(&jp),
+                                );
+                            }
+                        } else {
+                            // Drag-to-Tape: snap horizontally for single-line swipes, or cover a block diagonally.
+                            let h_pt = self.tape_height_pt.clamp(12.0, 72.0);
+                            let adx = dx.abs();
+                            let ady = dy.abs();
+                            let rect_pt = if adx >= ady * 2.2 || ady < h_pt * 0.85 {
+                                let cy = (p0.y + end.y) * 0.5;
+                                let x0 = p0.x.min(end.x);
+                                let x1 = p0.x.max(end.x).max(x0 + 24.0);
+                                [x0, cy - h_pt * 0.5, x1, cy + h_pt * 0.5]
+                            } else {
+                                let x0 = p0.x.min(end.x);
+                                let x1 = p0.x.max(end.x).max(x0 + 20.0);
+                                let y0 = p0.y.min(end.y);
+                                let y1 = p0.y.max(end.y).max(y0 + 16.0);
+                                [x0, y0, x1, y1]
+                            };
+                            session.history.execute(
+                                DocumentCommand::AddTape {
+                                    page_index: drag_page,
+                                    tape: TapeObject {
+                                        id: ObjectId::new(),
+                                        rect_pt,
+                                        color: self.tape_color,
+                                        revealed: false,
+                                    },
+                                },
+                                &mut session.doc,
+                                Some(&jp),
+                            );
+                        }
+                        session.doc.modified_at = chrono::Utc::now();
+                        needs_redraw = true;
+                    }
+                }
+                _ => {}
+            },
             ToolKind::LaserPointer => {
                 if kind_code == 0 || kind_code == 1 {
                     if kind_code == 0 {
@@ -253,6 +357,7 @@ impl MiNoteEngineHandle {
                         page_pt,
                         self.eraser_radius_pt,
                         effective_tool == ToolKind::WholeEraser,
+                        self.eraser_deletes_tape,
                     );
                 }
             }

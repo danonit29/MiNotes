@@ -39,10 +39,19 @@ pub enum DocumentCommand {
         page_index: usize,
         tape: TapeObject,
     },
+    RemoveTape {
+        page_index: usize,
+        tape: TapeObject,
+    },
     ToggleTape {
         page_index: usize,
         tape_id: minote_core::ObjectId,
         new_revealed: bool,
+    },
+    ReplacePageTapes {
+        page_index: usize,
+        before: Vec<TapeObject>,
+        after: Vec<TapeObject>,
     },
     InsertPage {
         page_index: usize,
@@ -137,6 +146,12 @@ impl DocumentCommand {
                     doc.revisions.bump(*page_index);
                 }
             }
+            Self::RemoveTape { page_index, tape } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    p.tapes.retain(|t| t.id != tape.id);
+                    doc.revisions.bump(*page_index);
+                }
+            }
             Self::ToggleTape {
                 page_index,
                 tape_id,
@@ -146,6 +161,14 @@ impl DocumentCommand {
                     && let Some(t) = p.tapes.iter_mut().find(|t| t.id == *tape_id)
                 {
                     t.revealed = *new_revealed;
+                    doc.revisions.bump(*page_index);
+                }
+            }
+            Self::ReplacePageTapes {
+                page_index, after, ..
+            } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    p.tapes = after.clone();
                     doc.revisions.bump(*page_index);
                 }
             }
@@ -275,6 +298,12 @@ impl DocumentCommand {
                     doc.revisions.bump(*page_index);
                 }
             }
+            Self::RemoveTape { page_index, tape } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    p.tapes.push(tape.clone());
+                    doc.revisions.bump(*page_index);
+                }
+            }
             Self::ToggleTape {
                 page_index,
                 tape_id,
@@ -286,6 +315,14 @@ impl DocumentCommand {
                     new_revealed: !*new_revealed,
                 }
                 .apply(doc);
+            }
+            Self::ReplacePageTapes {
+                page_index, before, ..
+            } => {
+                if let Some(p) = doc.pages.get_mut(*page_index) {
+                    p.tapes = before.clone();
+                    doc.revisions.bump(*page_index);
+                }
             }
             Self::InsertPage { page_index, .. } => {
                 if doc.pages.len() > 1 && *page_index < doc.pages.len() {

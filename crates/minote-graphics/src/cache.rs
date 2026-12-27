@@ -231,11 +231,7 @@ pub(crate) fn compute_base_content_hash(
     for id in &lasso.selected_images {
         h = fnv1a_mix(h, id.0.as_u128() as u64);
     }
-    h = fnv1a_mix(h, page.tapes.len() as u64);
-    for tp in &page.tapes {
-        h = fnv1a_mix(h, tp.id.0.as_u128() as u64);
-        h = fnv1a_mix(h, u64::from(tp.revealed));
-    }
+    // Note: page.tapes are intentionally excluded so reveal/cover toggles stay an instant overlay blit.
     if let PageBackground::PdfPage { pdf_page_index, .. } = &page.background {
         h = fnv1a_mix(h, pdf_epoch);
         let hit_cnt = search_hits

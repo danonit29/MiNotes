@@ -196,7 +196,8 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
       _seedPinchMetrics();
       return;
     }
-    if (!c.fingerDrawEnabled || c.readOnly) {
+    final fingerTapeActive = c.activeTool == 'tape' && !c.readOnly;
+    if (!fingerTapeActive && (!c.fingerDrawEnabled || c.readOnly)) {
       _stopFling();
       c.beginTouchGesture(isPinch: false);
       _panPointerId = e.pointer;
@@ -251,7 +252,8 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
     if (_pinchActive) {
       return;
     }
-    if (!c.fingerDrawEnabled || c.readOnly) {
+    final fingerTapeActive = c.activeTool == 'tape' && !c.readOnly;
+    if (!fingerTapeActive && (!c.fingerDrawEnabled || c.readOnly)) {
       if (_panPointerId == e.pointer && _lastPanPos != null) {
         final dx = e.localPosition.dx - _lastPanPos!.dx;
         final dy = e.localPosition.dy - _lastPanPos!.dy;
@@ -281,7 +283,13 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
       _maxTouchCountInSeq = 0;
       _touchSeqMoved = false;
       _touchStartPositions.clear();
-      final wasPanning = !wasPinch && (!c.fingerDrawEnabled || c.readOnly);
+      final fingerTapeActive = c.activeTool == 'tape' && !c.readOnly;
+      final isQuickSingleTap = hadTouch &&
+          e is PointerUpEvent &&
+          !_touchSeqMoved &&
+          elapsedMs <= 320 &&
+          tapCount == 1;
+      final wasPanning = !wasPinch && !fingerTapeActive && (!c.fingerDrawEnabled || c.readOnly);
       final flingVel = (wasPanning && e is PointerUpEvent)
           ? (_panVelocityTracker?.getVelocity().pixelsPerSecond ?? Offset.zero)
           : Offset.zero;
@@ -294,6 +302,11 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
           c.endTouchGesture();
         }
       }
+      // Single-finger quick tap in Pen/Hand/Read-Only toggles any study tape under the fingertip!
+      if (isQuickSingleTap && wasPanning && !wasPinch) {
+        c.toggleTapeAtScreen(e.localPosition);
+        return;
+      }
       if (isQuickMultiTap && !c.readOnly) {
         if (tapCount == 2 && c.effectiveCanUndo) {
           AndroidPlatformBridge.hapticUndoRedo();
@@ -304,12 +317,18 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
         }
         return;
       }
-    } else if (_touchPointers.length == 1 && !wasPinch && !c.fingerDrawEnabled) {
+    } else if (_touchPointers.length == 1 &&
+        !wasPinch &&
+        !c.fingerDrawEnabled &&
+        c.activeTool != 'tape') {
       final entry = _touchPointers.entries.first;
       _panPointerId = entry.key;
       _lastPanPos = entry.value;
     }
-    if (hadTouch && !wasPinch && c.fingerDrawEnabled && !c.readOnly) {
+    if (hadTouch &&
+        !wasPinch &&
+        (c.fingerDrawEnabled || c.activeTool == 'tape') &&
+        !c.readOnly) {
       c.handlePointer(2, e);
     }
   }
@@ -441,6 +460,10 @@ class _EditorCanvasViewportState extends State<_EditorCanvasViewport>
                             hoverRadius: c.hoverCursorRadius,
                             isEraser: c.hoverIsEraser,
                             isLaser: c.hoverIsLaser,
+                            liveTapeStart: c.liveTapeStart,
+                            liveTapeEnd: c.liveTapeEnd,
+                            tapeHeightPx: c.tapeHeightPt * (c.zoomPercent / 100.0) * (96.0 / 72.0),
+                            tapeColor: c.tapeColor,
                             version: c.overlayVersion,
                           ),
                         ),
@@ -480,6 +503,9 @@ Widget _buildEditorContextualPill({
   }
   if (controller.activeTool == 'partial_eraser' || controller.activeTool == 'whole_eraser') {
     return EraserFloatingPill(controller: controller, tokens: tokens);
+  }
+  if (controller.activeTool == 'tape') {
+    return TapeFloatingPill(controller: controller, tokens: tokens);
   }
   if (controller.activeTool == 'shape') {
     return ShapesFloatingPill(

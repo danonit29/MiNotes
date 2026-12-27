@@ -317,6 +317,141 @@ class EraserFloatingPill extends StatelessWidget {
                 ),
               ),
             ),
+          _pillDivider(t),
+          _EraserModeChip(
+            label: 'Tape',
+            active: c.eraserDeletesTape,
+            tokens: t,
+            onTap: () => c.dispatch({'cmd': 'toggle_eraser_deletes_tape'}),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Contextual floating pill for Study-Recall Tape Tool (washi heights, pastel colors & bulk actions).
+class TapeFloatingPill extends StatelessWidget {
+  final MiNoteController controller;
+  final MiNoteTokens tokens;
+
+  const TapeFloatingPill({
+    super.key,
+    required this.controller,
+    required this.tokens,
+  });
+
+  static const List<Color> washiPalette = <Color>[
+    Color(0xFFF4D680), // Warm cream yellow
+    Color(0xFFF5B7C2), // Soft blush pink
+    Color(0xFFA8E6CF), // Mint green
+    Color(0xFFA8D8EA), // Sky pastel blue
+    Color(0xFFD4D4D8), // Neutral soft gray
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final t = tokens;
+    final muted = t.isDark ? Colors.white70 : const Color(0xFF52525B);
+    const heights = [
+      (16.0, 6.0, 'Thin Tape (16 pt)'),
+      (26.0, 10.0, 'Medium Tape (26 pt)'),
+      (40.0, 15.0, 'Wide Tape (40 pt)'),
+    ];
+
+    return _PillShell(
+      tokens: t,
+      height: 50,
+      horizontalPadding: 12,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final item in heights)
+            _PillBtn(
+              tooltip: item.$3,
+              active: (c.tapeHeightPt - item.$1).abs() < 3.0,
+              tokens: t,
+              size: 36,
+              radius: 14,
+              onTap: () => c.dispatch({'cmd': 'set_tape_height', 'height_pt': item.$1}),
+              child: Container(
+                width: 20,
+                height: item.$2,
+                decoration: BoxDecoration(
+                  color: c.tapeColor,
+                  borderRadius: BorderRadius.circular(3),
+                  border: Border.all(
+                    color: Colors.black.withValues(alpha: 0.25),
+                    width: 0.8,
+                  ),
+                ),
+              ),
+            ),
+          _pillDivider(t, height: 24, horizontalMargin: 7),
+          for (final col in washiPalette)
+            Tooltip(
+              message: 'Tape Color',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => c.dispatch({
+                  'cmd': 'set_tape_color',
+                  'rgba': [
+                    (col.r * 255.0).round(),
+                    (col.g * 255.0).round(),
+                    (col.b * 255.0).round(),
+                    255,
+                  ],
+                }),
+                child: Container(
+                  width: 32,
+                  height: 36,
+                  alignment: Alignment.center,
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      color: col,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: c.tapeColor.toARGB32() == col.toARGB32()
+                            ? (t.isDark ? Colors.white : t.accent)
+                            : Colors.black26,
+                        width: c.tapeColor.toARGB32() == col.toARGB32() ? 2.4 : 1.0,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          _pillDivider(t, height: 24, horizontalMargin: 7),
+          _PillBtn(
+            tooltip: 'Cover All Tapes on Page',
+            active: false,
+            tokens: t,
+            size: 36,
+            radius: 14,
+            onTap: () => c.dispatch({'cmd': 'cover_all_tapes'}),
+            child: Icon(Icons.visibility_off_outlined, size: 19, color: muted),
+          ),
+          _PillBtn(
+            tooltip: 'Reveal All Tapes on Page',
+            active: false,
+            tokens: t,
+            size: 36,
+            radius: 14,
+            onTap: () => c.dispatch({'cmd': 'reveal_all_tapes'}),
+            child: Icon(Icons.visibility_outlined, size: 19, color: muted),
+          ),
+          _PillBtn(
+            tooltip: 'Clear All Tapes on Page (Undoable)',
+            active: false,
+            tokens: t,
+            size: 36,
+            radius: 14,
+            onTap: () => c.dispatch({'cmd': 'clear_all_tapes'}),
+            child: Icon(Icons.delete_sweep_outlined, size: 19, color: muted),
+          ),
         ],
       ),
     );

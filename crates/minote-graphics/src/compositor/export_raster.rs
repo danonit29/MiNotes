@@ -3,7 +3,7 @@ use tiny_skia::{BlendMode, Color, Pixmap, PixmapPaint, Transform};
 use minote_core::PageTransform;
 use minote_engine::{LassoState, Page, PageBackground};
 
-use crate::draw::{draw_page_objects, draw_strokes_layered};
+use crate::draw::{draw_page_objects, draw_page_tapes, draw_strokes_layered};
 use crate::paper::{draw_infinite_paper_pattern, draw_paper_pattern};
 
 pub(super) fn unpremultiply_rgba_in_place(rgba: &mut [u8]) {
@@ -150,6 +150,7 @@ pub fn render_page_for_export(page: &Page, opts: PageExportOptions<'_>) -> (u32,
         opts.assets_dir,
     );
     draw_strokes_layered(&mut pixmap, &page.strokes, &xf, &[], None);
+    draw_page_tapes(&mut pixmap, page, &xf);
 
     let mut rgba = pixmap.take();
     unpremultiply_rgba_in_place(&mut rgba);

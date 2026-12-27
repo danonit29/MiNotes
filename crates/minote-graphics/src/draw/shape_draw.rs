@@ -5,14 +5,14 @@ use tiny_skia::{
     StrokeDash, Transform,
 };
 
-use minote_core::{ColorRgba, ObjectId, PagePoint, PageTransform};
+use minote_core::{ObjectId, PagePoint, PageTransform};
 use minote_engine::{LassoState, Page, ShapeKind, ShapeObject, ShapeStrokeStyle, TapeObject};
 
 use std::path::Path;
 
 use super::image_draw::draw_image_objects;
 use super::overlay_draw::draw_object_highlight;
-use crate::text_draw::{TextRenderStyle, draw_styled_text_block, draw_text_block};
+use crate::text_draw::{TextRenderStyle, draw_styled_text_block};
 
 pub(crate) fn draw_page_objects(
     pixmap: &mut Pixmap,
@@ -65,6 +65,10 @@ pub(crate) fn draw_page_objects(
             &style,
         );
     }
+}
+
+/// Draws study-recall tapes as a fast overlay layer (excluded from StaticPageCache).
+pub(crate) fn draw_page_tapes(pixmap: &mut Pixmap, page: &Page, xf: &PageTransform) {
     for tape in &page.tapes {
         draw_tape_object(pixmap, tape, xf);
     }
@@ -295,41 +299,120 @@ fn draw_tape_object(pixmap: &mut Pixmap, tape: &TapeObject, xf: &PageTransform) 
     let y = p0.y.min(p1.y);
     let w = (p1.x - p0.x).abs().max(8.0);
     let h = (p1.y - p0.y).abs().max(8.0);
-    let Some(r) = Rect::from_xywh(x, y, w, h) else {
-        return;
-    };
-    let mut paint = Paint::default();
-    if tape.revealed {
-        paint.set_color(Color::from_rgba8(tape.color.r, tape.color.g, tape.color.b, 28));
-        pixmap.fill_rect(r, &paint, Transform::identity(), None);
+    let rad = (h * 0.2).clamp(2.5, 6.0).min(w * 0.25);
+
+    let rounded_path = |rx: f32, ry: f32, rw: f32, rh: f32, rr: f32| {
         let mut pb = PathBuilder::new();
-        pb.push_rect(r);
-        if let Some(path) = pb.finish() {
-            let mut sp = Paint::default();
-            sp.set_color(Color::from_rgba8(tape.color.r, tape.color.g, tape.color.b, 175));
+        let rr = rr.min(rw * 0.5).min(rh * 0.5);
+        pb.move_to(rx + rr, ry);
+        pb.line_to(rx + rw - rr, ry);
+        pb.quad_to(rx + rw, ry, rx + rw, ry + rr);
+        pb.line_to(rx + rw, ry + rh - rr);
+        pb.quad_to(rx + rw, ry + rh, rx + rw - rr, ry + rh);
+        pb.line_to(rx + rr, ry + rh);
+        pb.quad_to(rx, ry + rh, rx, ry + rh - rr);
+        pb.line_to(rx, ry + rr);
+        pb.quad_to(rx, ry, rx + rr, ry);
+        pb.close();
+        pb.finish()
+    };
+
+    if tape.revealed {
+        if let Some(path) = rounded_path(x, y, w, h, rad) {
+            let mut paint = Paint {
+                anti_alias: true,
+                ..Default::default()
+            };
+            paint.set_color(Color::from_rgba8(tape.color.r, tape.color.g, tape.color.b, 28));
+            pixmap.fill_path(
+                &path,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+            let mut sp = Paint {
+                anti_alias: true,
+                ..Default::default()
+            };
+            sp.set_color(Color::from_rgba8(tape.color.r, tape.color.g, tape.color.b, 165));
             let st = SkiaStroke {
-                width: 1.5,
+                width: 1.4,
                 dash: StrokeDash::new(vec![5.0, 4.0], 0.0),
                 ..Default::default()
             };
             pixmap.stroke_path(&path, &sp, &st, Transform::identity(), None);
         }
-    } else {
-        paint.set_color(Color::from_rgba8(tape.color.r, tape.color.g, tape.color.b, 240));
-        pixmap.fill_rect(r, &paint, Transform::identity(), None);
-        if w >= 28.0 && h >= 14.0 {
-            let label = if w >= 110.0 { "TAP TO REVEAL" } else { "TAP" };
-            let font_sz = (h * 0.42).clamp(7.0, 10.0);
-            draw_text_block(
-                pixmap,
-                x + 6.0,
-                y + (h - font_sz) * 0.5,
-                (w - 12.0).max(8.0),
-                label,
-                ColorRgba::WHITE,
-                font_sz,
+    } else if let Some(path) = rounded_path(x, y, w, h, rad) {
+        // Subtle soft shadow underneath the washi strip
+        if let Some(sh_path) = rounded_path(x + 0.5, y + 1.5, w, h, rad) {
+            let mut sh_p = Paint {
+                anti_alias: true,
+                ..Default::default()
+            };
+            sh_p.set_color(Color::from_rgba8(0, 0, 0, 32));
+            pixmap.fill_path(
+                &sh_path,
+                &sh_p,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
             );
         }
+        // Solid opaque washi tape strip
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Default::default()
+        };
+        paint.set_color(Color::from_rgba8(tape.color.r, tape.color.g, tape.color.b, 248));
+        pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+        // Delicate diagonal sheen stripes for unmistakable tape texture (no harsh label!)
+        let step = (h * 0.65).clamp(10.0, 20.0);
+        let mut stripe_pb = PathBuilder::new();
+        let mut sx = x - h;
+        while sx < x + w + h {
+            let x0 = sx.max(x + 2.0);
+            let y0 = y + (x0 - sx).clamp(0.0, h);
+            let x1 = (sx + h).min(x + w - 2.0);
+            let y1 = y + h - ((sx + h) - x1).clamp(0.0, h);
+            if x1 > x0 + 1.0 && y1 > y0 + 1.0 {
+                stripe_pb.move_to(x0, y1);
+                stripe_pb.line_to(x1, y0);
+            }
+            sx += step;
+        }
+        if let Some(sp_path) = stripe_pb.finish() {
+            let mut sp = Paint {
+                anti_alias: true,
+                ..Default::default()
+            };
+            sp.set_color(Color::from_rgba8(255, 255, 255, 42));
+            let st = SkiaStroke {
+                width: (h * 0.14).clamp(1.5, 4.0),
+                ..Default::default()
+            };
+            pixmap.stroke_path(&sp_path, &sp, &st, Transform::identity(), None);
+        }
+        // Soft edge outline for light pastel colors on white paper
+        let mut border = Paint {
+            anti_alias: true,
+            ..Default::default()
+        };
+        let br = (u16::from(tape.color.r) * 82 / 100) as u8;
+        let bg = (u16::from(tape.color.g) * 82 / 100) as u8;
+        let bb = (u16::from(tape.color.b) * 82 / 100) as u8;
+        border.set_color(Color::from_rgba8(br, bg, bb, 150));
+        let bst = SkiaStroke {
+            width: 1.0,
+            ..Default::default()
+        };
+        pixmap.stroke_path(&path, &border, &bst, Transform::identity(), None);
     }
 }
 
@@ -338,6 +421,7 @@ fn draw_tape_object(pixmap: &mut Pixmap, tape: &TapeObject, xf: &PageTransform) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use minote_core::ColorRgba;
     use minote_core::ObjectId;
 
     #[test]

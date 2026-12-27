@@ -258,6 +258,10 @@ extension MiNotePenHandlers on MiNoteController {
         );
         _armHoldSnapTimer();
         _scheduleOverlayEmit();
+      } else if (activeTool == 'tape' && !eraser && !barrelOverridesInk) {
+        liveTapeStart = event.localPosition;
+        liveTapeEnd = event.localPosition;
+        _scheduleOverlayEmit();
       }
     } else if (kindCode == 1) {
       if (_activePointerId != event.pointer || event.buttons == 0) {
@@ -267,6 +271,10 @@ extension MiNotePenHandlers on MiNoteController {
       livePenPressure = normPressure;
       livePenTiltX = tiltX;
       livePenTiltY = tiltY;
+      if (liveTapeStart != null) {
+        liveTapeEnd = event.localPosition;
+        _scheduleOverlayEmit();
+      }
       if (liveStroke != null) {
         if (_lastHoldCheckPos != null) {
           final step = (event.localPosition - _lastHoldCheckPos!).distance;
@@ -298,6 +306,11 @@ extension MiNotePenHandlers on MiNoteController {
       _lastHoldCheckPos = null;
       _activePointerId = null;
       // Keep finished stroke in GPU overlay until the decoded canvasImage includes it.
+      if (liveTapeStart != null) {
+        liveTapeStart = null;
+        liveTapeEnd = null;
+        _scheduleOverlayEmit();
+      }
       if (liveStroke != null) {
         if (wasSnapped) {
           final snappedPts = _ffi.getLiveStrokePoints();
@@ -429,6 +442,15 @@ extension MiNotePenHandlers on MiNoteController {
       requestCanvasRender();
       _syncVsyncTicker();
     });
+  }
+
+  void toggleTapeAtScreen(Offset pos) {
+    if (_disposed || !inEditor || activeIsTextDoc || layoutMode == 'infinite') {
+      return;
+    }
+    _ffi.dispatch({'cmd': 'toggle_tape_at_screen', 'x': pos.dx, 'y': pos.dy});
+    _applyHud(_ffi.getHud());
+    requestCanvasRender();
   }
 
   bool _isInkTool(String t) =>

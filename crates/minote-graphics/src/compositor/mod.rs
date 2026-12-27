@@ -20,7 +20,8 @@ use minote_storage::LruTileCache;
 use crate::cache::{CachedPageEntry, PageCacheKey, StaticPageCache, compute_base_content_hash, stroke_sig};
 use crate::draw::{
     draw_laser_trail, draw_lasso_polygon, draw_live_stroke, draw_overlay_cursor, draw_page_objects,
-    draw_ruler, draw_selection_box, draw_shape_object, draw_strokes_layered, draw_vector_stroke,
+    draw_page_tapes, draw_ruler, draw_selection_box, draw_shape_object, draw_strokes_layered,
+    draw_vector_stroke,
 };
 use crate::paper::draw_infinite_paper_pattern;
 
@@ -371,7 +372,9 @@ pub fn render_canvas_cached_with_overscan_into(
             }
         }
 
-        // Dynamic Layers 5 & 6 (Live Ink, Laser, Lasso, Ruler)
+        // Dynamic Layers 5 & 6 (Study Tapes Overlay, Live Ink, Laser, Lasso, Ruler)
+        // Tapes render above the cached static page so tap-to-reveal stays instantaneous.
+        draw_page_tapes(&mut pixmap, page, &xf);
         if let Some(live) = input.live_stroke
             && live.page_index == p.page_index
         {

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use minote_core::{ObjectId, PagePoint};
-use minote_engine::{LassoState, ShapeObject, erase_partial_stroke};
+use minote_engine::{LassoState, ShapeObject, TapeObject, erase_partial_stroke};
 use minote_storage::DocumentCommand;
 
 use crate::OpenDocSession;
@@ -17,10 +17,36 @@ pub(super) fn handle_eraser_point(
     page_pt: PagePoint,
     radius: f32,
     whole_stroke: bool,
+    deletes_tape: bool,
 ) -> bool {
     let Some(page) = session.doc.pages.get(page_idx) else {
         return false;
     };
+    if deletes_tape
+        && let Some(hit_tape) = page
+            .tapes
+            .iter()
+            .rev()
+            .find(|t| {
+                let x0 = t.rect_pt[0].min(t.rect_pt[2]) - radius;
+                let y0 = t.rect_pt[1].min(t.rect_pt[3]) - radius;
+                let x1 = t.rect_pt[0].max(t.rect_pt[2]) + radius;
+                let y1 = t.rect_pt[1].max(t.rect_pt[3]) + radius;
+                page_pt.x >= x0 && page_pt.x <= x1 && page_pt.y >= y0 && page_pt.y <= y1
+            })
+            .cloned()
+    {
+        let _: TapeObject = hit_tape.clone();
+        session.history.execute(
+            DocumentCommand::RemoveTape {
+                page_index: page_idx,
+                tape: hit_tape,
+            },
+            &mut session.doc,
+            Some(journal_path),
+        );
+        return true;
+    }
     let candidates = page.spatial_index.query_rect(
         page_pt.x - radius,
         page_pt.y - radius,

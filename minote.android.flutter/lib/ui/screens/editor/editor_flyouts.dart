@@ -38,16 +38,18 @@ class _MoreToolsFlyout extends StatelessWidget {
                   ),
                 ),
               ),
-              _FlyoutRow(
-                icon: Icons.edit_road_rounded,
-                label: 'Tape Tool (Study Recall)',
-                active: c.activeTool == 'tape',
-                tokens: t,
-                onTap: () {
-                  c.dispatch({'cmd': 'select_tool', 'tool': 'tape'});
-                  onClose();
-                },
-              ),
+              if (c.layoutMode != 'infinite')
+                _FlyoutRow(
+                  icon: Icons.edit_road_rounded,
+                  label: 'Tape Tool (Study Recall)',
+                  active: c.activeTool == 'tape',
+                  tokens: t,
+                  onTap: () {
+                    c.setSubBarCollapsed(false);
+                    c.dispatch({'cmd': 'select_tool', 'tool': 'tape'});
+                    onClose();
+                  },
+                ),
               _FlyoutRow(
                 icon: Icons.straighten_rounded,
                 label: c.rulerVisible ? 'Hide Ruler' : 'Show Ruler',
