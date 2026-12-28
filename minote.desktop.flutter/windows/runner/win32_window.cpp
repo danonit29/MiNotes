@@ -221,6 +221,18 @@ Win32Window::MessageHandler(HWND hwnd,
       return hit;
     }
 
+    case WM_GETMINMAXINFO: {
+      auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
+      HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      UINT dpi = FlutterDesktopGetDpiForMonitor(mon);
+      if (dpi == 0) {
+        dpi = 96;
+      }
+      mmi->ptMinTrackSize.x = MulDiv(840, dpi, 96);
+      mmi->ptMinTrackSize.y = MulDiv(560, dpi, 96);
+      return 0;
+    }
+
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();

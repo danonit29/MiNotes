@@ -130,11 +130,17 @@ impl PdfBackend for HayroPdfBackend {
             .get(index as usize)
             .ok_or(PdfError::PageOutOfBounds(index))?;
         let (w, h) = page.render_dimensions();
+        let rotation_deg = match page.rotation() {
+            hayro::hayro_syntax::page::Rotation::None => 0,
+            hayro::hayro_syntax::page::Rotation::Horizontal => 90,
+            hayro::hayro_syntax::page::Rotation::Flipped => 180,
+            hayro::hayro_syntax::page::Rotation::FlippedHorizontal => 270,
+        };
         Ok(PdfPageInfo {
             index,
             width_pt: w.max(1.0),
             height_pt: h.max(1.0),
-            rotation_deg: 0,
+            rotation_deg,
         })
     }
 

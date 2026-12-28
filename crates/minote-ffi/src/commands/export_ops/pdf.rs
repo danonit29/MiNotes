@@ -64,6 +64,7 @@ pub(super) fn paginate_text_document_overlays(body: &str) -> Vec<ExportPageOverl
                 page_index,
                 is_blank_inserted: true,
                 pdf_page_index: None,
+                rotation_deg: 0,
                 width_pt: PAGE_W,
                 height_pt: PAGE_H,
                 strokes: Vec::new(),
@@ -278,14 +279,18 @@ impl MiNoteEngineHandle {
                             });
                         }
                     }
-                    let pdf_page_index = match p.background {
-                        PageBackground::PdfPage { pdf_page_index, .. } => Some(pdf_page_index),
-                        PageBackground::Paper { .. } => None,
+                    let (pdf_page_index, rotation_deg) = match p.background {
+                        PageBackground::PdfPage {
+                            pdf_page_index,
+                            rotation_deg,
+                        } => (Some(pdf_page_index), i32::from(rotation_deg)),
+                        PageBackground::Paper { .. } => (None, 0),
                     };
                     ExportPageOverlay {
                         page_index: i,
                         is_blank_inserted: pdf_page_index.is_none(),
                         pdf_page_index,
+                        rotation_deg,
                         width_pt: page_w,
                         height_pt: page_h,
                         strokes,

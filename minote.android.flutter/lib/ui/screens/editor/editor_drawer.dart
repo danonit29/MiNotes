@@ -17,38 +17,40 @@ class _EditorLeftDrawer extends StatelessWidget {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 6, 4),
-          child: Row(
-            children: [
-              for (final item in const [
-                ('pages', MiIcon.layoutGrid, 'Pages'),
-                ('bookmarks', MiIcon.bookmark, 'Bookmarks'),
-                ('outline', MiIcon.layers, 'Outline'),
-                ('search', MiIcon.search, 'Search PDF'),
-              ])
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final item in const [
+                  ('pages', MiIcon.layoutGrid, 'Pages'),
+                  ('bookmarks', MiIcon.bookmark, 'Bookmarks'),
+                  ('outline', MiIcon.layers, 'Outline'),
+                  ('search', MiIcon.search, 'Search PDF'),
+                ])
+                  AnimatedIconBtn(
+                    lucideIcon: item.$2,
+                    tokens: t,
+                    size: 32,
+                    iconSize: 16,
+                    active: c.editorSidebarTab == item.$1,
+                    tooltip: item.$3,
+                    onTap: () {
+                      if (c.editorSidebarTab != item.$1) {
+                        c.setEditorSidebarTab(item.$1);
+                      }
+                    },
+                  ),
                 AnimatedIconBtn(
-                  lucideIcon: item.$2,
+                  lucideIcon: MiIcon.chevronLeft,
                   tokens: t,
-                  size: 32,
+                  size: 28,
                   iconSize: 16,
-                  active: c.editorSidebarTab == item.$1,
-                  tooltip: item.$3,
-                  onTap: () {
-                    if (c.editorSidebarTab != item.$1) {
-                      c.setEditorSidebarTab(item.$1);
-                    }
-                  },
+                  tooltip: 'Hide Drawer',
+                  onTap: c.toggleEditorDrawer,
                 ),
-              const Spacer(),
-              AnimatedIconBtn(
-                lucideIcon: MiIcon.chevronLeft,
-                tokens: t,
-                size: 28,
-                iconSize: 16,
-                tooltip: 'Hide Drawer',
-                onTap: c.toggleEditorDrawer,
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         Divider(color: t.border, height: 1),
@@ -103,7 +105,7 @@ class _EditorLeftDrawer extends StatelessWidget {
           ),
         ),
         Container(
-          height: 36,
+          height: 50,
           decoration: BoxDecoration(border: Border(top: BorderSide(color: t.border))),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,

@@ -46,11 +46,11 @@ class _EditorFloatingTopBar extends StatelessWidget {
         ? Colors.black.withValues(alpha: 0.42)
         : Colors.black.withValues(alpha: 0.08);
     return Container(
-      height: 48,
+      height: 50,
       padding: padding,
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(25),
         border: Border.all(color: border),
         boxShadow: [
           BoxShadow(color: shadow, blurRadius: 14, offset: const Offset(0, 4)),
@@ -424,19 +424,22 @@ class _EditorFloatingTopBar extends StatelessWidget {
           );
         }
 
-        // Compact phone / narrow split-screen layout: 2 tidy floating rows, 0 overflow.
-        final maxTitleW = (constraints.maxWidth - 310.0).clamp(64.0, 160.0);
+        // Compact phone / narrow split-screen layout: 2 tidy scrollable rows, 0 overflow.
+        final maxTitleW = (constraints.maxWidth - 220.0).clamp(72.0, 180.0);
         return Padding(
           padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                children: [
-                  Flexible(child: _buildLeftCapsule(maxTitleWidth: maxTitleW)),
-                  const SizedBox(width: 8),
-                  _buildRightCapsule(),
-                ],
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _buildLeftCapsule(maxTitleWidth: maxTitleW),
+                    const SizedBox(width: 8),
+                    _buildRightCapsule(),
+                  ],
+                ),
               ),
               if (!controller.activeIsTextDoc) ...[
                 const SizedBox(height: 8),

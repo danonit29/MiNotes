@@ -187,8 +187,18 @@ List<TextRunModel> _shiftSpansOnTextEdit(
     } else if (s >= oldEnd) {
       s += delta;
       e += delta;
+    } else if (s >= prefix && e <= oldEnd) {
+      // Span entirely inside replaced range -> dropped
+      continue;
+    } else if (s >= prefix) {
+      // Edit cuts the start of the span -> keep span starting after inserted text
+      s = newEnd;
+      e = (e + delta).clamp(s, newText.length);
+    } else if (e <= oldEnd) {
+      // Edit cuts the end of the span -> keep span ending before inserted text
+      e = prefix;
     } else {
-      if (s > prefix) s = prefix;
+      // Edit strictly inside span -> adjust end by delta
       e = (e + delta).clamp(s, newText.length);
     }
     s = s.clamp(0, newText.length);
@@ -326,17 +336,68 @@ List<TextRunModel> _shiftSpansOnTextEdit(
 (EditingTextModel, String) _computeBulletToggle(String oldText, EditingTextModel e) {
   final nextBullet = !e.bulletList;
   final lines = oldText.split('\n');
-  final nextLines = lines.map((line) {
+  final nextLines = <String>[];
+  final edits = <(int, int, int)>[]; // (oldStart, oldLen, newLen)
+  var offset = 0;
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    final trimmed = line.trimLeft();
+    final leadLen = line.length - trimmed.length;
     if (nextBullet) {
-      final tr = line.trimLeft();
-      if (tr.isEmpty || tr.startsWith('• ')) return line;
-      return '• $line';
+      if (trimmed.isEmpty || trimmed.startsWith('• ')) {
+        nextLines.add(line);
+      } else {
+        edits.add((offset + leadLen, 0, 2));
+        nextLines.add('${line.substring(0, leadLen)}• $trimmed');
+      }
     } else {
-      return line.startsWith('• ') ? line.substring(2) : line;
+      if (trimmed.startsWith('• ')) {
+        edits.add((offset + leadLen, 2, 0));
+        nextLines.add('${line.substring(0, leadLen)}${trimmed.substring(2)}');
+      } else {
+        nextLines.add(line);
+      }
     }
-  }).toList();
+    offset += line.length + 1;
+  }
   final nextText = nextLines.join('\n');
-  final nextSpans = _shiftSpansOnTextEdit(oldText, nextText, e.spans);
+  final List<TextRunModel> nextSpans;
+  if (e.spans.isEmpty || edits.isEmpty) {
+    nextSpans = e.spans;
+  } else {
+    nextSpans = <TextRunModel>[];
+    for (final r in e.spans) {
+      final s = r.start;
+      final end = r.end;
+      var sShift = 0;
+      var eShift = 0;
+      for (final ed in edits) {
+        final editOldStart = ed.$1;
+        final editOldEnd = ed.$1 + ed.$2;
+        final editDelta = ed.$3 - ed.$2;
+        if (ed.$2 == 0) {
+          if (s >= editOldStart) sShift += editDelta;
+          if (end > editOldStart) eShift += editDelta;
+        } else {
+          if (s >= editOldEnd) {
+            sShift += editDelta;
+          } else if (s > editOldStart) {
+            sShift += editOldStart - s;
+          }
+          if (end >= editOldEnd) {
+            eShift += editDelta;
+          } else if (end > editOldStart) {
+            eShift += editOldStart - end;
+          }
+        }
+      }
+      final ns = (s + sShift).clamp(0, nextText.length);
+      final ne = (end + eShift).clamp(0, nextText.length);
+      if (ne > ns && !r.isEmptyStyle) {
+        nextSpans.add(r.copyWith(start: ns, end: ne));
+      }
+    }
+  }
   return (e.copyWith(text: nextText, bulletList: nextBullet, spans: nextSpans), nextText);
 }
 

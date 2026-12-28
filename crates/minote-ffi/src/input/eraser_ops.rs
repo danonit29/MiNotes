@@ -94,6 +94,7 @@ pub(super) fn handle_eraser_point(
         return false;
     }
 
+    let removed_stroke_ids: Vec<_> = removed_strokes.iter().map(|s| s.id).collect();
     let cleared_selected_shape = !removed_shapes.is_empty()
         && lasso
             .selected_shapes
@@ -116,7 +117,15 @@ pub(super) fn handle_eraser_point(
         &mut session.doc,
         Some(journal_path),
     );
-    if cleared_selected_shape {
+    let mut removed_from_lasso = false;
+    if !removed_stroke_ids.is_empty() && !lasso.selected_strokes.is_empty() {
+        let before = lasso.selected_strokes.len();
+        lasso
+            .selected_strokes
+            .retain(|id| !removed_stroke_ids.contains(id));
+        removed_from_lasso = lasso.selected_strokes.len() != before;
+    }
+    if cleared_selected_shape || (removed_from_lasso && !lasso.has_selection()) {
         lasso.clear();
     }
     true

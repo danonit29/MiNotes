@@ -8,6 +8,25 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 use crate::backend::{OutlineItem, PdfError};
 use crate::export::pdf_export::{ExportPageOverlay, export_annotated_pdf_impl};
 
+pub(crate) fn resolve_inherited_rotate(doc: &Document, page_id: ObjectId) -> i32 {
+    let mut cursor = Some(page_id);
+    for _ in 0..32 {
+        let Some(id) = cursor else {
+            break;
+        };
+        let Ok(dict) = doc.get_dictionary(id) else {
+            break;
+        };
+        if let Ok(obj) = dict.get(b"Rotate")
+            && let Ok(deg) = obj.as_i64()
+        {
+            return deg.rem_euclid(360) as i32;
+        }
+        cursor = dict.get(b"Parent").and_then(Object::as_reference).ok();
+    }
+    0
+}
+
 pub struct LopdfEditor;
 
 impl LopdfEditor {
@@ -110,12 +129,7 @@ impl LopdfEditor {
         let Some(&page_id) = pages.get(&page_one_based) else {
             return Err(PdfError::PageOutOfBounds(page_one_based.saturating_sub(1)));
         };
-        let current = doc
-            .get_dictionary(page_id)
-            .ok()
-            .and_then(|d| d.get(b"Rotate").ok())
-            .and_then(|o| o.as_i64().ok())
-            .unwrap_or(0) as i32;
+        let current = resolve_inherited_rotate(&doc, page_id);
         let next = (current + delta_deg).rem_euclid(360);
         if let Ok(Object::Dictionary(dict)) = doc.get_object_mut(page_id) {
             dict.set("Rotate", Object::Integer(i64::from(next)));
@@ -243,6 +257,7 @@ mod tests {
             page_index: 0,
             is_blank_inserted: false,
             pdf_page_index: Some(0),
+            rotation_deg: 0,
             width_pt: 595.0,
             height_pt: 842.0,
             strokes: vec![
@@ -353,6 +368,7 @@ mod tests {
                 page_index: 0,
                 is_blank_inserted: false,
                 pdf_page_index: Some(0),
+                rotation_deg: 0,
                 width_pt: 595.0,
                 height_pt: 842.0,
                 strokes: vec![ExportStroke {
@@ -378,5 +394,53 @@ mod tests {
         .unwrap();
         assert!(out_annotated.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_inherited_rotate_walks_parent_tree() {
+        let mut doc = Document::with_version("1.5");
+        let root_pages_id = doc.new_object_id();
+        let child_pages_id = doc.new_object_id();
+        let inherited_page_id = doc.new_object_id();
+        let overridden_page_id = doc.new_object_id();
+
+        let mut root_pages = Dictionary::new();
+        root_pages.set("Type", "Pages");
+        root_pages.set("Rotate", Object::Integer(270));
+        root_pages.set("Kids", vec![Object::Reference(child_pages_id)]);
+        root_pages.set("Count", Object::Integer(2));
+        doc.objects.insert(root_pages_id, Object::Dictionary(root_pages));
+
+        let mut child_pages = Dictionary::new();
+        child_pages.set("Type", "Pages");
+        child_pages.set("Parent", root_pages_id);
+        child_pages.set(
+            "Kids",
+            vec![
+                Object::Reference(inherited_page_id),
+                Object::Reference(overridden_page_id),
+            ],
+        );
+        child_pages.set("Count", Object::Integer(2));
+        doc.objects.insert(child_pages_id, Object::Dictionary(child_pages));
+
+        let mut inherited_page = Dictionary::new();
+        inherited_page.set("Type", "Page");
+        inherited_page.set("Parent", child_pages_id);
+        doc.objects.insert(inherited_page_id, Object::Dictionary(inherited_page));
+
+        let mut overridden_page = Dictionary::new();
+        overridden_page.set("Type", "Page");
+        overridden_page.set("Parent", child_pages_id);
+        overridden_page.set("Rotate", Object::Integer(-90));
+        doc.objects.insert(overridden_page_id, Object::Dictionary(overridden_page));
+
+        assert_eq!(resolve_inherited_rotate(&doc, inherited_page_id), 270);
+        assert_eq!(resolve_inherited_rotate(&doc, overridden_page_id), 270);
+
+        if let Ok(Object::Dictionary(d)) = doc.get_object_mut(overridden_page_id) {
+            d.set("Rotate", Object::Integer(450));
+        }
+        assert_eq!(resolve_inherited_rotate(&doc, overridden_page_id), 90);
     }
 }

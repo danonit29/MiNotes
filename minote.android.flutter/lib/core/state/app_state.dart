@@ -198,10 +198,15 @@ class MiNoteController extends ChangeNotifier {
   double pillOffsetX = 0.0;
   double pillOffsetY = 0.0;
   bool _androidFileOpBusy = false;
-  bool _uiPrefsUserModified = false;
+  final Set<String> _dirtyUiPrefKeys = <String>{};
 
-  void _persistAndroidUiPrefs() {
-    _uiPrefsUserModified = true;
+  void _persistAndroidUiPrefs({String? changedKey, Iterable<String>? changedKeys}) {
+    if (changedKey != null) {
+      _dirtyUiPrefKeys.add(changedKey);
+    }
+    if (changedKeys != null) {
+      _dirtyUiPrefKeys.addAll(changedKeys);
+    }
     unawaited(AndroidPlatformBridge.saveUiPrefs(dataDir, {
       'finger_draw_enabled': fingerDrawEnabled,
       'orientation_locked': orientationLocked,
@@ -213,15 +218,32 @@ class MiNoteController extends ChangeNotifier {
 
   Future<void> _hydrateAndroidUiPrefs() async {
     final prefs = await AndroidPlatformBridge.loadUiPrefs(dataDir);
-    if (_disposed || _uiPrefsUserModified || prefs.isEmpty) return;
-    fingerDrawEnabled = prefs['finger_draw_enabled'] as bool? ?? false;
-    orientationLocked = prefs['orientation_locked'] as bool? ?? false;
-    keepScreenOn = prefs['keep_screen_on'] as bool? ?? false;
-    pillOffsetX = (prefs['pill_offset_x'] as num?)?.toDouble() ?? 0.0;
-    pillOffsetY = (prefs['pill_offset_y'] as num?)?.toDouble() ?? 0.0;
-    if (keepScreenOn) {
-      unawaited(AndroidPlatformBridge.setKeepScreenOn(true));
+    if (_disposed || prefs.isEmpty) return;
+    var applied = false;
+    if (!_dirtyUiPrefKeys.contains('finger_draw_enabled')) {
+      fingerDrawEnabled = prefs['finger_draw_enabled'] as bool? ?? false;
+      applied = true;
     }
+    if (!_dirtyUiPrefKeys.contains('orientation_locked')) {
+      orientationLocked = prefs['orientation_locked'] as bool? ?? false;
+      applied = true;
+    }
+    if (!_dirtyUiPrefKeys.contains('keep_screen_on')) {
+      keepScreenOn = prefs['keep_screen_on'] as bool? ?? false;
+      applied = true;
+      if (keepScreenOn) {
+        unawaited(AndroidPlatformBridge.setKeepScreenOn(true));
+      }
+    }
+    if (!_dirtyUiPrefKeys.contains('pill_offset_x')) {
+      pillOffsetX = (prefs['pill_offset_x'] as num?)?.toDouble() ?? 0.0;
+      applied = true;
+    }
+    if (!_dirtyUiPrefKeys.contains('pill_offset_y')) {
+      pillOffsetY = (prefs['pill_offset_y'] as num?)?.toDouble() ?? 0.0;
+      applied = true;
+    }
+    if (!applied) return;
     hudNotifier.emit();
     notifyListeners();
   }
@@ -229,7 +251,7 @@ class MiNoteController extends ChangeNotifier {
   void toggleKeepScreenOn() {
     keepScreenOn = !keepScreenOn;
     unawaited(AndroidPlatformBridge.setKeepScreenOn(keepScreenOn));
-    _persistAndroidUiPrefs();
+    _persistAndroidUiPrefs(changedKey: 'keep_screen_on');
     AndroidPlatformBridge.hapticSelection();
     statusMessage = keepScreenOn ? 'Keep screen awake ON' : 'Keep screen awake OFF';
     statusIsError = false;
@@ -239,7 +261,7 @@ class MiNoteController extends ChangeNotifier {
 
   void toggleFingerDraw() {
     fingerDrawEnabled = !fingerDrawEnabled;
-    _persistAndroidUiPrefs();
+    _persistAndroidUiPrefs(changedKey: 'finger_draw_enabled');
     AndroidPlatformBridge.hapticSelection();
     statusMessage = fingerDrawEnabled
         ? 'Finger drawing ON (2 fingers to pan & zoom)'
@@ -253,7 +275,7 @@ class MiNoteController extends ChangeNotifier {
   void toggleOrientationLock(Orientation current) {
     orientationLocked = !orientationLocked;
     unawaited(AndroidPlatformBridge.setOrientationLocked(orientationLocked, current));
-    _persistAndroidUiPrefs();
+    _persistAndroidUiPrefs(changedKey: 'orientation_locked');
     AndroidPlatformBridge.hapticSelection();
     statusMessage = orientationLocked
         ? (current == Orientation.landscape ? 'Landscape locked' : 'Portrait locked')
@@ -266,13 +288,13 @@ class MiNoteController extends ChangeNotifier {
   void setPillOffset(double x, double y) {
     pillOffsetX = x;
     pillOffsetY = y;
-    _persistAndroidUiPrefs();
+    _persistAndroidUiPrefs(changedKeys: const ['pill_offset_x', 'pill_offset_y']);
   }
 
   void resetPillOffset() {
     pillOffsetX = 0.0;
     pillOffsetY = 0.0;
-    _persistAndroidUiPrefs();
+    _persistAndroidUiPrefs(changedKeys: const ['pill_offset_x', 'pill_offset_y']);
   }
 
   MiNoteController({required this.dataDir}) {

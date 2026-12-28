@@ -260,8 +260,11 @@ mod tests {
         )
     }
 
+    static TEST_ACK_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn background_save_io_error_emits_err_ack() {
+        let _guard = TEST_ACK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp_file = std::env::temp_dir().join(format!(
             "minote_save_io_err_{}",
             uuid::Uuid::new_v4().simple()
@@ -298,6 +301,7 @@ mod tests {
 
     #[test]
     fn background_save_keeps_journal_entries_newer_than_checkpoint() {
+        let _guard = TEST_ACK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "minote_save_ckpt_{}",
             uuid::Uuid::new_v4().simple()

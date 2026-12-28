@@ -6,6 +6,8 @@ class MiNoteTokens {
   final Color sidebar;
   final Color surface;
   final Color accent;
+  /// High-contrast accent foreground for text/icons on surface, sidebar, hover, and selection (WCAG AA >= 4.5:1).
+  final Color accentText;
   final Color textPrimary;
   final Color textSecondary;
   final Color border;
@@ -19,6 +21,7 @@ class MiNoteTokens {
     required this.sidebar,
     required this.surface,
     required this.accent,
+    required this.accentText,
     required this.textPrimary,
     required this.textSecondary,
     required this.border,
@@ -33,6 +36,7 @@ class MiNoteTokens {
     sidebar: Color(0xFF1C1C1F),
     surface: Color(0xFF242427),
     accent: Color(0xFFD33240),
+    accentText: Color(0xFFFF7A85),
     textPrimary: Color(0xFFF5F5F5),
     textSecondary: Color(0xFFA1A1AA),
     border: Color(0xFF343438),
@@ -46,8 +50,9 @@ class MiNoteTokens {
     sidebar: Color(0xFFF2F2F5),
     surface: Color(0xFFFFFFFF),
     accent: Color(0xFFC92332),
+    accentText: Color(0xFFA81522),
     textPrimary: Color(0xFF161618),
-    textSecondary: Color(0xFF71717A),
+    textSecondary: Color(0xFF52525B),
     border: Color(0xFFE4E4E7),
     hover: Color(0xFFEDEDF0),
     selection: Color(0xFFF9DFE2),

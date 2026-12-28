@@ -615,7 +615,13 @@ class _TextBoxOverlayState extends State<TextBoxOverlay> {
                 Positioned(
                   left: pillLeft,
                   top: pillTop.clamp(6.0, math.max(6.0, widget.viewportSize.height - 62.0)),
-                  child: floatingPillWidget,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: math.max(0.0, maxW - 20.0)),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: floatingPillWidget,
+                    ),
+                  ),
                 ),
 
                 // Popovers above/below the Pill

@@ -53,4 +53,47 @@ void main() {
     expect(find.text('Calculus Notes'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
   });
+
+  test('MiNoteTokens foreground/background pairs meet WCAG AA (>= 4.5:1)', () {
+    double contrastRatio(Color fg, Color bg) {
+      final l1 = fg.computeLuminance();
+      final l2 = bg.computeLuminance();
+      final lighter = l1 > l2 ? l1 : l2;
+      final darker = l1 > l2 ? l2 : l1;
+      return (lighter + 0.05) / (darker + 0.05);
+    }
+
+    for (final t in const [MiNoteTokens.dark, MiNoteTokens.light]) {
+      final mode = t.isDark ? 'dark' : 'light';
+      final bgs = <String, Color>{
+        'appBg': t.appBg,
+        'sidebar': t.sidebar,
+        'surface': t.surface,
+        'hover': t.hover,
+        'selection': t.selection,
+      };
+      for (final entry in bgs.entries) {
+        expect(
+          contrastRatio(t.textPrimary, entry.value),
+          greaterThanOrEqualTo(4.5),
+          reason: '$mode textPrimary on ${entry.key}',
+        );
+        expect(
+          contrastRatio(t.textSecondary, entry.value),
+          greaterThanOrEqualTo(4.5),
+          reason: '$mode textSecondary on ${entry.key}',
+        );
+        expect(
+          contrastRatio(t.accentText, entry.value),
+          greaterThanOrEqualTo(4.5),
+          reason: '$mode accentText on ${entry.key}',
+        );
+      }
+      expect(
+        contrastRatio(Colors.white, t.accent),
+        greaterThanOrEqualTo(4.5),
+        reason: '$mode white text on accent fill',
+      );
+    }
+  });
 }

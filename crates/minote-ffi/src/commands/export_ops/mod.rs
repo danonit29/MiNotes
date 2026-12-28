@@ -4,6 +4,7 @@ mod image;
 mod pdf;
 
 use minote_core::DocId;
+use minote_engine::PageBackground;
 use minote_pdf::LopdfEditor;
 
 use crate::MiNoteEngineHandle;
@@ -145,13 +146,30 @@ impl MiNoteEngineHandle {
             let Some(id) = self.active_doc_id else {
                 return;
             };
-            let Some(s) = self.sessions.get(&id) else {
+            let page_num = {
+                let Some(s) = self.sessions.get(&id) else {
+                    return;
+                };
+                if s.doc.pdf_asset_path.is_none() {
+                    return;
+                }
+                match s
+                    .doc
+                    .pages
+                    .get(s.viewport.current_page)
+                    .map(|p| &p.background)
+                {
+                    Some(PageBackground::PdfPage { pdf_page_index, .. }) => {
+                        Some(pdf_page_index + 1)
+                    }
+                    Some(PageBackground::Paper { .. }) => None,
+                    None => return,
+                }
+            };
+            let Some(page_num) = page_num else {
+                self.set_status("Current page is a blank note page, not a PDF page", true);
                 return;
             };
-            if s.doc.pdf_asset_path.is_none() {
-                return;
-            }
-            let page_num = (s.viewport.current_page as u32) + 1;
             let Some(out) = rfd::FileDialog::new()
                 .set_file_name(format!("split_page_{page_num}.pdf"))
                 .add_filter("PDF", &["pdf"])
@@ -167,14 +185,31 @@ impl MiNoteEngineHandle {
         let Some(id) = self.active_doc_id else {
             return;
         };
-        let Some(s) = self.sessions.get(&id) else {
+        let (src, page_num) = {
+            let Some(s) = self.sessions.get(&id) else {
+                return;
+            };
+            let Some(src) = s.doc.pdf_asset_path.clone() else {
+                return;
+            };
+            match s
+                .doc
+                .pages
+                .get(s.viewport.current_page)
+                .map(|p| &p.background)
+            {
+                Some(PageBackground::PdfPage { pdf_page_index, .. }) => {
+                    (src, Some(pdf_page_index + 1))
+                }
+                Some(PageBackground::Paper { .. }) => (src, None),
+                None => return,
+            }
+        };
+        let Some(page_num) = page_num else {
+            self.set_status("Current page is a blank note page, not a PDF page", true);
             return;
         };
-        let Some(src) = &s.doc.pdf_asset_path else {
-            return;
-        };
-        let page_num = (s.viewport.current_page as u32) + 1;
-        match LopdfEditor::split_pdf(src, &[page_num], out) {
+        match LopdfEditor::split_pdf(&src, &[page_num], out) {
             Ok(()) => self.set_status(format!("Extracted page {page_num}"), false),
             Err(e) => self.set_status(format!("Split failed: {e}"), true),
         }

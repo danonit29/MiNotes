@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,9 @@ const MAX_DECOMPRESSED_BYTES: u64 = if cfg!(target_os = "android") {
 } else {
     512 * 1024 * 1024
 };
+
+/// Maximum number of image assets allowed in a single `.minote` archive.
+const MAX_IMAGE_ASSETS: usize = 512;
 
 const ALLOWED_IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "svgz"];
 const BLOCKED_ASSET_NAMES: &[&str] = &["original.pdf", "manifest.json", "operations.log"];
@@ -79,9 +83,16 @@ struct MiNoteArchivePayload {
 
 /// Validates and normalizes an archive image asset path into `assets/<filename>`.
 /// Rejects path traversal, separators inside the filename, drive prefixes, null bytes,
-/// hidden files, Windows reserved device names, system files, and non-image extensions.
+/// control characters, Windows forbidden characters, trailing spaces/dots, hidden files,
+/// Windows reserved device names, system files, and non-image extensions.
 pub(super) fn sanitize_rel_asset_path(raw: &str) -> Option<(String, PathBuf)> {
-    if raw.contains('\0') {
+    if raw.contains('\0')
+        || raw.chars().any(|c| {
+            c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*')
+        })
+        || raw.ends_with(' ')
+        || raw.ends_with('.')
+    {
         return None;
     }
     let trimmed = raw.trim();
@@ -97,6 +108,8 @@ pub(super) fn sanitize_rel_asset_path(raw: &str) -> Option<(String, PathBuf)> {
         || filename == "."
         || filename == ".."
         || filename.starts_with('.')
+        || filename.ends_with(' ')
+        || filename.ends_with('.')
         || filename.contains('/')
         || filename.contains('\\')
     {
@@ -120,6 +133,26 @@ pub(super) fn sanitize_rel_asset_path(raw: &str) -> Option<(String, PathBuf)> {
         format!("assets/{filename}"),
         PathBuf::from("assets").join(filename),
     ))
+}
+
+fn rename_dir_with_retry(src: &Path, dst: &Path) -> io::Result<()> {
+    const MAX_RETRIES: u32 = 3;
+    const RETRY_DELAY: Duration = Duration::from_millis(40);
+    let mut attempt = 0;
+    loop {
+        match fs::rename(src, dst) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                let is_transient = err.kind() == io::ErrorKind::PermissionDenied
+                    || (cfg!(windows) && matches!(err.raw_os_error(), Some(5) | Some(32)));
+                if !is_transient || attempt >= MAX_RETRIES {
+                    return Err(err);
+                }
+                attempt += 1;
+                std::thread::sleep(RETRY_DELAY);
+            }
+        }
+    }
 }
 
 fn read_archive_payload_bounded(
@@ -236,6 +269,29 @@ impl MiNoteWorkspace {
         let payload: MiNoteArchivePayload =
             serde_json::from_slice(&raw).map_err(|e| MiNoteError::Serde(e.to_string()))?;
 
+        if payload.image_assets.len() > MAX_IMAGE_ASSETS {
+            return Err(MiNoteError::Storage(format!(
+                "Archive image asset count ({}) exceeds maximum allowed ({MAX_IMAGE_ASSETS})",
+                payload.image_assets.len()
+            )));
+        }
+
+        // Validate and detect normalized key collisions before writing staging files.
+        let mut seen_asset_keys = HashSet::with_capacity(payload.image_assets.len());
+        let mut validated_assets = Vec::with_capacity(payload.image_assets.len());
+        for (rel_path, bytes) in payload.image_assets {
+            let Some((normalized_key, rel_buf)) = sanitize_rel_asset_path(&rel_path) else {
+                log::warn!("Rejected unsafe image asset path in .minote archive: {rel_path}");
+                continue;
+            };
+            if !seen_asset_keys.insert(normalized_key.clone()) {
+                return Err(MiNoteError::Storage(format!(
+                    "Duplicate normalized image asset key in .minote archive: {normalized_key}"
+                )));
+            }
+            validated_assets.push((rel_buf, bytes));
+        }
+
         // Index page inks strictly by PageId and reject duplicate entries.
         let mut ink_map = HashMap::with_capacity(payload.page_inks.len());
         for (page_id, ink_bytes) in payload.page_inks {
@@ -296,11 +352,7 @@ impl MiNoteWorkspace {
             None
         };
 
-        for (rel_path, bytes) in payload.image_assets {
-            let Some((_, rel_buf)) = sanitize_rel_asset_path(&rel_path) else {
-                log::warn!("Rejected unsafe image asset path in .minote archive: {rel_path}");
-                continue;
-            };
+        for (rel_buf, bytes) in validated_assets {
             let dst = staging_dir.join(&rel_buf);
             atomic_write_bytes(&dst, &bytes)?;
         }
@@ -330,7 +382,7 @@ impl MiNoteWorkspace {
         let manifest_bytes = self.build_manifest_bytes(&doc, has_pdf_asset)?;
         atomic_write_bytes(&staging_dir.join("manifest.json"), &manifest_bytes)?;
 
-        fs::rename(&staging_dir, &doc_dir)?;
+        rename_dir_with_retry(&staging_dir, &doc_dir)?;
         staging_guard.disarm();
 
         self.update_document_db_summary(&doc)?;
@@ -499,6 +551,19 @@ mod tests {
             "manifest.json",
             "operations.log",
             "img.png\0.txt",
+            "img<.png",
+            "img>.png",
+            "img\".png",
+            "img|.png",
+            "img?.png",
+            "img*.png",
+            "img\n.png",
+            "img\r.png",
+            "img\x07.png",
+            "img.png ",
+            "img.png.",
+            "assets/img.png ",
+            "assets/img.png.",
         ] {
             assert!(
                 sanitize_rel_asset_path(bad).is_none(),
@@ -553,6 +618,45 @@ mod tests {
         assert!(!doc_dir.join("assets").join("evil.exe").exists());
         assert!(!doc_dir.join("assets").join("CON.png").exists());
         assert!(!doc_dir.join("..").join("x.png").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_rejects_too_many_image_assets() {
+        let dir = make_temp_dir("minote_archive_max_assets");
+        let ws = MiNoteWorkspace::open(dir.clone()).unwrap();
+        let (mut payload, _, _) = make_two_page_payload();
+        for i in 0..=MAX_IMAGE_ASSETS {
+            payload
+                .image_assets
+                .insert(format!("img_{i}.png"), vec![1u8]);
+        }
+
+        let archive_path = dir.join("too_many_assets.minote");
+        write_zstd_payload(&archive_path, &serde_json::to_vec(&payload).unwrap());
+        let err = ws.import_minote_archive(&archive_path, None);
+        assert!(err.is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_rejects_normalized_asset_key_collision() {
+        let dir = make_temp_dir("minote_archive_collision");
+        let ws = MiNoteWorkspace::open(dir.clone()).unwrap();
+        let (mut payload, _, _) = make_two_page_payload();
+        payload
+            .image_assets
+            .insert("img.png".into(), b"legacy".to_vec());
+        payload
+            .image_assets
+            .insert("assets/img.png".into(), b"canonical".to_vec());
+
+        let archive_path = dir.join("collision.minote");
+        write_zstd_payload(&archive_path, &serde_json::to_vec(&payload).unwrap());
+        let err = ws.import_minote_archive(&archive_path, None);
+        assert!(err.is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }

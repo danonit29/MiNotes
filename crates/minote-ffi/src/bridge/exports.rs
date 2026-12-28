@@ -488,7 +488,7 @@ pub unsafe extern "C" fn minote_get_hud_json(handle: *mut MiNoteEngineHandle) ->
 /// `handle` must be a valid live engine pointer returned by `minote_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn minote_poll_pdf(handle: *mut MiNoteEngineHandle) -> i32 {
-    ffi_guard_readonly!("minote_poll_pdf", 0, {
+    ffi_guard_mut!("minote_poll_pdf", 0, {
         if handle.is_null() {
             return 0;
         }

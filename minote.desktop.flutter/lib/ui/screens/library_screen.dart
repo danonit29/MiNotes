@@ -365,70 +365,74 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ),
                             ),
                             const SizedBox(width: 14),
-                            Container(
-                              width: 260,
-                              height: 38,
-                              padding: const EdgeInsets.symmetric(horizontal: 13),
-                              decoration: BoxDecoration(
-                                color: t.surface.withValues(alpha: t.isDark ? 0.82 : 0.92),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(color: t.border),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: t.isDark ? 0.16 : 0.04),
-                                    blurRadius: 10,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ],
-                              ),
-                              child: Row(
-                                children: [
-                                  LucideIcon(MiIcon.search, size: 19, color: t.textSecondary),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _searchCtrl,
-                                      focusNode: widget.searchFocusNode,
-                                      style: TextStyle(color: t.textPrimary, fontSize: 13.5),
-                                      decoration: InputDecoration(
-                                        hintText: 'Search...',
-                                        hintStyle: TextStyle(color: t.textSecondary, fontSize: 13.5),
-                                        border: InputBorder.none,
-                                        isDense: true,
-                                        contentPadding: EdgeInsets.zero,
+                            Flexible(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 260),
+                                child: Container(
+                                  height: 38,
+                                  padding: const EdgeInsets.symmetric(horizontal: 13),
+                                  decoration: BoxDecoration(
+                                    color: t.surface.withValues(alpha: t.isDark ? 0.82 : 0.92),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(color: t.border),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(alpha: t.isDark ? 0.16 : 0.04),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 2),
                                       ),
-                                      onChanged: (q) => c.dispatch({
-                                        'cmd': 'set_library_search',
-                                        'query': q,
-                                      }),
-                                    ),
+                                    ],
                                   ),
-                                  if (_searchCtrl.text.isNotEmpty)
-                                    GestureDetector(
-                                      onTap: () {
-                                        _searchCtrl.clear();
-                                        c.dispatch({'cmd': 'set_library_search', 'query': ''});
-                                      },
-                                      child: Icon(Icons.close_rounded, size: 17, color: t.textSecondary),
-                                    )
-                                  else
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: t.appBg,
-                                        borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(color: t.border),
-                                      ),
-                                      child: Text(
-                                        'Ctrl+K',
-                                        style: TextStyle(
-                                          color: t.textSecondary,
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w500,
+                                  child: Row(
+                                    children: [
+                                      LucideIcon(MiIcon.search, size: 19, color: t.textSecondary),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _searchCtrl,
+                                          focusNode: widget.searchFocusNode,
+                                          style: TextStyle(color: t.textPrimary, fontSize: 13.5),
+                                          decoration: InputDecoration(
+                                            hintText: 'Search...',
+                                            hintStyle: TextStyle(color: t.textSecondary, fontSize: 13.5),
+                                            border: InputBorder.none,
+                                            isDense: true,
+                                            contentPadding: EdgeInsets.zero,
+                                          ),
+                                          onChanged: (q) => c.dispatch({
+                                            'cmd': 'set_library_search',
+                                            'query': q,
+                                          }),
                                         ),
                                       ),
-                                    ),
-                                ],
+                                      if (_searchCtrl.text.isNotEmpty)
+                                        GestureDetector(
+                                          onTap: () {
+                                            _searchCtrl.clear();
+                                            c.dispatch({'cmd': 'set_library_search', 'query': ''});
+                                          },
+                                          child: Icon(Icons.close_rounded, size: 17, color: t.textSecondary),
+                                        )
+                                      else
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: t.appBg,
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(color: t.border),
+                                          ),
+                                          child: Text(
+                                            'Ctrl+K',
+                                            style: TextStyle(
+                                              color: t.textSecondary,
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
                             const SizedBox(width: 10),

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use hayro::hayro_interpret::font::Glyph;
 use hayro::hayro_interpret::hayro_cmap::BfString;
@@ -184,7 +185,10 @@ impl<'a> Device<'a> for TextCollector {
 
 pub fn extract_page_text(page: &Page<'_>) -> PageText {
     let cache = InterpreterCache::new();
-    let settings = InterpreterSettings::default();
+    let settings = InterpreterSettings {
+        font_resolver: Arc::new(crate::system_font::resolve_font),
+        ..Default::default()
+    };
     let transform = page.initial_transform(true);
     let (w, h) = page.render_dimensions();
     let target = Rect::new(0.0, 0.0, f64::from(w), f64::from(h));

@@ -14,7 +14,7 @@ class _PillShell extends StatelessWidget {
   const _PillShell({
     required this.tokens,
     required this.child,
-    this.height = 46,
+    this.height = 50,
     this.horizontalPadding = 10,
   });
 
@@ -25,20 +25,27 @@ class _PillShell extends StatelessWidget {
     final shadowColor = tokens.isDark
         ? Colors.black.withValues(alpha: 0.48)
         : Colors.black.withValues(alpha: 0.13);
+    final maxW = MediaQuery.sizeOf(context).width - 16.0;
     return Material(
       color: Colors.transparent,
-      child: Container(
-        height: height,
-        padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(height / 2),
-          border: Border.all(color: borderColor),
-          boxShadow: [
-            BoxShadow(color: shadowColor, blurRadius: 18, offset: const Offset(0, 6)),
-          ],
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxW > 0 ? maxW : 344.0),
+        child: Container(
+          height: height,
+          padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(height / 2),
+            border: Border.all(color: borderColor),
+            boxShadow: [
+              BoxShadow(color: shadowColor, blurRadius: 18, offset: const Offset(0, 6)),
+            ],
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: child,
+          ),
         ),
-        child: child,
       ),
     );
   }
@@ -74,17 +81,22 @@ class _PillBtn extends StatelessWidget {
         focusColor: tokens.accent,
         borderRadius: BorderRadius.circular(radius),
         onTap: onTap,
-        builder: (ctx, hovered, _) => AnimatedContainer(
-          duration: miMotionDuration(ctx, 140),
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: active ? activeBg : (hovered ? hoverBg : Colors.transparent),
-            borderRadius: BorderRadius.circular(radius),
-            border: active ? Border.all(color: tokens.accent, width: 1.2) : null,
+        builder: (ctx, hovered, _) => ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Center(
+            child: AnimatedContainer(
+              duration: miMotionDuration(ctx, 140),
+              width: size,
+              height: size,
+              decoration: BoxDecoration(
+                color: active ? activeBg : (hovered ? hoverBg : Colors.transparent),
+                borderRadius: BorderRadius.circular(radius),
+                border: active ? Border.all(color: tokens.accent, width: 1.2) : null,
+              ),
+              alignment: Alignment.center,
+              child: child,
+            ),
           ),
-          alignment: Alignment.center,
-          child: child,
         ),
       ),
     );
@@ -223,8 +235,8 @@ class PenFloatingPill extends StatelessWidget {
                 borderRadius: BorderRadius.circular(18),
                 onTap: () => c.dispatch({'cmd': 'select_color', 'index': idx}),
                 child: Container(
-                  width: 34,
-                  height: 36,
+                  width: 48,
+                  height: 48,
                   alignment: Alignment.center,
                   child: Container(
                     width: 22,
@@ -283,7 +295,7 @@ class EraserFloatingPill extends StatelessWidget {
 
     return _PillShell(
       tokens: t,
-      height: 48,
+      height: 50,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -455,8 +467,8 @@ class _TapeColorDotPickerState extends State<_TapeColorDotPicker> {
           borderRadius: BorderRadius.circular(18),
           onTap: _toggle,
           child: Container(
-            width: 34,
-            height: 34,
+            width: 48,
+            height: 48,
             alignment: Alignment.center,
             child: Container(
               width: 23,
@@ -606,7 +618,7 @@ class SelectionFloatingPill extends StatelessWidget {
 
     return _PillShell(
       tokens: t,
-      height: 48,
+      height: 50,
       horizontalPadding: 12,
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -729,23 +741,28 @@ class _EraserModeChip extends StatelessWidget {
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: onTap,
-      child: Container(
-        height: 30,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: active ? t.accent.withValues(alpha: t.isDark ? 0.28 : 0.14) : inactiveBg,
-          borderRadius: BorderRadius.circular(14),
-          border: active ? Border.all(color: t.accent, width: 1.1) : null,
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active
-                ? (t.isDark ? Colors.white : t.accent)
-                : (t.isDark ? Colors.white70 : const Color(0xFF52525B)),
-            fontSize: 12,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        child: Center(
+          child: Container(
+            height: 30,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: active ? t.accent.withValues(alpha: t.isDark ? 0.28 : 0.14) : inactiveBg,
+              borderRadius: BorderRadius.circular(14),
+              border: active ? Border.all(color: t.accent, width: 1.1) : null,
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: active
+                    ? (t.isDark ? Colors.white : t.accentText)
+                    : (t.isDark ? Colors.white70 : const Color(0xFF52525B)),
+                fontSize: 12,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
           ),
         ),
       ),

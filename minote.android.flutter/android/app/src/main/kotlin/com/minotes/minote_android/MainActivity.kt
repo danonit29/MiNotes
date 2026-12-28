@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
 class MainActivity : FlutterActivity() {
     private val channelName = "com.minotes.android/native"
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val prefsExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var methodChannel: MethodChannel? = null
 
@@ -86,7 +87,7 @@ class MainActivity : FlutterActivity() {
                         result.error("INVALID_ARGS", "Missing dataDir", null)
                         return@setMethodCallHandler
                     }
-                    ioExecutor.execute {
+                    prefsExecutor.execute {
                         try {
                             val raw = readUiPrefs(dataDir)
                             mainHandler.post { result.success(raw) }
@@ -109,7 +110,7 @@ class MainActivity : FlutterActivity() {
                         result.error("INVALID_ARGS", "Missing dataDir or payload", null)
                         return@setMethodCallHandler
                     }
-                    ioExecutor.execute {
+                    prefsExecutor.execute {
                         try {
                             writeUiPrefs(dataDir, payload)
                             mainHandler.post { result.success(true) }
@@ -138,8 +139,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         ioExecutor.shutdown()
+        prefsExecutor.shutdown()
         try {
-            ioExecutor.awaitTermination(1500, TimeUnit.MILLISECONDS)
+            prefsExecutor.awaitTermination(1500, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }

@@ -121,8 +121,30 @@ pub(super) fn handle_lasso_point(
         1 => {
             if let Some(tf) = lasso_transform.as_mut() {
                 let tf_page = tf.page_index;
+                let target_pt = if page_idx != tf_page {
+                    let placements = session.viewport.layout_pages(&session.doc.pages);
+                    let src_xf = active_pen_xform
+                        .filter(|(idx, _)| *idx == page_idx)
+                        .map(|(_, xf)| xf)
+                        .or_else(|| {
+                            placements
+                                .iter()
+                                .find(|p| p.page_index == page_idx)
+                                .map(|p| p.xform)
+                        });
+                    let dst_xf = placements
+                        .iter()
+                        .find(|p| p.page_index == tf_page)
+                        .map(|p| p.xform);
+                    match (src_xf, dst_xf) {
+                        (Some(sxf), Some(dxf)) => dxf.screen_to_page(sxf.page_to_screen(page_pt)),
+                        _ => return false,
+                    }
+                } else {
+                    page_pt
+                };
                 if let Some(page) = session.doc.pages.get_mut(tf_page) {
-                    apply_lasso_transform(tf, lasso, page, page_pt);
+                    apply_lasso_transform(tf, lasso, page, target_pt);
                     session.doc.revisions.bump(tf_page);
                 }
                 true

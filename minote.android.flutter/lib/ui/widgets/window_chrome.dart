@@ -232,7 +232,8 @@ class AnimatedIconBtn extends StatelessWidget {
     final lightRedHover = t.isDark
         ? t.accent.withValues(alpha: 0.22)
         : t.accent.withValues(alpha: 0.14);
-    final hitSize = size < 32 ? 32.0 : size;
+    final visualSize = size < 32 ? 32.0 : size;
+    final hitSize = visualSize < 48.0 ? 48.0 : visualSize;
 
     final child = MiAccessibleTap(
       label: tooltip ?? 'Button',
@@ -247,21 +248,26 @@ class AnimatedIconBtn extends StatelessWidget {
             : (hovered && enabled ? lightRedHover : Colors.transparent);
         final fg = !enabled
             ? t.textSecondary.withValues(alpha: 0.45)
-            : (active ? Colors.white : (hovered ? t.accent : t.textPrimary));
-        return AnimatedContainer(
-          duration: miMotionDuration(ctx, 140),
-          curve: Curves.easeOutCubic,
-          width: hitSize,
-          height: hitSize,
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(8),
-            border: active ? Border.all(color: t.accent) : null,
+            : (active ? Colors.white : (hovered ? t.accentText : t.textPrimary));
+        return ConstrainedBox(
+          constraints: BoxConstraints(minWidth: hitSize, minHeight: hitSize),
+          child: Center(
+            child: AnimatedContainer(
+              duration: miMotionDuration(ctx, 140),
+              curve: Curves.easeOutCubic,
+              width: visualSize,
+              height: visualSize,
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(8),
+                border: active ? Border.all(color: t.accent) : null,
+              ),
+              alignment: Alignment.center,
+              child: lucideIcon != null
+                  ? LucideIcon(lucideIcon!, size: iconSize, color: fg)
+                  : Icon(icon, size: iconSize, color: fg),
+            ),
           ),
-          alignment: Alignment.center,
-          child: lucideIcon != null
-              ? LucideIcon(lucideIcon!, size: iconSize, color: fg)
-              : Icon(icon, size: iconSize, color: fg),
         );
       },
     );
@@ -394,8 +400,8 @@ class MiNoteBrowserTabStrip extends StatelessWidget {
       }
       activeTab ??= tabs.isNotEmpty ? tabs.first : null;
       return Container(
-        height: 46,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        height: 50,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
         decoration: BoxDecoration(
           color: stripBg,
           border: Border(bottom: BorderSide(color: t.border)),
@@ -410,13 +416,13 @@ class MiNoteBrowserTabStrip extends StatelessWidget {
               tooltip: 'Library Home',
               onTap: onHomeTap,
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
             Expanded(
               child: InkWell(
                 borderRadius: BorderRadius.circular(10),
                 onTap: () => _showCompactTabsSheet(context),
                 child: Container(
-                  height: 34,
+                  height: 36,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   decoration: BoxDecoration(
                     color: t.surface,
@@ -449,7 +455,7 @@ class MiNoteBrowserTabStrip extends StatelessWidget {
                         child: Text(
                           '${tabs.length}',
                           style: TextStyle(
-                            color: t.accent,
+                            color: t.accentText,
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
                           ),
@@ -474,7 +480,7 @@ class MiNoteBrowserTabStrip extends StatelessWidget {
     }
 
     return Container(
-      height: 42,
+      height: 50,
       decoration: BoxDecoration(
         color: stripBg,
         border: Border(bottom: BorderSide(color: t.border)),
@@ -552,7 +558,7 @@ class MiNoteBrowserTabStrip extends StatelessWidget {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.only(left: 4, bottom: 5),
+                      padding: const EdgeInsets.only(left: 4, bottom: 1),
                       child: AnimatedIconBtn(
                         icon: Icons.add_rounded,
                         tokens: t,
