@@ -198,15 +198,32 @@ class MiNoteController extends ChangeNotifier {
   double pillOffsetX = 0.0;
   double pillOffsetY = 0.0;
   bool _androidFileOpBusy = false;
+  bool _uiPrefsUserModified = false;
 
   void _persistAndroidUiPrefs() {
-    AndroidPlatformBridge.saveUiPrefs(dataDir, {
+    _uiPrefsUserModified = true;
+    unawaited(AndroidPlatformBridge.saveUiPrefs(dataDir, {
       'finger_draw_enabled': fingerDrawEnabled,
       'orientation_locked': orientationLocked,
       'keep_screen_on': keepScreenOn,
       'pill_offset_x': pillOffsetX,
       'pill_offset_y': pillOffsetY,
-    });
+    }));
+  }
+
+  Future<void> _hydrateAndroidUiPrefs() async {
+    final prefs = await AndroidPlatformBridge.loadUiPrefs(dataDir);
+    if (_disposed || _uiPrefsUserModified || prefs.isEmpty) return;
+    fingerDrawEnabled = prefs['finger_draw_enabled'] as bool? ?? false;
+    orientationLocked = prefs['orientation_locked'] as bool? ?? false;
+    keepScreenOn = prefs['keep_screen_on'] as bool? ?? false;
+    pillOffsetX = (prefs['pill_offset_x'] as num?)?.toDouble() ?? 0.0;
+    pillOffsetY = (prefs['pill_offset_y'] as num?)?.toDouble() ?? 0.0;
+    if (keepScreenOn) {
+      unawaited(AndroidPlatformBridge.setKeepScreenOn(true));
+    }
+    hudNotifier.emit();
+    notifyListeners();
   }
 
   void toggleKeepScreenOn() {
@@ -259,17 +276,9 @@ class MiNoteController extends ChangeNotifier {
   }
 
   MiNoteController({required this.dataDir}) {
-    final prefs = AndroidPlatformBridge.loadUiPrefs(dataDir);
-    fingerDrawEnabled = prefs['finger_draw_enabled'] as bool? ?? false;
-    orientationLocked = prefs['orientation_locked'] as bool? ?? false;
-    keepScreenOn = prefs['keep_screen_on'] as bool? ?? false;
-    pillOffsetX = (prefs['pill_offset_x'] as num?)?.toDouble() ?? 0.0;
-    pillOffsetY = (prefs['pill_offset_y'] as num?)?.toDouble() ?? 0.0;
     _ffi = MiNoteFfi.open(dataDir);
     _applySnapshot(_ffi.dispatch({'cmd': 'get_state'}));
-    if (keepScreenOn) {
-      unawaited(AndroidPlatformBridge.setKeepScreenOn(true));
-    }
+    unawaited(_hydrateAndroidUiPrefs());
     AndroidPlatformBridge.registerImportHandler((path) {
       if (!_disposed) {
         dispatch({'cmd': 'import_file_path', 'path': path});

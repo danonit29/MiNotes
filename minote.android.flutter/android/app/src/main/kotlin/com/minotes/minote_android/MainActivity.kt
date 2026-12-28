@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.AtomicFile
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -19,6 +20,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.minotes.android/native"
@@ -78,6 +80,51 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "readUiPrefs" -> {
+                    val dataDir = call.argument<String>("dataDir")
+                    if (dataDir.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing dataDir", null)
+                        return@setMethodCallHandler
+                    }
+                    ioExecutor.execute {
+                        try {
+                            val raw = readUiPrefs(dataDir)
+                            mainHandler.post { result.success(raw) }
+                        } catch (e: SecurityException) {
+                            mainHandler.post {
+                                result.error("INVALID_PATH", e.message ?: "Invalid UI prefs path", null)
+                            }
+                        } catch (e: Exception) {
+                            mainHandler.post {
+                                result.error("READ_FAILED", e.message ?: "Failed to read UI prefs", null)
+                            }
+                        }
+                    }
+                }
+
+                "writeUiPrefs" -> {
+                    val dataDir = call.argument<String>("dataDir")
+                    val payload = call.argument<String>("payload")
+                    if (dataDir.isNullOrBlank() || payload.isNullOrBlank() || payload.length < 2) {
+                        result.error("INVALID_ARGS", "Missing dataDir or payload", null)
+                        return@setMethodCallHandler
+                    }
+                    ioExecutor.execute {
+                        try {
+                            writeUiPrefs(dataDir, payload)
+                            mainHandler.post { result.success(true) }
+                        } catch (e: SecurityException) {
+                            mainHandler.post {
+                                result.error("INVALID_PATH", e.message ?: "Invalid UI prefs path", null)
+                            }
+                        } catch (e: Exception) {
+                            mainHandler.post {
+                                result.error("WRITE_FAILED", e.message ?: "Failed to write UI prefs", null)
+                            }
+                        }
+                    }
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -91,6 +138,11 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         ioExecutor.shutdown()
+        try {
+            ioExecutor.awaitTermination(1500, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
         super.onDestroy()
     }
 
@@ -208,5 +260,54 @@ class MainActivity : FlutterActivity() {
             }
         }
         return dst.absolutePath
+    }
+
+    private fun resolveUiPrefsFile(dataDir: String, createDir: Boolean): File {
+        val dir = File(dataDir).canonicalFile
+        val allowedRoots = listOfNotNull(
+            filesDir?.canonicalPath,
+            File(applicationInfo.dataDir, "app_flutter").canonicalPath,
+        )
+        val allowed = allowedRoots.any { root ->
+            dir.path == root || dir.path.startsWith(root + File.separator)
+        }
+        if (!allowed) {
+            throw SecurityException("UI prefs path outside app storage")
+        }
+        if (createDir && !dir.exists() && !dir.mkdirs()) {
+            throw IllegalStateException("Unable to create UI prefs directory")
+        }
+        val target = File(dir, "android_ui.json").canonicalFile
+        if (target.parentFile?.path != dir.path) {
+            throw SecurityException("Invalid UI prefs target path")
+        }
+        return target
+    }
+
+    private fun readUiPrefs(dataDir: String): String? {
+        val target = resolveUiPrefsFile(dataDir, createDir = false)
+        val backup = File("${target.path}.bak")
+        if (!target.exists() && !backup.exists()) {
+            return null
+        }
+        val atomic = AtomicFile(target)
+        val bytes = atomic.readFully()
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private fun writeUiPrefs(dataDir: String, payload: String) {
+        val target = resolveUiPrefsFile(dataDir, createDir = true)
+        val atomic = AtomicFile(target)
+        var stream: FileOutputStream? = null
+        try {
+            stream = atomic.startWrite()
+            stream.write(payload.toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(stream)
+        } catch (e: Exception) {
+            if (stream != null) {
+                atomic.failWrite(stream)
+            }
+            throw e
+        }
     }
 }

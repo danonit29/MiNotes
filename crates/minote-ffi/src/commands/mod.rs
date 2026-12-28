@@ -12,7 +12,17 @@ use minote_engine::{ShapeStrokeStyle, ZoomFit};
 
 use crate::bridge::dto::EngineCommand;
 use crate::input::shape_ops::shape_kind_from_str;
-use crate::{MiNoteEngineHandle, PALETTE};
+use crate::{MiNoteEngineHandle, OpenDocSession, PALETTE};
+
+pub(crate) fn toggle_page_bookmark(s: &mut OpenDocSession, index: usize) -> bool {
+    let Some(p) = s.doc.pages.get_mut(index) else {
+        return false;
+    };
+    p.bookmarked = !p.bookmarked;
+    s.doc.revisions.bump(index);
+    s.doc.modified_at = chrono::Utc::now();
+    true
+}
 
 impl MiNoteEngineHandle {
     pub(crate) fn execute(&mut self, cmd: EngineCommand) {
@@ -234,9 +244,9 @@ impl MiNoteEngineHandle {
             EngineCommand::ToggleBookmark { index } => {
                 if let Some(id) = self.active_doc_id
                     && let Some(s) = self.sessions.get_mut(&id)
-                    && let Some(p) = s.doc.pages.get_mut(index)
+                    && toggle_page_bookmark(s, index)
                 {
-                    p.bookmarked = !p.bookmarked;
+                    self.dirty_canvas = true;
                 }
             }
             EngineCommand::SearchPdf { query } => self.search_pdf(&query),

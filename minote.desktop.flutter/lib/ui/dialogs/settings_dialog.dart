@@ -112,22 +112,29 @@ class _SettingsDialogState extends State<SettingsDialog> {
                         for (final b in [
                           ('auto', 'Auto'),
                           ('windows_ink', 'Windows Ink'),
-                          ('wintab', 'WinTab'),
                         ])
                           ChoiceChip(
                             label: Text(b.$2),
-                            selected: c.penBackend == b.$1,
+                            selected: c.penBackend == b.$1 ||
+                                (b.$1 == 'windows_ink' &&
+                                    c.penBackend == 'wintab'),
                             selectedColor: t.selection,
                             backgroundColor: t.appBg,
                             labelStyle: TextStyle(
-                              color: c.penBackend == b.$1
+                              color: (c.penBackend == b.$1 ||
+                                      (b.$1 == 'windows_ink' &&
+                                          c.penBackend == 'wintab'))
                                   ? t.accent
                                   : t.textPrimary,
                               fontWeight: FontWeight.w600,
                               fontSize: 12,
                             ),
                             side: BorderSide(
-                              color: c.penBackend == b.$1 ? t.accent : t.border,
+                              color: (c.penBackend == b.$1 ||
+                                      (b.$1 == 'windows_ink' &&
+                                          c.penBackend == 'wintab'))
+                                  ? t.accent
+                                  : t.border,
                             ),
                             onSelected: (_) => c.updatePenConfig(backend: b.$1),
                           ),
@@ -136,8 +143,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Hardware APIs: Windows Ink = ${c.windowsInkAvailable ? "Ready" : "Unavailable"}  |  '
-                    'WinTab Driver = ${c.wintabDetected ? "Detected (Wintab32.dll)" : "Not installed"}',
+                    c.penBackend == 'wintab'
+                        ? (c.wintabDetected
+                            ? 'Windows Ink (Active) — WinTab driver detected (not yet supported)'
+                            : 'Windows Ink (Active) — WinTab driver: Not installed')
+                        : 'Hardware APIs: Windows Ink = ${c.windowsInkAvailable ? "Ready" : "Unavailable"}  |  '
+                            'WinTab Driver = ${c.wintabDetected ? "Detected (not yet supported)" : "Not installed"}',
                     style: TextStyle(color: t.textSecondary, fontSize: 12),
                   ),
                   const SizedBox(height: 14),

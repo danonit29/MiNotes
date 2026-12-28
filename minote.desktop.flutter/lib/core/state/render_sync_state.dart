@@ -193,7 +193,7 @@ extension MiNoteRenderSync on MiNoteController {
 
   void _pollAsyncRenderedFrame() {
     if (_disposed || _rendering || liveStroke != null) return;
-    final buf = _ffi.pollRenderedFrameZeroCopy();
+    final buf = _ffi.pollRenderedFrame();
     if (buf == null) return;
     _rendering = true;
     ui.decodeImageFromPixels(

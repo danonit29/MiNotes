@@ -230,38 +230,86 @@ class AndroidPlatformBridge {
   static File _uiPrefsFile(String dataDir) =>
       File('$dataDir${Platform.pathSeparator}android_ui.json');
 
-  static Map<String, dynamic> loadUiPrefs(String dataDir) {
+  static Future<Map<String, dynamic>> loadUiPrefs(String dataDir) async {
+    String? rawJson;
+    var useFileFallback = !Platform.isAndroid;
+    if (Platform.isAndroid) {
+      try {
+        rawJson = await _nativeChannel.invokeMethod<String>('readUiPrefs', {
+          'dataDir': dataDir,
+        });
+      } on MissingPluginException catch (e) {
+        debugPrint('loadUiPrefs channel unavailable, falling back to file: $e');
+        useFileFallback = true;
+      } catch (e) {
+        debugPrint('loadUiPrefs native channel failed: $e');
+        return const {};
+      }
+    }
+
     try {
-      final file = _uiPrefsFile(dataDir);
-      if (!file.existsSync()) return const {};
-      final raw = jsonDecode(file.readAsStringSync());
-      if (raw is Map<String, dynamic>) return raw;
-    } catch (_) {
-      // Corrupt or unreadable prefs gracefully fall back to defaults.
+      if (rawJson == null && useFileFallback) {
+        final file = _uiPrefsFile(dataDir);
+        if (!await file.exists()) return const {};
+        rawJson = await file.readAsString();
+      }
+      if (rawJson == null || rawJson.isEmpty) return const {};
+      final decoded = jsonDecode(rawJson);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (e) {
+      debugPrint('loadUiPrefs parse/read failed: $e');
     }
     return const {};
   }
 
-  static void saveUiPrefs(String dataDir, Map<String, dynamic> prefs) {
+  static Future<bool> saveUiPrefs(String dataDir, Map<String, dynamic> prefs) async {
+    String encoded;
+    try {
+      encoded = jsonEncode(prefs);
+      if (encoded.length < 2) {
+        throw const FileSystemException('UI prefs encoded payload unexpectedly empty');
+      }
+    } catch (e) {
+      debugPrint('saveUiPrefs encode failed: $e');
+      return false;
+    }
+
+    if (Platform.isAndroid) {
+      try {
+        final ok = await _nativeChannel.invokeMethod<bool>('writeUiPrefs', {
+          'dataDir': dataDir,
+          'payload': encoded,
+        });
+        return ok ?? false;
+      } on MissingPluginException catch (e) {
+        debugPrint('saveUiPrefs channel unavailable, falling back to file: $e');
+      } catch (e) {
+        debugPrint('saveUiPrefs native channel failed: $e');
+        return false;
+      }
+    }
+
     final dst = _uiPrefsFile(dataDir);
     final tmp = File('${dst.path}.tmp_${DateTime.now().microsecondsSinceEpoch}');
     try {
-      if (!dst.parent.existsSync()) {
-        dst.parent.createSync(recursive: true);
+      if (!await dst.parent.exists()) {
+        await dst.parent.create(recursive: true);
       }
-      final encoded = jsonEncode(prefs);
-      tmp.writeAsStringSync(encoded, flush: true);
-      if (tmp.lengthSync() < 2) {
+      await tmp.writeAsString(encoded, flush: true);
+      if (await tmp.length() < 2) {
         throw const FileSystemException('UI prefs temp file unexpectedly empty');
       }
-      if (dst.existsSync()) {
-        dst.deleteSync();
-      }
-      tmp.renameSync(dst.path);
-    } catch (_) {
+      // Atomic replace without deleting dst beforehand to avoid a data-loss window.
+      await tmp.rename(dst.path);
+      return true;
+    } catch (e) {
+      debugPrint('saveUiPrefs file fallback failed: $e');
       try {
-        if (tmp.existsSync()) tmp.deleteSync();
-      } catch (_) {}
+        if (await tmp.exists()) await tmp.delete();
+      } catch (cleanupErr) {
+        debugPrint('saveUiPrefs temp cleanup failed: $cleanupErr');
+      }
+      return false;
     }
   }
 }

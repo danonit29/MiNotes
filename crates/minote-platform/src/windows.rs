@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use windows_sys::Win32::Foundation::{FreeLibrary, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
-use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
+use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::Pointer::{
     GetPointerPenInfoHistory, GetPointerType, POINTER_PEN_INFO,
@@ -58,7 +58,7 @@ pub struct Win32PenProvider {
 impl Win32PenProvider {
     pub fn attach_hwnd(hwnd_raw: isize, wake_cb: impl Fn() + Send + Sync + 'static) -> Self {
         let (tx, rx) = unbounded();
-        let wintab_detected = detect_wintab_dll();
+        let wintab_detected = crate::detect_platform_capabilities().wintab_driver_detected;
         let state = Arc::new(HookState {
             tx,
             wake: Arc::new(wake_cb),
@@ -122,10 +122,18 @@ impl PenInputProvider for Win32PenProvider {
 fn detect_wintab_dll() -> bool {
     let mut wide: Vec<u16> = "Wintab32.dll".encode_utf16().collect();
     wide.push(0);
-    // SAFETY: Null-terminated UTF-16 DLL name passed to LoadLibraryW and immediately freed if loaded.
-    let hmod = unsafe { LoadLibraryW(wide.as_ptr()) };
+    // SAFETY: Null-terminated UTF-16 DLL name passed to LoadLibraryExW with
+    // LOAD_LIBRARY_SEARCH_SYSTEM32 (0x0000_0800) to avoid DLL search-order hijacking (CWE-427);
+    // hfile must be null per Win32 docs. Returned handle is immediately freed if non-null.
+    let hmod = unsafe {
+        LoadLibraryExW(
+            wide.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    };
     if !hmod.is_null() {
-        // SAFETY: Valid module handle returned by LoadLibraryW.
+        // SAFETY: Valid module handle returned by LoadLibraryExW.
         unsafe { FreeLibrary(hmod) };
         true
     } else {

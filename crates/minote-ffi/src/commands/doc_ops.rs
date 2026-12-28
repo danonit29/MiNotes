@@ -8,8 +8,8 @@ use minote_pdf::{PdfBackend, PdfSource, ReadingColors};
 use minote_storage::{HistoryManager, ReadingPosition};
 
 use crate::{
-    MiNoteEngineHandle, OpenDocSession, PALETTE, reading_pos_key, session_has_unsaved_doc,
-    snapshot_page_tags,
+    MiNoteEngineHandle, OpenDocSession, PALETTE, initial_page_load_states, reading_pos_key,
+    session_has_unsaved_doc, snapshot_page_tags,
 };
 
 impl MiNoteEngineHandle {
@@ -62,6 +62,7 @@ impl MiNoteEngineHandle {
                 pdf_handle = Some(h);
             }
 
+            let page_load_states = initial_page_load_states(&doc, &unhydrated_page_ids);
             let saved_page_tags = snapshot_page_tags(&doc);
             let saved_page_count = doc.pages.len();
             let saved_modified_at = doc.modified_at;
@@ -76,6 +77,7 @@ impl MiNoteEngineHandle {
                     outline,
                     search_hits: Vec::new(),
                     unhydrated_page_ids,
+                    page_load_states,
                     saved_page_tags,
                     saved_page_count,
                     saved_modified_at,

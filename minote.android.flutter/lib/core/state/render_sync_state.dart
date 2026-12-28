@@ -222,7 +222,7 @@ extension MiNoteRenderSync on MiNoteController {
     if (_disposed || _rendering || liveStroke != null || _touchPinchActive) {
       return;
     }
-    final buf = _ffi.pollRenderedFrameZeroCopy();
+    final buf = _ffi.pollRenderedFrame();
     if (buf == null) return;
     _rendering = true;
     ui.decodeImageFromPixels(

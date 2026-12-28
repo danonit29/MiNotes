@@ -198,6 +198,18 @@ pub struct TapeObject {
     pub revealed: bool,
 }
 
+/// Tracks the in-memory hydration state of a page's `.ink` payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PageLoadState {
+    /// Page metadata is in memory; `.ink` has not been read from disk yet.
+    #[default]
+    Unloaded,
+    /// Page `.ink` was successfully loaded from disk (or page was created in memory).
+    Loaded,
+    /// Reading/decoding `.ink` failed; never overwrite this page's `.ink` file on save.
+    Failed,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Page {
     pub id: PageId,

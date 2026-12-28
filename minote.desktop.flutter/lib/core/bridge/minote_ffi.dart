@@ -385,11 +385,22 @@ class MiNoteFfi {
   RenderedBuffer? pollRenderedFrame() {
     if (_handle == nullptr) return null;
     final ptr = _pollRenderedFrame(_handle, _frameWPtr, _frameHPtr, _frameLenPtr, _frameGenPtr);
-    return _copyFrameBuffer(ptr, _frameWPtr.value, _frameHPtr.value, _frameLenPtr.value,
-        generation: _frameGenPtr.value);
+    final w = _frameWPtr.value;
+    final h = _frameHPtr.value;
+    final len = _frameLenPtr.value;
+    if (ptr == nullptr || w == 0 || h == 0 || len < w * h * 4) return null;
+    final copy = Uint8List.fromList(ptr.asTypedList(len));
+    return RenderedBuffer(
+      w,
+      h,
+      copy,
+      generation: _frameGenPtr.value,
+      anchor: _readFrameAnchor(),
+    );
   }
 
   /// Zero-copy view into the latest rendered RGBA8 frame for immediate `ui.decodeImageFromPixels`.
+  @Deprecated('Use pollRenderedFrame() to avoid raw pointer lifetime hazards')
   RenderedBuffer? pollRenderedFrameZeroCopy() {
     if (_handle == nullptr) return null;
     final ptr = _pollRenderedFrame(_handle, _frameWPtr, _frameHPtr, _frameLenPtr, _frameGenPtr);
@@ -397,7 +408,16 @@ class MiNoteFfi {
     final h = _frameHPtr.value;
     final len = _frameLenPtr.value;
     if (ptr == nullptr || w == 0 || h == 0 || len < w * h * 4) return null;
-    PageScreenXform? anchor;
+    return RenderedBuffer(
+      w,
+      h,
+      ptr.asTypedList(len),
+      generation: _frameGenPtr.value,
+      anchor: _readFrameAnchor(),
+    );
+  }
+
+  PageScreenXform? _readFrameAnchor() {
     if (_getRenderedFrameAnchor(
           _handle,
           _anchorPagePtr,
@@ -406,23 +426,17 @@ class MiNoteFfi {
           _anchorScalePtr,
           _anchorOvXPtr,
           _anchorOvYPtr,
-        ) !=
+        ) ==
         0) {
-      anchor = PageScreenXform(
-        _anchorPagePtr.value,
-        _anchorOxPtr.value,
-        _anchorOyPtr.value,
-        _anchorScalePtr.value,
-        overscanX: _anchorOvXPtr.value,
-        overscanY: _anchorOvYPtr.value,
-      );
+      return null;
     }
-    return RenderedBuffer(
-      w,
-      h,
-      ptr.asTypedList(len),
-      generation: _frameGenPtr.value,
-      anchor: anchor,
+    return PageScreenXform(
+      _anchorPagePtr.value,
+      _anchorOxPtr.value,
+      _anchorOyPtr.value,
+      _anchorScalePtr.value,
+      overscanX: _anchorOvXPtr.value,
+      overscanY: _anchorOvYPtr.value,
     );
   }
 

@@ -22,7 +22,7 @@ A high-performance handwriting note-taking, digital notebook, infinite whiteboar
 ## Key Features
 
 ### 1. Low-Latency Ink Engine & XP-Pen Stylus Pipeline
-- **High-rate hardware pen input**: Supports Windows Ink (`WM_POINTER*`, `GetPointerPenInfoHistory`) and dynamically loaded `Wintab32.dll`, alongside Flutter `PointerEvent` (`stylus`, `invertedStylus`, pressure, tilt).
+- **High-rate hardware pen input**: Supports Windows Ink (`WM_POINTER*`, `GetPointerPenInfoHistory`) alongside Flutter `PointerEvent` (`stylus`, `invertedStylus`, pressure, tilt). WinTab driver presence (`Wintab32.dll`) is probed in `System32` for diagnostics only; native WinTab packet ingestion is not yet supported.
 - **Palm Rejection & Pressure Curves**: Configurable pressure curve (`gamma`, sensitivity, minimum output) with an interactive Pen Test Pad in Settings.
 - **Smooth Stroke Modeling**: Combines `OneEuroFilter`, `catmull_rom_resample`, `MotionPredictor`, and `ink-stroke-modeler-rs` to render variable-width ribbon contours smoothly at 60–144 FPS.
 - **Tools**: Fountain Pen, Ballpoint, Pencil, Highlighter, Laser Trail, Stroke / Partial Eraser (powered by `rstar` R-Tree), Ruler Snap, Study Tape, and Smart Shapes (Line, Rectangle, Ellipse, Triangle, Diamond, Arrow).
@@ -73,7 +73,7 @@ flowchart TD
 | `L2` | `crates/minote-engine` | `StrokeBuilder` (`OneEuroFilter`, `MotionPredictor`), `brush` ribbon contour, `SmartShape`, `StrokeSpatialIndex` (`rstar` R-Tree), `NoteDocument`, `ViewportEngine`. |
 | `L3` | `crates/minote-storage` | `atomic_write_bytes`, `binary_ink` (`MNIK` + `CRC32`), `LruTileCache`, `LibraryDb` (SQLite WAL + FTS5), `OperationJournal`, `HistoryManager`, `.minote` archive. |
 | `L3` | `crates/minote-graphics` | 6-layer `tiny-skia` compositor (`Paper` ➔ `PDF` ➔ `Objects/Tape` ➔ `Committed Ink` ➔ `Live Ink/Laser` ➔ `Overlay/Lasso/Ruler`), `StaticPageCache`, `render_viewport_cover_thumbnail`. |
-| `L4` | `crates/minote-platform` | `Win32PenProvider` (`SetWindowSubclass`, `GetPointerPenInfoHistory`, `Wintab32.dll`) and `FallbackPenProvider`. |
+| `L4` | `crates/minote-platform` | `Win32PenProvider` (`SetWindowSubclass`, `GetPointerPenInfoHistory`, `Wintab32.dll` presence probe) and `FallbackPenProvider`. |
 | `L5` | `crates/minote-ffi` | Builds `minote_ffi.dll` (`cdylib`), JSON command dispatch, `FrameRenderWorker`, background cover thumbnail generation. |
 | `L6` | `minote.desktop.flutter` | Flutter Desktop app (`MiNotes.exe`), custom Win32 borderless window, Library, Editor, Live GPU Overlay (`ui.Vertices`). |
 

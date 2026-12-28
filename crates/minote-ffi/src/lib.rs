@@ -9,6 +9,7 @@ use std::time::Instant;
 use minote_core::{
     ColorRgba, DocId, PagePoint, PageTransform, ScreenPoint, ToolKind,
 };
+use minote_engine::document::PageLoadState;
 use minote_engine::{
     LaserTrailPoint, LassoState, LibraryFilter, NoteDocument, RulerState, ShapeKind,
     ShapeStrokeStyle, StrokeBuilder, ViewportEngine,
@@ -42,11 +43,64 @@ pub(crate) struct OpenDocSession {
     pub pdf_handle: Option<PdfHandle>,
     pub outline: Vec<OutlineItem>,
     pub search_hits: Vec<SearchHit>,
+    /// Pages whose `.ink` must NOT be overwritten on save (`Unloaded` or `Failed`).
     pub unhydrated_page_ids: HashSet<minote_core::PageId>,
+    /// Explicit 3-state `.ink` hydration tracking per page (`Unloaded | Loaded | Failed`).
+    pub page_load_states: HashMap<minote_core::PageId, PageLoadState>,
     pub saved_page_tags: HashMap<minote_core::PageId, u64>,
     pub saved_page_count: usize,
     pub saved_modified_at: chrono::DateTime<chrono::Utc>,
     pub saved_reading_pos: Option<(usize, u32, i32)>,
+}
+
+pub(crate) fn initial_page_load_states(
+    doc: &NoteDocument,
+    unhydrated_page_ids: &HashSet<minote_core::PageId>,
+) -> HashMap<minote_core::PageId, PageLoadState> {
+    doc.pages
+        .iter()
+        .map(|p| {
+            let state = if unhydrated_page_ids.contains(&p.id) {
+                PageLoadState::Unloaded
+            } else {
+                PageLoadState::Loaded
+            };
+            (p.id, state)
+        })
+        .collect()
+}
+
+impl OpenDocSession {
+    pub(crate) fn page_load_state(&self, page_id: minote_core::PageId) -> PageLoadState {
+        if let Some(&state) = self.page_load_states.get(&page_id) {
+            state
+        } else if self.unhydrated_page_ids.contains(&page_id) {
+            PageLoadState::Unloaded
+        } else {
+            PageLoadState::Loaded
+        }
+    }
+
+    pub(crate) fn skip_ink_page_ids(&self) -> HashSet<minote_core::PageId> {
+        let mut skip = self.unhydrated_page_ids.clone();
+        for (&page_id, &state) in &self.page_load_states {
+            if state != PageLoadState::Loaded {
+                skip.insert(page_id);
+            }
+        }
+        skip
+    }
+
+    pub(crate) fn record_page_load_result(&mut self, page_id: minote_core::PageId, loaded: bool) {
+        if loaded {
+            self.page_load_states.insert(page_id, PageLoadState::Loaded);
+            self.unhydrated_page_ids.remove(&page_id);
+        } else {
+            // Keep page_id in unhydrated_page_ids so save_document_selective never overwrites .ink.
+            self.page_load_states.insert(page_id, PageLoadState::Failed);
+            self.unhydrated_page_ids.insert(page_id);
+        }
+    }
 }
 
 pub(crate) fn snapshot_page_tags(doc: &NoteDocument) -> HashMap<minote_core::PageId, u64> {
@@ -236,7 +290,8 @@ impl MiNoteEngineHandle {
                     .iter()
                     .enumerate()
                     .filter_map(|(idx, p)| {
-                        (!s.unhydrated_page_ids.contains(&p.id)
+                        (s.page_load_state(p.id) == PageLoadState::Loaded
+                            && !s.unhydrated_page_ids.contains(&p.id)
                             && s.saved_page_tags.get(&p.id) != Some(&s.doc.revisions.tag_for(idx)))
                             .then_some(p.id)
                     })
@@ -268,9 +323,8 @@ impl MiNoteEngineHandle {
         minote_storage::flush_background_saves();
         for (id, s) in &self.sessions {
             if session_has_unsaved_doc(s) {
-                let _ = self
-                    .workspace
-                    .save_document_selective(&s.doc, &s.unhydrated_page_ids);
+                let skip = s.skip_ink_page_ids();
+                let _ = self.workspace.save_document_selective(&s.doc, &skip);
             }
             let pos_key = reading_pos_key(&s.viewport);
             if s.saved_reading_pos != Some(pos_key) {
@@ -295,15 +349,26 @@ impl MiNoteEngineHandle {
             return;
         }
         for &idx in indices {
-            let Some(page) = s.doc.pages.get_mut(idx) else {
+            let Some(page_id) = s.doc.pages.get(idx).map(|p| p.id) else {
                 continue;
             };
-            if s.unhydrated_page_ids.remove(&page.id)
-                && let Ok(strokes) = self.workspace.load_page_ink(doc_id, page.id)
-                && !strokes.is_empty()
-            {
-                page.strokes = strokes;
-                page.rebuild_spatial_index();
+            if s.page_load_state(page_id) != PageLoadState::Unloaded {
+                continue;
+            }
+            match self.workspace.load_page_ink(doc_id, page_id) {
+                Ok(strokes) => {
+                    s.record_page_load_result(page_id, true);
+                    if !strokes.is_empty()
+                        && let Some(page) = s.doc.pages.get_mut(idx)
+                    {
+                        page.strokes = strokes;
+                        page.rebuild_spatial_index();
+                    }
+                }
+                Err(e) => {
+                    s.record_page_load_result(page_id, false);
+                    log::warn!("failed to hydrate page {page_id:?} in doc {doc_id:?}: {e}");
+                }
             }
         }
     }
@@ -357,5 +422,87 @@ impl MiNoteEngineHandle {
             viewport_ctx,
             &self.pdf_wakeup,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use minote_core::{PaperColor, PaperSize, PaperTemplate};
+    use minote_engine::Page;
+
+    fn make_session(doc: NoteDocument, unhydrated_page_ids: HashSet<minote_core::PageId>) -> OpenDocSession {
+        let page_load_states = initial_page_load_states(&doc, &unhydrated_page_ids);
+        let saved_page_tags = snapshot_page_tags(&doc);
+        let saved_page_count = doc.pages.len();
+        let saved_modified_at = doc.modified_at;
+        OpenDocSession {
+            doc,
+            history: HistoryManager::default(),
+            viewport: ViewportEngine::default(),
+            pdf_handle: None,
+            outline: Vec::new(),
+            search_hits: Vec::new(),
+            unhydrated_page_ids,
+            page_load_states,
+            saved_page_tags,
+            saved_page_count,
+            saved_modified_at,
+            saved_reading_pos: None,
+        }
+    }
+
+    #[test]
+    fn toggle_bookmark_marks_session_unsaved_and_bumps_revision() {
+        let doc = NoteDocument::new_whiteboard("Bookmarks".to_string(), None);
+        let mut session = make_session(doc, HashSet::new());
+        assert!(!session_has_unsaved_doc(&session));
+        let tag_before = session.doc.revisions.tag_for(0);
+
+        assert!(commands::toggle_page_bookmark(&mut session, 0));
+        assert!(session.doc.pages[0].bookmarked);
+        assert_ne!(session.doc.revisions.tag_for(0), tag_before);
+        assert!(session_has_unsaved_doc(&session));
+
+        assert!(!commands::toggle_page_bookmark(&mut session, 99));
+    }
+
+    #[test]
+    fn page_load_state_failed_stays_protected_from_overwrite() {
+        let mut doc = NoteDocument::new_whiteboard("Lazy".to_string(), None);
+        let p0 = doc.pages[0].id;
+        doc.pages.push(Page::new_paper(
+            PaperSize::A4Portrait,
+            PaperTemplate::Blank,
+            PaperColor::PureWhite,
+        ));
+        let p1 = doc.pages[1].id;
+        doc.pages.push(Page::new_paper(
+            PaperSize::A4Portrait,
+            PaperTemplate::Blank,
+            PaperColor::PureWhite,
+        ));
+        let p2 = doc.pages[2].id;
+
+        let unhydrated = HashSet::from([p1, p2]);
+        let mut session = make_session(doc, unhydrated);
+
+        assert_eq!(session.page_load_state(p0), PageLoadState::Loaded);
+        assert_eq!(session.page_load_state(p1), PageLoadState::Unloaded);
+        assert_eq!(session.page_load_state(p2), PageLoadState::Unloaded);
+
+        // Simulate load_page_ink returning Err for p1 and Ok for p2.
+        session.record_page_load_result(p1, false);
+        session.record_page_load_result(p2, true);
+
+        assert_eq!(session.page_load_state(p1), PageLoadState::Failed);
+        assert_eq!(session.page_load_state(p2), PageLoadState::Loaded);
+
+        let skip = session.skip_ink_page_ids();
+        assert!(!skip.contains(&p0));
+        assert!(skip.contains(&p1), "Failed page must be skipped on save");
+        assert!(!skip.contains(&p2));
+        assert!(session.unhydrated_page_ids.contains(&p1));
+        assert!(!session.unhydrated_page_ids.contains(&p2));
     }
 }
