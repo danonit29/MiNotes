@@ -422,11 +422,15 @@ pub fn build_chisel_highlighter_contour(stroke: &Stroke) -> StrokeContour {
         if turn >= 0.0 {
             push_chisel_arc_ccw(&mut left_pts, clean_pts[i], &off, li_prev, li_next);
             let cand_r = v_add(clean_pts[i], off[ri_next]);
-            let prev_r = *right_pts.last().unwrap();
+            let Some(&prev_r) = right_pts.last() else {
+                continue;
+            };
             right_pts.push(clamp_backtrack(prev_r, cand_r, next_d));
         } else {
             let cand_l = v_add(clean_pts[i], off[li_next]);
-            let prev_l = *left_pts.last().unwrap();
+            let Some(&prev_l) = left_pts.last() else {
+                continue;
+            };
             left_pts.push(clamp_backtrack(prev_l, cand_l, next_d));
             push_chisel_arc_ccw(&mut right_pts, clean_pts[i], &off, ri_prev, ri_next);
         }

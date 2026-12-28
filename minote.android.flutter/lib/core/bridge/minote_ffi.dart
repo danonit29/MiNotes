@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart';
 
 typedef _EngineNewNative = Pointer<Void> Function(Pointer<Utf8>);
 typedef _EngineNewDart = Pointer<Void> Function(Pointer<Utf8>);
@@ -247,12 +247,14 @@ class MiNoteFfi {
         ? const ['libminote_ffi.so']
         : <String>[
             '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}minote_ffi.dll',
-            'minote_ffi.dll',
+            if (kDebugMode) 'minote_ffi.dll',
           ];
     DynamicLibrary? loaded;
     Object? lastErr;
     for (final path in candidates) {
-      if (Platform.isAndroid || File(path).existsSync() || path == 'minote_ffi.dll') {
+      if (Platform.isAndroid ||
+          File(path).existsSync() ||
+          (kDebugMode && path == 'minote_ffi.dll')) {
         try {
           loaded = DynamicLibrary.open(path);
           break;

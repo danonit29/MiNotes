@@ -1,0 +1,10 @@
+# Copy this file to key.properties (which is gitignored) and fill in real values.
+# NEVER commit key.properties or any keystore file to version control.
+#
+# Generate a release keystore with:
+#   keytool -genkey -v -keystore release-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias minotes
+
+storePassword=CHANGE_ME_STORE_PASSWORD
+keyPassword=CHANGE_ME_KEY_PASSWORD
+keyAlias=CHANGE_ME_KEY_ALIAS
+storeFile=path/to/release-keystore.jks

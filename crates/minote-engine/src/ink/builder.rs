@@ -357,7 +357,9 @@ impl StrokeBuilder {
                 tilt_y: sample.tilt_y,
                 dt_ms,
             };
-            let mut live = self.active.take().unwrap();
+            let Some(mut live) = self.active.take() else {
+                return;
+            };
             let should_push = live
                 .raw_points
                 .last()
@@ -388,7 +390,9 @@ impl StrokeBuilder {
             }
         }
 
-        let mut live = self.active.take().unwrap();
+        let Some(mut live) = self.active.take() else {
+            return;
+        };
         let real_pts = self.sliding_modeler.real_points();
         if !real_pts.is_empty() {
             live.raw_points = real_pts;

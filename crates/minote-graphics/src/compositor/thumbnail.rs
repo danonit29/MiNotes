@@ -168,7 +168,10 @@ pub fn render_viewport_cover_thumbnail_with_assets(
     let vh = viewport.viewport_h.max(100.0);
     let ratio = (tw as f32 / vw).max(th as f32 / vh);
 
-    let mut pixmap = Pixmap::new(tw, th).expect("viewport thumb pixmap");
+    let Some(mut pixmap) = Pixmap::new(tw, th) else {
+        log::error!("render_viewport_thumbnail: failed to allocate pixmap {tw}x{th}");
+        return Vec::new();
+    };
     pixmap.fill(Color::from_rgba8(canvas_bg.r, canvas_bg.g, canvas_bg.b, 255));
 
     let doc_key = doc.id.as_str_hyphenated();
@@ -228,7 +231,10 @@ fn render_thumbnail_inner(
 ) -> (Vec<u8>, bool) {
     let tw = thumb_w.clamp(32, 400);
     let th = thumb_h.clamp(32, 400);
-    let mut pixmap = Pixmap::new(tw, th).expect("thumb pixmap");
+    let Some(mut pixmap) = Pixmap::new(tw, th) else {
+        log::error!("render_thumbnail_inner: failed to allocate pixmap {tw}x{th}");
+        return (Vec::new(), false);
+    };
     let sx = (tw as f32 - pad_px) / page.width_pt.max(100.0);
     let sy = (th as f32 - pad_px) / page.height_pt.max(100.0);
     let scale = if cover_fit { sx.max(sy) } else { sx.min(sy) };

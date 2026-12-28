@@ -24,7 +24,10 @@ use crate::binary_ink::{decode_page_ink, encode_page_ink};
 use crate::database::LibraryDb;
 use crate::history::OperationJournal;
 
-pub use save_worker::{BackgroundDocSaveJob, enqueue_background_save, flush_background_saves};
+pub use save_worker::{
+    BackgroundDocSaveJob, SaveAck, drain_save_acks, enqueue_background_save,
+    flush_background_saves, flush_background_saves_timeout,
+};
 pub use settings::AppSettings;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -152,6 +155,22 @@ impl MiNoteWorkspace {
         doc: &NoteDocument,
         dirty_page_ids: &HashSet<PageId>,
     ) -> Result<BackgroundDocSaveJob> {
+        self.prepare_background_save_with_meta(
+            doc,
+            dirty_page_ids,
+            0,
+            OperationJournal::current_op_seq(),
+        )
+    }
+
+    /// Snapshots dirty pages + revision metadata + `checkpoint_seq` for acknowledged background persistence.
+    pub fn prepare_background_save_with_meta(
+        &self,
+        doc: &NoteDocument,
+        dirty_page_ids: &HashSet<PageId>,
+        save_seq: u64,
+        checkpoint_seq: u64,
+    ) -> Result<BackgroundDocSaveJob> {
         let target_pdf = self.doc_dir(doc.id).join("assets").join("original.pdf");
         let copy_pdf_from = doc
             .pdf_asset_path
@@ -159,16 +178,21 @@ impl MiNoteWorkspace {
             .filter(|p| p.exists() && *p != &target_pdf && !target_pdf.exists())
             .cloned();
         let has_pdf_asset = target_pdf.exists() || copy_pdf_from.is_some();
-        let dirty_inks = doc
-            .pages
-            .iter()
-            .filter(|p| dirty_page_ids.contains(&p.id))
-            .map(|p| (p.id, p.strokes.clone()))
-            .collect();
+        let mut dirty_inks = Vec::new();
+        let mut dirty_page_revs = std::collections::HashMap::new();
+        for (idx, p) in doc.pages.iter().enumerate() {
+            if dirty_page_ids.contains(&p.id) {
+                dirty_inks.push((p.id, p.strokes.clone()));
+                dirty_page_revs.insert(p.id, doc.revisions.tag_for(idx));
+            }
+        }
         let manifest_bytes = self.build_manifest_bytes(doc, has_pdf_asset)?;
         Ok(BackgroundDocSaveJob {
             root_dir: self.root_dir.clone(),
             doc_id: doc.id,
+            save_seq,
+            checkpoint_seq,
+            dirty_page_revs,
             dirty_inks,
             manifest_bytes,
             copy_pdf_from,
@@ -192,6 +216,7 @@ impl MiNoteWorkspace {
         fs::create_dir_all(&pages_dir)?;
         fs::create_dir_all(&assets_dir)?;
 
+        let checkpoint_seq = OperationJournal::current_op_seq();
         let target_pdf = assets_dir.join("original.pdf");
         let mut has_pdf_asset = target_pdf.exists();
         if let Some(src_pdf) = &doc.pdf_asset_path
@@ -216,8 +241,8 @@ impl MiNoteWorkspace {
         let manifest_bytes = self.build_manifest_bytes(doc, has_pdf_asset)?;
         atomic_write_bytes(&doc_dir.join("manifest.json"), &manifest_bytes)?;
 
-        // Clear journal after clean atomic checkpoint
-        OperationJournal::clear(&self.journal_path(doc.id))?;
+        // Truncate only journal entries covered by this atomic checkpoint.
+        OperationJournal::truncate_up_to(&self.journal_path(doc.id), checkpoint_seq)?;
 
         self.update_document_db_summary(doc)?;
         Ok(())

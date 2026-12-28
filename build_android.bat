@@ -3,9 +3,19 @@ setlocal EnableExtensions
 
 cd /d "%~dp0"
 
+set "PINNED_NDK_VERSION=28.2.13676358"
 if not defined ANDROID_SDK_ROOT set "ANDROID_SDK_ROOT=D:\Android\sdk"
-if not defined ANDROID_HOME set "ANDROID_HOME=D:\Android\sdk"
-if not defined ANDROID_NDK_HOME set "ANDROID_NDK_HOME=D:\Android\ndk-r27c"
+if not defined ANDROID_HOME set "ANDROID_HOME=%ANDROID_SDK_ROOT%"
+if exist "%ANDROID_SDK_ROOT%\ndk\%PINNED_NDK_VERSION%" (
+  set "ANDROID_NDK_HOME=%ANDROID_SDK_ROOT%\ndk\%PINNED_NDK_VERSION%"
+)
+if not defined ANDROID_NDK_HOME set "ANDROID_NDK_HOME=%ANDROID_SDK_ROOT%\ndk\%PINNED_NDK_VERSION%"
+if not exist "%ANDROID_NDK_HOME%" (
+  echo [ERROR] Android NDK %PINNED_NDK_VERSION% not found at "%ANDROID_NDK_HOME%".
+  echo         Install it with: sdkmanager "ndk;%PINNED_NDK_VERSION%"
+  echo         Or set ANDROID_NDK_HOME to your NDK %PINNED_NDK_VERSION% directory.
+  exit /b 1
+)
 if not defined JAVA_HOME set "JAVA_HOME=D:\Android\jdk-21"
 
 echo [1/4] Building Rust Core for Android (arm64-v8a, API 24+)...

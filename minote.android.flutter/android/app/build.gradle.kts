@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.api.GradleException
 
 plugins {
     id("com.android.application")
@@ -10,6 +11,12 @@ plugins {
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 val hasReleaseKeystore = keystorePropertiesFile.exists()
+val allowDebugSigning = project.findProperty("allowDebugSigning")
+    ?.toString()
+    ?.equals("true", ignoreCase = true) == true
+val isReleaseTaskRequested = gradle.startParameter.taskNames.any {
+    it.contains("release", ignoreCase = true)
+}
 if (hasReleaseKeystore) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
@@ -48,10 +55,15 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            signingConfig = when {
+                hasReleaseKeystore -> signingConfigs.getByName("release")
+                allowDebugSigning -> signingConfigs.getByName("debug")
+                isReleaseTaskRequested -> throw GradleException(
+                    "Missing android/key.properties for release signing. " +
+                        "Copy android/key.properties.example to android/key.properties and fill in your keystore credentials, " +
+                        "or pass -PallowDebugSigning=true for CI/dev testing only."
+                )
+                else -> null
             }
             isMinifyEnabled = false
             isShrinkResources = false

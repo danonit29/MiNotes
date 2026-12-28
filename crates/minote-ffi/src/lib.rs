@@ -1,5 +1,3 @@
-#![allow(unsafe_code)]
-
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,6 +34,12 @@ pub(crate) const PALETTE: [ColorRgba; 6] = [
     ColorRgba::rgb(147, 51, 234),
 ];
 
+#[derive(Clone, Debug)]
+pub(crate) struct PendingSaveMeta {
+    pub page_count: usize,
+    pub modified_at: chrono::DateTime<chrono::Utc>,
+}
+
 pub(crate) struct OpenDocSession {
     pub doc: NoteDocument,
     pub history: HistoryManager,
@@ -51,6 +55,7 @@ pub(crate) struct OpenDocSession {
     pub saved_page_count: usize,
     pub saved_modified_at: chrono::DateTime<chrono::Utc>,
     pub saved_reading_pos: Option<(usize, u32, i32)>,
+    pub pending_saves: HashMap<u64, PendingSaveMeta>,
 }
 
 pub(crate) fn initial_page_load_states(
@@ -190,6 +195,7 @@ pub struct MiNoteEngineHandle {
     pub(crate) shape_drag: Option<(usize, PagePoint, PagePoint)>,
     pub(crate) lasso_transform: Option<ActiveLassoTransform>,
     pub(crate) editing_text: Option<(usize, minote_core::ObjectId, [f32; 4])>,
+    pub(crate) next_save_seq: u64,
 }
 
 impl MiNoteEngineHandle {
@@ -272,6 +278,7 @@ impl MiNoteEngineHandle {
             shape_drag: None,
             lasso_transform: None,
             editing_text: None,
+            next_save_seq: 1,
         })
     }
 
@@ -281,7 +288,60 @@ impl MiNoteEngineHandle {
         self.status_seq = self.status_seq.wrapping_add(1);
     }
 
+    pub(crate) fn drain_and_apply_save_acks(&mut self) {
+        let acks = minote_storage::workspace::drain_save_acks();
+        let mut last_err: Option<String> = None;
+        for ack in acks {
+            let Some(s) = self.sessions.get_mut(&ack.doc_id) else {
+                // Session already closed; safely ignore late acknowledgement.
+                continue;
+            };
+            match ack.result {
+                Ok(acked_revs) => {
+                    let meta = s.pending_saves.remove(&ack.save_seq);
+                    s.pending_saves.retain(|&seq, _| seq > ack.save_seq);
+                    for (page_id, acked_rev) in acked_revs {
+                        let current_rev = s
+                            .doc
+                            .pages
+                            .iter()
+                            .enumerate()
+                            .find(|(_, p)| p.id == page_id)
+                            .map(|(idx, _)| s.doc.revisions.tag_for(idx));
+                        if current_rev == Some(acked_rev) {
+                            s.saved_page_tags.insert(page_id, acked_rev);
+                        }
+                    }
+                    if let Some(meta) = meta {
+                        if s.doc.pages.len() == meta.page_count {
+                            s.saved_page_count = meta.page_count;
+                        }
+                        if s.doc.modified_at == meta.modified_at {
+                            s.saved_modified_at = meta.modified_at;
+                        }
+                    }
+                    if let Err(e) = self.workspace.update_document_db_summary(&s.doc) {
+                        log::warn!(
+                            "failed to update db summary after save ack for doc {}: {e}",
+                            ack.doc_id
+                        );
+                    }
+                }
+                Err(err) => {
+                    s.pending_saves.remove(&ack.save_seq);
+                    log::error!("background save failed for doc {}: {err}", ack.doc_id);
+                    last_err = Some(format!("Save failed: {err}"));
+                }
+            }
+        }
+        if let Some(msg) = last_err {
+            self.set_status(msg, true);
+        }
+    }
+
     pub(crate) fn save_all_open_quiet_async(&mut self) {
+        self.drain_and_apply_save_acks();
+        let mut last_err: Option<String> = None;
         for (id, s) in &mut self.sessions {
             if session_has_unsaved_doc(s) {
                 let dirty_page_ids: HashSet<minote_core::PageId> = s
@@ -296,12 +356,30 @@ impl MiNoteEngineHandle {
                             .then_some(p.id)
                     })
                     .collect();
-                if let Ok(job) = self.workspace.prepare_background_save(&s.doc, &dirty_page_ids) {
-                    minote_storage::enqueue_background_save(job);
-                    let _ = self.workspace.update_document_db_summary(&s.doc);
-                    s.saved_page_tags = snapshot_page_tags(&s.doc);
-                    s.saved_page_count = s.doc.pages.len();
-                    s.saved_modified_at = s.doc.modified_at;
+                let save_seq = self.next_save_seq;
+                self.next_save_seq = self.next_save_seq.wrapping_add(1).max(1);
+                let checkpoint_seq = minote_storage::history::OperationJournal::current_op_seq()
+                    .max(s.history.last_op_seq());
+                match self.workspace.prepare_background_save_with_meta(
+                    &s.doc,
+                    &dirty_page_ids,
+                    save_seq,
+                    checkpoint_seq,
+                ) {
+                    Ok(job) => {
+                        s.pending_saves.insert(
+                            save_seq,
+                            PendingSaveMeta {
+                                page_count: s.doc.pages.len(),
+                                modified_at: s.doc.modified_at,
+                            },
+                        );
+                        minote_storage::enqueue_background_save(job);
+                    }
+                    Err(e) => {
+                        log::error!("failed to prepare background save for doc {id}: {e}");
+                        last_err = Some(format!("Save preparation failed: {e}"));
+                    }
                 }
             }
             let pos_key = reading_pos_key(&s.viewport);
@@ -316,6 +394,9 @@ impl MiNoteEngineHandle {
                 );
                 s.saved_reading_pos = Some(pos_key);
             }
+        }
+        if let Some(msg) = last_err {
+            self.set_status(msg, true);
         }
     }
 
@@ -449,6 +530,7 @@ mod tests {
             saved_page_count,
             saved_modified_at,
             saved_reading_pos: None,
+            pending_saves: HashMap::new(),
         }
     }
 

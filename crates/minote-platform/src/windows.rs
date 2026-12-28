@@ -1,5 +1,3 @@
-#![allow(unsafe_code)]
-
 use std::sync::{Arc, Mutex};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -56,6 +54,7 @@ pub struct Win32PenProvider {
 }
 
 impl Win32PenProvider {
+    #[allow(unsafe_code)]
     pub fn attach_hwnd(hwnd_raw: isize, wake_cb: impl Fn() + Send + Sync + 'static) -> Self {
         let (tx, rx) = unbounded();
         let wintab_detected = crate::detect_platform_capabilities().wintab_driver_detected;
@@ -119,6 +118,7 @@ impl PenInputProvider for Win32PenProvider {
     }
 }
 
+#[allow(unsafe_code)]
 fn detect_wintab_dll() -> bool {
     let mut wide: Vec<u16> = "Wintab32.dll".encode_utf16().collect();
     wide.push(0);
@@ -145,6 +145,7 @@ fn loword_u32(w: WPARAM) -> u32 {
     (w & 0xFFFF) as u32
 }
 
+#[allow(unsafe_code)]
 unsafe extern "system" fn pen_subclass_proc(
     hwnd: HWND,
     msg: u32,

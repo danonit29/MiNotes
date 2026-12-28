@@ -84,17 +84,13 @@ impl MiNoteEngineHandle {
         while let Some(job) = self.pdf_pool.try_recv() {
             if let Ok(res) = job.result {
                 let quant = (res.scale * 100.0).round() as u32;
-                let preset = self
-                    .active_doc_id
-                    .and_then(|id| self.sessions.get(&id))
-                    .map_or(0, |s| s.doc.reading_colors.preset as u8);
                 let key = CachedTileKey {
                     doc_key: job.doc_key,
                     page_index: res.page,
                     scale_quantized: quant,
                     tile: res.tile,
-                    reading_preset: preset,
-                    revision_tag: 0,
+                    reading_preset: job.reading_preset,
+                    revision_tag: job.revision_tag,
                 };
                 if let Ok(mut tc) = self.tile_cache.lock() {
                     tc.insert(

@@ -82,6 +82,7 @@ impl MiNoteEngineHandle {
                     saved_page_count,
                     saved_modified_at,
                     saved_reading_pos,
+                    pending_saves: std::collections::HashMap::new(),
                 },
             );
             self.tab_order.push(doc_id);
@@ -98,12 +99,27 @@ impl MiNoteEngineHandle {
         };
         let doc_id = DocId::from_uuid(uuid);
         self.update_cover_thumb(doc_id);
+        let flushed = minote_storage::workspace::flush_background_saves_timeout(
+            std::time::Duration::from_secs(2),
+        );
+        if flushed {
+            self.drain_and_apply_save_acks();
+        }
         if let Some(session) = self.sessions.remove(&doc_id) {
-            minote_storage::flush_background_saves();
-            if session_has_unsaved_doc(&session) {
-                let _ = self
-                    .workspace
-                    .save_document_selective(&session.doc, &session.unhydrated_page_ids);
+            if !flushed {
+                log::error!(
+                    "flush_background_saves_timeout(2s) expired while closing doc {doc_id}; skipping synchronous save to avoid hang"
+                );
+                self.set_status(
+                    "Save worker timed out; pending edits kept in recovery journal",
+                    true,
+                );
+            } else if session_has_unsaved_doc(&session) {
+                let skip = session.skip_ink_page_ids();
+                if let Err(e) = self.workspace.save_document_selective(&session.doc, &skip) {
+                    log::error!("failed to save doc {doc_id} on close: {e}");
+                    self.set_status(format!("Failed to save document on close: {e}"), true);
+                }
             }
             let pos_key = reading_pos_key(&session.viewport);
             if session.saved_reading_pos != Some(pos_key) {

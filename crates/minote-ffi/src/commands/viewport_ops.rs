@@ -16,10 +16,13 @@ impl MiNoteEngineHandle {
         self.active_pen_xform = None;
         let changed = if let Some(id) = self.active_doc_id
             && let Some(s) = self.sessions.get_mut(&id)
-            && if is_redo {
-                s.history.redo(&mut s.doc)
-            } else {
-                s.history.undo(&mut s.doc)
+            && {
+                let jp = self.workspace.journal_path(id);
+                if is_redo {
+                    s.history.redo_with_journal(&mut s.doc, Some(&jp))
+                } else {
+                    s.history.undo_with_journal(&mut s.doc, Some(&jp))
+                }
             }
         {
             s.doc.modified_at = chrono::Utc::now();

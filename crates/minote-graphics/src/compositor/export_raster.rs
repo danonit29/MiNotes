@@ -70,7 +70,10 @@ pub fn render_page_for_export(page: &Page, opts: PageExportOptions<'_>) -> (u32,
 
     let w_px = (logical_w_pt * scale).round().clamp(16.0, max_edge) as u32;
     let h_px = (logical_h_pt * scale).round().clamp(16.0, max_edge) as u32;
-    let mut pixmap = Pixmap::new(w_px, h_px).expect("export pixmap");
+    let Some(mut pixmap) = Pixmap::new(w_px, h_px) else {
+        log::error!("render_page_for_export: failed to allocate pixmap {w_px}x{h_px}");
+        return (0, 0, Vec::new());
+    };
     let xf = PageTransform {
         origin_x: -origin_pt_x * scale,
         origin_y: -origin_pt_y * scale,

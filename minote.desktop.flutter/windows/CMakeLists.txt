@@ -102,13 +102,32 @@ install(CODE "
 install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
 
-# Bundle Rust Core FFI shared library beside MiNote.exe
+# Bundle Rust Core FFI shared library beside MiNotes.exe
 set(MINOTE_FFI_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/../../target/release/minote_ffi.dll")
 set(MINOTE_FFI_DEBUG "${CMAKE_CURRENT_SOURCE_DIR}/../../target/debug/minote_ffi.dll")
+
+# Release/Profile builds strictly require the release Rust core library.
 if(EXISTS "${MINOTE_FFI_RELEASE}")
-  install(FILES "${MINOTE_FFI_RELEASE}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
-elseif(EXISTS "${MINOTE_FFI_DEBUG}")
-  install(FILES "${MINOTE_FFI_DEBUG}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+  install(FILES "${MINOTE_FFI_RELEASE}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    CONFIGURATIONS Profile;Release
+    COMPONENT Runtime)
+else()
+  install(CODE "
+    message(FATAL_ERROR \"Missing required release library: ${MINOTE_FFI_RELEASE}. Build it first with: cargo build --release -p minote-ffi\")
+  " CONFIGURATIONS Profile;Release COMPONENT Runtime)
+endif()
+
+# Debug builds prefer the debug Rust core library, falling back to release.
+if(EXISTS "${MINOTE_FFI_DEBUG}")
+  install(FILES "${MINOTE_FFI_DEBUG}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    CONFIGURATIONS Debug
+    COMPONENT Runtime)
+elseif(EXISTS "${MINOTE_FFI_RELEASE}")
+  install(FILES "${MINOTE_FFI_RELEASE}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    CONFIGURATIONS Debug
+    COMPONENT Runtime)
+else()
+  message(WARNING "Neither debug nor release minote_ffi.dll found under target/. Build with: cargo build -p minote-ffi")
 endif()
 
 # Install the AOT library on non-Debug builds only.

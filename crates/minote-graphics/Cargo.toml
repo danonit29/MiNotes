@@ -18,3 +18,4 @@ skrifa = { workspace = true }
 parley = { workspace = true }
 usvg = { workspace = true }
 resvg = { workspace = true }
+log = { workspace = true }
