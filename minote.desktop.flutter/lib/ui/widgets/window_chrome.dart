@@ -701,7 +701,10 @@ class _BrowserTabTileState extends State<_BrowserTabTile> {
           child: AnimatedContainer(
             duration: miMotionDuration(context, 150),
           curve: Curves.easeOutCubic,
-          constraints: const BoxConstraints(minWidth: 175, maxWidth: 245),
+          constraints: BoxConstraints(
+            minWidth: _editing ? 140 : 0,
+            maxWidth: 245,
+          ),
           height: 36,
           margin: const EdgeInsets.only(top: 6),
           padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -774,7 +777,7 @@ class _BrowserTabTileState extends State<_BrowserTabTile> {
                       _showTabMenu(context, pos);
                     },
                     child: Padding(
-                      padding: const EdgeInsets.only(right: 4),
+                      padding: const EdgeInsets.only(right: 6),
                       child: Icon(
                         Icons.keyboard_arrow_down_rounded,
                         size: 17,
