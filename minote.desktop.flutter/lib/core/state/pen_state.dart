@@ -248,6 +248,8 @@ extension MiNotePenHandlers on MiNoteController {
         );
         _armHoldSnapTimer();
         _scheduleOverlayEmit();
+      } else if (hoverIsEraser || hoverIsLaser) {
+        _scheduleOverlayEmit();
       }
     } else if (kindCode == 1) {
       if (_activePointerId != event.pointer || event.buttons == 0) {
@@ -274,6 +276,8 @@ extension MiNotePenHandlers on MiNoteController {
             return;
           }
         }
+        _scheduleOverlayEmit();
+      } else if (hoverIsEraser || hoverIsLaser) {
         _scheduleOverlayEmit();
       }
     } else if (kindCode == 2) {
