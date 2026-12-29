@@ -6,16 +6,18 @@ use minote_engine::{LassoState, Page, PageBackground};
 use crate::draw::{draw_page_objects, draw_page_tapes, draw_strokes_layered};
 use crate::paper::{draw_infinite_paper_pattern, draw_paper_pattern};
 
-pub(super) fn unpremultiply_rgba_in_place(rgba: &mut [u8]) {
+/// Converts premultiplied RGBA8 pixels to straight RGBA8 in place using fixed-point integer math.
+pub fn unpremultiply_rgba_in_place(rgba: &mut [u8]) {
     for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3];
         if a == 0 || a == 255 {
             continue;
         }
-        let inv = 255.0 / f32::from(a);
-        px[0] = (f32::from(px[0]) * inv).round().clamp(0.0, 255.0) as u8;
-        px[1] = (f32::from(px[1]) * inv).round().clamp(0.0, 255.0) as u8;
-        px[2] = (f32::from(px[2]) * inv).round().clamp(0.0, 255.0) as u8;
+        let a_u32 = u32::from(a);
+        let half = a_u32 >> 1;
+        px[0] = ((u32::from(px[0]) * 255 + half) / a_u32).min(255) as u8;
+        px[1] = ((u32::from(px[1]) * 255 + half) / a_u32).min(255) as u8;
+        px[2] = ((u32::from(px[2]) * 255 + half) / a_u32).min(255) as u8;
     }
 }
 
@@ -158,4 +160,27 @@ pub fn render_page_for_export(page: &Page, opts: PageExportOptions<'_>) -> (u32,
     let mut rgba = pixmap.take();
     unpremultiply_rgba_in_place(&mut rgba);
     (w_px, h_px, rgba)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unpremultiply_rgba_in_place;
+
+    #[test]
+    fn unpremultiply_handles_zero_full_and_half_alpha() {
+        let mut buf = vec![
+            10, 20, 30, 0, // a == 0: unchanged
+            10, 128, 255, 255, // a == 255: unchanged
+            64, 128, 200, 128, // a == 128: 64->128, 128->255, 200->clamped 255
+        ];
+        unpremultiply_rgba_in_place(&mut buf);
+        assert_eq!(
+            buf,
+            vec![
+                10, 20, 30, 0, //
+                10, 128, 255, 255, //
+                128, 255, 255, 128, //
+            ]
+        );
+    }
 }

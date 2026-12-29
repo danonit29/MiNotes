@@ -362,9 +362,17 @@ class MiNoteController extends ChangeNotifier {
       }
       notifyListeners();
     } catch (e) {
-      libraryStatus = 'error';
-      libraryError = e.toString();
-      libraryNotifier.emit();
+      statusMessage = 'Command failed: $e';
+      statusIsError = true;
+      if (activeDocId != null) {
+        toastNotifier.emit();
+        hudNotifier.emit();
+      } else {
+        libraryStatus = 'error';
+        libraryError = e.toString();
+        toastNotifier.emit();
+        libraryNotifier.emit();
+      }
       notifyListeners();
     }
   }

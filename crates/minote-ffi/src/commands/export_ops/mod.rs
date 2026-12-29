@@ -35,9 +35,23 @@ pub(super) fn sanitize_export_stem(title: &str) -> String {
     let trimmed = cleaned.trim().trim_end_matches('.');
     if trimmed.is_empty() {
         "document".to_string()
+    } else if is_windows_reserved_name(trimmed) {
+        format!("{trimmed}_file")
     } else {
         trimmed.to_string()
     }
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let upper = stem.to_ascii_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    if let Some(num) = upper.strip_prefix("COM").or_else(|| upper.strip_prefix("LPT")) {
+        return num.len() == 1 && matches!(num.as_bytes()[0], b'1'..=b'9');
+    }
+    false
 }
 
 impl MiNoteEngineHandle {
@@ -228,6 +242,10 @@ mod tests {
         assert_eq!(sanitize_export_stem("My Notes.minote.minote"), "My Notes");
         assert_eq!(sanitize_export_stem("   ...  "), "document");
         assert_eq!(sanitize_export_stem("a/b\\c*d\"e<f>g|h."), "a_b_c_d_e_f_g_h");
+        assert_eq!(sanitize_export_stem("CON.pdf"), "CON_file");
+        assert_eq!(sanitize_export_stem("nul"), "nul_file");
+        assert_eq!(sanitize_export_stem("com1.minote"), "com1_file");
+        assert_eq!(sanitize_export_stem("LPT9.png"), "LPT9_file");
     }
 
     #[test]

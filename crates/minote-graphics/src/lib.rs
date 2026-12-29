@@ -11,6 +11,7 @@ pub use compositor::{
     render_cover_thumbnail_with_assets, render_page_for_export, render_thumbnail,
     render_thumbnail_with_assets, render_viewport_cover_thumbnail,
     render_viewport_cover_thumbnail_with_assets, try_render_cover_thumbnail_with_assets,
+    unpremultiply_rgba_in_place,
 };
 pub use draw::{probe_image_natural_size, rasterize_image_object_straight_rgba};
 pub use text_draw::rasterize_text_object_straight_rgba;

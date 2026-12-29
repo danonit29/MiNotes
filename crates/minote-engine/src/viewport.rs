@@ -12,6 +12,7 @@ const PDF_BACKDROP_BUCKETS: &[f32] = &[0.35, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5
 /// Snaps the PDF backdrop scale to discrete quality tiers so continuous zoom reuses cached pages.
 #[must_use]
 pub fn pdf_backdrop_scale(width_pt: f32, height_pt: f32, target_scale: f32) -> f32 {
+    let target_scale = if target_scale.is_finite() { target_scale } else { 1.0 };
     let max_backdrop = (BASE_BACKDROP_SIDE / width_pt.max(height_pt).max(1.0)).max(0.3);
     let desired = target_scale.min(max_backdrop).max(0.3);
     let snapped = PDF_BACKDROP_BUCKETS
@@ -94,8 +95,8 @@ impl Default for ViewportEngine {
 impl ViewportEngine {
     pub fn set_viewport_size(&mut self, pages: &[Page], w: f32, h: f32) {
         let old_anchor = self.reading_anchor_fraction(pages);
-        self.viewport_w = w.max(64.0);
-        self.viewport_h = h.max(64.0);
+        self.viewport_w = if w.is_finite() { w.max(64.0) } else { 64.0 };
+        self.viewport_h = if h.is_finite() { h.max(64.0) } else { 64.0 };
         self.recompute_fit_zoom(pages);
         if let Some((p, frac)) = old_anchor {
             self.jump_to_page_fraction(pages, p, frac);
@@ -150,12 +151,14 @@ impl ViewportEngine {
                 } else {
                     pw
                 };
-                self.zoom = (avail_w / (target_w * PT_TO_PX_AT_100)).clamp(0.2, 6.0);
+                let raw = avail_w / (target_w * PT_TO_PX_AT_100);
+                self.zoom = if raw.is_finite() { raw.clamp(0.2, 6.0) } else { 1.0 };
             }
             ZoomFit::FitPage => {
                 let zx = avail_w / (pw * PT_TO_PX_AT_100);
                 let zy = avail_h / (ph * PT_TO_PX_AT_100);
-                self.zoom = zx.min(zy).clamp(0.2, 6.0);
+                let raw = zx.min(zy);
+                self.zoom = if raw.is_finite() { raw.clamp(0.2, 6.0) } else { 1.0 };
             }
         }
     }
@@ -184,10 +187,19 @@ impl ViewportEngine {
         } else {
             (0.2, 8.0)
         };
-        let new_zoom = new_zoom.clamp(min_z, max_z);
+        let fallback_zoom = if self.zoom.is_finite() {
+            self.zoom.clamp(min_z, max_z)
+        } else {
+            1.0
+        };
+        let new_zoom = if new_zoom.is_finite() {
+            new_zoom.clamp(min_z, max_z)
+        } else {
+            fallback_zoom
+        };
 
         if self.layout == PageLayoutMode::Infinite {
-            let old_scale = self.zoom * PT_TO_PX_AT_100;
+            let old_scale = fallback_zoom * PT_TO_PX_AT_100;
             let new_scale = new_zoom * PT_TO_PX_AT_100;
             let doc_x = self.scroll_x + anchor.x;
             let doc_y = self.scroll_y + anchor.y;
@@ -195,8 +207,14 @@ impl ViewportEngine {
 
             self.fit = ZoomFit::Custom;
             self.zoom = new_zoom;
-            self.scroll_x = doc_x * ratio - anchor.x;
-            self.scroll_y = doc_y * ratio - anchor.y;
+            let next_sx = doc_x * ratio - anchor.x;
+            let next_sy = doc_y * ratio - anchor.y;
+            if next_sx.is_finite() {
+                self.scroll_x = next_sx;
+            }
+            if next_sy.is_finite() {
+                self.scroll_y = next_sy;
+            }
             let _ = self.layout_pages(pages);
             return;
         }
@@ -211,8 +229,14 @@ impl ViewportEngine {
             && let Some(placed) = updated.into_iter().find(|p| p.page_index == page_idx)
         {
             let new_screen = placed.xform.page_to_screen(page_pt);
-            self.scroll_x += new_screen.x - anchor.x;
-            self.scroll_y += new_screen.y - anchor.y;
+            let dx = new_screen.x - anchor.x;
+            let dy = new_screen.y - anchor.y;
+            if dx.is_finite() {
+                self.scroll_x += dx;
+            }
+            if dy.is_finite() {
+                self.scroll_y += dy;
+            }
         }
         let _ = self.layout_pages(pages);
         self.clamp_scroll();
@@ -220,9 +244,13 @@ impl ViewportEngine {
     }
 
     pub fn scroll_by(&mut self, pages: &[Page], dx: f32, dy: f32) {
+        let dx = if dx.is_finite() { dx } else { 0.0 };
+        let dy = if dy.is_finite() { dy } else { 0.0 };
         if self.layout == PageLayoutMode::Infinite {
-            self.scroll_x += dx;
-            self.scroll_y += dy;
+            let next_sx = self.scroll_x + dx;
+            let next_sy = self.scroll_y + dy;
+            self.scroll_x = if next_sx.is_finite() { next_sx } else { 0.0 };
+            self.scroll_y = if next_sy.is_finite() { next_sy } else { 0.0 };
             return;
         }
         let _ = self.layout_pages(pages);
@@ -236,10 +264,26 @@ impl ViewportEngine {
         if self.layout == PageLayoutMode::Infinite {
             return;
         }
-        let max_x = (self.total_width - self.viewport_w).max(0.0);
-        let max_y = (self.total_height - self.viewport_h).max(0.0);
-        self.scroll_x = self.scroll_x.clamp(0.0, max_x);
-        self.scroll_y = self.scroll_y.clamp(0.0, max_y);
+        let max_x = if self.total_width.is_finite() && self.viewport_w.is_finite() {
+            (self.total_width - self.viewport_w).max(0.0)
+        } else {
+            0.0
+        };
+        let max_y = if self.total_height.is_finite() && self.viewport_h.is_finite() {
+            (self.total_height - self.viewport_h).max(0.0)
+        } else {
+            0.0
+        };
+        self.scroll_x = if self.scroll_x.is_finite() {
+            self.scroll_x.clamp(0.0, max_x)
+        } else {
+            0.0
+        };
+        self.scroll_y = if self.scroll_y.is_finite() {
+            self.scroll_y.clamp(0.0, max_y)
+        } else {
+            0.0
+        };
     }
 
     fn find_zoom_anchor_page(&mut self, pages: &[Page], anchor: ScreenPoint) -> Option<(usize, PagePoint)> {
@@ -293,14 +337,21 @@ impl ViewportEngine {
         let avail_h = (self.viewport_h - pad).max(120.0);
         let zx = avail_w / (bw * PT_TO_PX_AT_100);
         let zy = avail_h / (bh * PT_TO_PX_AT_100);
-        let new_zoom = zx.min(zy).clamp(0.05, 4.0);
+        let raw_zoom = zx.min(zy);
+        let new_zoom = if raw_zoom.is_finite() {
+            raw_zoom.clamp(0.05, 4.0)
+        } else {
+            1.0
+        };
         let scale = new_zoom * PT_TO_PX_AT_100;
         let cx = (bounds[0] + bounds[2]) * 0.5;
         let cy = (bounds[1] + bounds[3]) * 0.5;
         self.fit = ZoomFit::Custom;
         self.zoom = new_zoom;
-        self.scroll_x = cx * scale - self.viewport_w * 0.5;
-        self.scroll_y = cy * scale - self.viewport_h * 0.5;
+        let next_sx = cx * scale - self.viewport_w * 0.5;
+        let next_sy = cy * scale - self.viewport_h * 0.5;
+        self.scroll_x = if next_sx.is_finite() { next_sx } else { 0.0 };
+        self.scroll_y = if next_sy.is_finite() { next_sy } else { 0.0 };
     }
 
     pub fn go_to_page(&mut self, pages: &[Page], target: usize, record_history: bool) {
@@ -345,7 +396,9 @@ impl ViewportEngine {
             let (_, h) = p.xform.displayed_size_px();
             let top_in_doc = p.xform.origin_y + self.scroll_y;
             let margin = if self.show_gaps { 24.0 } else { 0.0 };
-            self.scroll_y = (top_in_doc + h * frac.clamp(0.0, 0.95) - margin).max(0.0);
+            let frac = if frac.is_finite() { frac.clamp(0.0, 0.95) } else { 0.0 };
+            let next_y = (top_in_doc + h * frac - margin).max(0.0);
+            self.scroll_y = if next_y.is_finite() { next_y } else { 0.0 };
         }
     }
 
@@ -876,5 +929,35 @@ mod tests {
         assert_eq!(s2, 1.25);
         let capped = pdf_backdrop_scale(595.0, 842.0, 5.0);
         assert!((capped - (BASE_BACKDROP_SIDE / 842.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn nan_and_inf_inputs_do_not_corrupt_zoom_or_scroll() {
+        let pages = sample_pages(3);
+        let mut vp = ViewportEngine {
+            viewport_w: 1000.0,
+            viewport_h: 700.0,
+            zoom: 1.5,
+            fit: ZoomFit::Custom,
+            layout: PageLayoutMode::ContinuousVertical,
+            ..ViewportEngine::default()
+        };
+        let _ = vp.layout_pages(&pages);
+
+        vp.zoom_at_screen_point(&pages, f32::NAN, ScreenPoint { x: 400.0, y: 300.0 });
+        assert!(vp.zoom.is_finite() && (vp.zoom - 1.5).abs() < 1e-4);
+
+        vp.zoom_at_screen_point(&pages, f32::INFINITY, ScreenPoint { x: f32::NAN, y: 300.0 });
+        assert!(vp.zoom.is_finite());
+        assert!(vp.scroll_x.is_finite() && vp.scroll_y.is_finite());
+
+        vp.scroll_by(&pages, f32::NAN, f32::NEG_INFINITY);
+        assert!(vp.scroll_x.is_finite() && vp.scroll_y.is_finite());
+
+        vp.scroll_x = f32::NAN;
+        vp.scroll_y = f32::INFINITY;
+        vp.clamp_scroll();
+        assert_eq!(vp.scroll_x, 0.0);
+        assert_eq!(vp.scroll_y, 0.0);
     }
 }

@@ -23,12 +23,15 @@ impl MiNoteEngineHandle {
             let focus_page = saved_pos.as_ref().map_or(0, |p| p.page_index);
             let initial_pages: Vec<usize> =
                 (focus_page.saturating_sub(2)..=focus_page.saturating_add(2)).collect();
-            let Ok((doc, unhydrated_page_ids)) =
-                self.workspace.load_document_lazy(doc_id, &initial_pages)
-            else {
-                self.status_message = "Failed to load document".into();
-                return;
-            };
+            let (doc, unhydrated_page_ids) =
+                match self.workspace.load_document_lazy(doc_id, &initial_pages) {
+                    Ok(loaded) => loaded,
+                    Err(e) => {
+                        log::error!("failed to load document {doc_id}: {e}");
+                        self.set_status(format!("Failed to load document: {e}"), true);
+                        return;
+                    }
+                };
             let mut viewport = ViewportEngine::default();
             if doc.kind == DocumentKind::Whiteboard {
                 viewport.layout = PageLayoutMode::Infinite;
@@ -122,15 +125,18 @@ impl MiNoteEngineHandle {
                 }
             }
             let pos_key = reading_pos_key(&session.viewport);
-            if session.saved_reading_pos != Some(pos_key) {
-                let _ = self.workspace.db.save_reading_position(
+            if session.saved_reading_pos != Some(pos_key)
+                && let Err(e) = self.workspace.db.save_reading_position(
                     doc_id,
                     ReadingPosition {
                         page_index: session.viewport.current_page,
                         zoom: session.viewport.zoom,
                         scroll_y: session.viewport.scroll_y,
                     },
-                );
+                )
+            {
+                log::error!("failed to save reading position for {doc_id}: {e}");
+                self.set_status(format!("Failed to save reading position: {e}"), true);
             }
             if let Some(h) = session.pdf_handle {
                 self.pdf_backend.close(h);
@@ -181,8 +187,12 @@ impl MiNoteEngineHandle {
                     folder_id,
                 );
                 let id = doc.id.as_str_hyphenated();
-                if self.workspace.save_document(&doc).is_ok() {
-                    self.open_doc_by_str(&id);
+                match self.workspace.save_document(&doc) {
+                    Ok(()) => self.open_doc_by_str(&id),
+                    Err(e) => {
+                        log::error!("failed to create notebook: {e}");
+                        self.set_status(format!("Failed to create notebook: {e}"), true);
+                    }
                 }
             }
             "quick_note" => {
@@ -195,22 +205,34 @@ impl MiNoteEngineHandle {
                     folder_id,
                 );
                 let id = doc.id.as_str_hyphenated();
-                if self.workspace.save_document(&doc).is_ok() {
-                    self.open_doc_by_str(&id);
+                match self.workspace.save_document(&doc) {
+                    Ok(()) => self.open_doc_by_str(&id),
+                    Err(e) => {
+                        log::error!("failed to create quick note: {e}");
+                        self.set_status(format!("Failed to create quick note: {e}"), true);
+                    }
                 }
             }
             "whiteboard" => {
                 let doc = NoteDocument::new_whiteboard("Infinite Whiteboard".into(), folder_id);
                 let id = doc.id.as_str_hyphenated();
-                if self.workspace.save_document(&doc).is_ok() {
-                    self.open_doc_by_str(&id);
+                match self.workspace.save_document(&doc) {
+                    Ok(()) => self.open_doc_by_str(&id),
+                    Err(e) => {
+                        log::error!("failed to create whiteboard: {e}");
+                        self.set_status(format!("Failed to create whiteboard: {e}"), true);
+                    }
                 }
             }
             "text" => {
                 let doc = NoteDocument::new_text_document("New Text Note".into(), folder_id);
                 let id = doc.id.as_str_hyphenated();
-                if self.workspace.save_document(&doc).is_ok() {
-                    self.open_doc_by_str(&id);
+                match self.workspace.save_document(&doc) {
+                    Ok(()) => self.open_doc_by_str(&id),
+                    Err(e) => {
+                        log::error!("failed to create text note: {e}");
+                        self.set_status(format!("Failed to create text note: {e}"), true);
+                    }
                 }
             }
             "image" => {
@@ -223,8 +245,12 @@ impl MiNoteEngineHandle {
                     folder_id,
                 );
                 let id = doc.id.as_str_hyphenated();
-                if self.workspace.save_document(&doc).is_ok() {
-                    self.open_doc_by_str(&id);
+                match self.workspace.save_document(&doc) {
+                    Ok(()) => self.open_doc_by_str(&id),
+                    Err(e) => {
+                        log::error!("failed to create image annotation: {e}");
+                        self.set_status(format!("Failed to create image annotation: {e}"), true);
+                    }
                 }
             }
             _ => {}
@@ -259,14 +285,25 @@ impl MiNoteEngineHandle {
     pub(super) fn import_pdf_path(&mut self, src: &std::path::Path, folder_id: Option<FolderId>) {
         let doc_id = DocId::new();
         let dst = self.workspace.doc_dir(doc_id).join("assets").join("original.pdf");
-        if let Some(p) = dst.parent() {
-            let _ = std::fs::create_dir_all(p);
-        }
-        if std::fs::copy(src, &dst).is_err() {
+        if let Some(p) = dst.parent()
+            && let Err(e) = std::fs::create_dir_all(p)
+        {
+            log::error!("failed to create PDF asset directory {}: {e}", p.display());
+            self.set_status(format!("Failed to prepare PDF folder: {e}"), true);
             return;
         }
-        let Ok(handle) = self.pdf_backend.open(PdfSource::Path(dst.clone())) else {
+        if let Err(e) = std::fs::copy(src, &dst) {
+            log::error!("failed to copy PDF from {} to {}: {e}", src.display(), dst.display());
+            self.set_status(format!("Failed to import PDF: {e}"), true);
             return;
+        }
+        let handle = match self.pdf_backend.open(PdfSource::Path(dst.clone())) {
+            Ok(h) => h,
+            Err(e) => {
+                log::error!("failed to open imported PDF {}: {e}", dst.display());
+                self.set_status(format!("Failed to open PDF: {e}"), true);
+                return;
+            }
         };
         let count = self.pdf_backend.page_count(handle).unwrap_or(1);
         let mut pages = Vec::with_capacity(count as usize);
@@ -298,8 +335,12 @@ impl MiNoteEngineHandle {
             modified_at: now,
             revisions: Default::default(),
         };
-        if self.workspace.save_document(&doc).is_ok() {
-            self.open_doc_by_str(&doc_id.as_str_hyphenated());
+        match self.workspace.save_document(&doc) {
+            Ok(()) => self.open_doc_by_str(&doc_id.as_str_hyphenated()),
+            Err(e) => {
+                log::error!("failed to save imported PDF {doc_id}: {e}");
+                self.set_status(format!("Failed to save imported PDF: {e}"), true);
+            }
         }
     }
 
@@ -312,12 +353,20 @@ impl MiNoteEngineHandle {
                 continue;
             };
             let doc_id = DocId::from_uuid(u);
-            let _ = self.workspace.db.set_folder(doc_id, target_folder);
+            if let Err(e) = self.workspace.db.set_folder(doc_id, target_folder) {
+                log::error!("failed to move document {doc_id}: {e}");
+                self.set_status(format!("Failed to move document: {e}"), true);
+                continue;
+            }
             if let Some(s) = self.sessions.get_mut(&doc_id) {
                 s.doc.folder_id = target_folder;
-                let _ = self
+                if let Err(e) = self
                     .workspace
-                    .save_document_selective(&s.doc, &s.unhydrated_page_ids);
+                    .save_document_selective(&s.doc, &s.unhydrated_page_ids)
+                {
+                    log::error!("failed to save moved document {doc_id}: {e}");
+                    self.set_status(format!("Failed to save moved document: {e}"), true);
+                }
             }
         }
     }
@@ -331,10 +380,15 @@ impl MiNoteEngineHandle {
             self.hydrate_all_pages(src_id);
             let mut doc = if let Some(s) = self.sessions.get(&src_id) {
                 s.doc.clone()
-            } else if let Ok(loaded) = self.workspace.load_document(src_id) {
-                loaded
             } else {
-                continue;
+                match self.workspace.load_document(src_id) {
+                    Ok(loaded) => loaded,
+                    Err(e) => {
+                        log::error!("failed to load document {src_id} for duplicate: {e}");
+                        self.set_status(format!("Failed to duplicate document: {e}"), true);
+                        continue;
+                    }
+                }
             };
 
             let new_id = DocId::new();
@@ -345,15 +399,24 @@ impl MiNoteEngineHandle {
             doc.modified_at = now;
             let src_assets = self.workspace.doc_dir(src_id).join("assets");
             let dst_assets = self.workspace.doc_dir(new_id).join("assets");
-            if src_assets.is_dir()
-                && std::fs::create_dir_all(&dst_assets).is_ok()
-                && let Ok(entries) = std::fs::read_dir(&src_assets)
-            {
-                for entry in entries.flatten() {
-                    let src_file = entry.path();
-                    if src_file.is_file() {
-                        let dst_file = dst_assets.join(entry.file_name());
-                        let _ = std::fs::copy(&src_file, &dst_file);
+            if src_assets.is_dir() {
+                if let Err(e) = std::fs::create_dir_all(&dst_assets) {
+                    log::error!("failed to create assets dir for duplicate {new_id}: {e}");
+                    self.set_status(format!("Failed to copy document assets: {e}"), true);
+                } else if let Ok(entries) = std::fs::read_dir(&src_assets) {
+                    for entry in entries.flatten() {
+                        let src_file = entry.path();
+                        if src_file.is_file() {
+                            let dst_file = dst_assets.join(entry.file_name());
+                            if let Err(e) = std::fs::copy(&src_file, &dst_file) {
+                                log::error!(
+                                    "failed to copy asset {} to {}: {e}",
+                                    src_file.display(),
+                                    dst_file.display()
+                                );
+                                self.set_status(format!("Failed to copy asset: {e}"), true);
+                            }
+                        }
                     }
                 }
             }
@@ -362,21 +425,32 @@ impl MiNoteEngineHandle {
                 if candidate.is_file() {
                     doc.pdf_asset_path = Some(candidate);
                 } else if let Some(src_pdf) = &doc.pdf_asset_path {
-                    let _ = std::fs::create_dir_all(&dst_assets);
-                    if std::fs::copy(src_pdf, &candidate).is_ok() {
+                    if let Err(e) = std::fs::create_dir_all(&dst_assets) {
+                        log::error!("failed to create PDF assets dir for {new_id}: {e}");
+                        self.set_status(format!("Failed to copy PDF asset: {e}"), true);
+                    } else if let Err(e) = std::fs::copy(src_pdf, &candidate) {
+                        log::error!("failed to copy PDF asset to {}: {e}", candidate.display());
+                        self.set_status(format!("Failed to copy PDF asset: {e}"), true);
+                    } else {
                         doc.pdf_asset_path = Some(candidate);
                     }
                 }
             }
-            if self.workspace.save_document(&doc).is_ok() {
-                crate::bridge::cover_thumb::write_cover_thumbnail(
-                    &self.workspace,
-                    &doc,
-                    &self.tile_cache,
-                    &mut self.pdf_backend,
-                    None,
-                    None,
-                );
+            match self.workspace.save_document(&doc) {
+                Ok(()) => {
+                    crate::bridge::cover_thumb::write_cover_thumbnail(
+                        &self.workspace,
+                        &doc,
+                        &self.tile_cache,
+                        &mut self.pdf_backend,
+                        None,
+                        None,
+                    );
+                }
+                Err(e) => {
+                    log::error!("failed to save duplicated document {new_id}: {e}");
+                    self.set_status(format!("Failed to duplicate document: {e}"), true);
+                }
             }
         }
     }

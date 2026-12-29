@@ -1638,6 +1638,7 @@ name = "minote-graphics"
 version = "0.1.0"
 dependencies = [
  "image",
+ "log",
  "minote-core",
  "minote-engine",
  "minote-pdf",

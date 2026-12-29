@@ -17,6 +17,7 @@ use super::overlay_draw::draw_object_highlight;
 
 const MAX_CACHED_ASSETS: usize = 64;
 const MAX_RASTER_DIM_PX: u32 = 2048;
+const MAX_ASSET_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone)]
 enum CachedAsset {
@@ -50,6 +51,9 @@ impl AssetRenderCache {
     fn load_or_get(&mut self, path: &Path) -> Option<CachedAsset> {
         let meta = fs::metadata(path).ok()?;
         let len = meta.len();
+        if len > MAX_ASSET_FILE_BYTES {
+            return None;
+        }
         let modified_nanos = meta
             .modified()
             .ok()
@@ -111,7 +115,7 @@ fn decode_asset_bytes(
 
     if matches!(ext.as_str(), "svg" | "svgz") {
         let opt = usvg::Options {
-            resources_dir: path.parent().map(Path::to_path_buf),
+            resources_dir: None,
             ..usvg::Options::default()
         };
         let resolvers = usvg::Resolvers {

@@ -26,12 +26,20 @@ impl LibraryDb {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
-             PRAGMA foreign_keys = ON;",
+             PRAGMA foreign_keys = ON;
+             PRAGMA wal_autocheckpoint = 500;",
         )
         .map_err(|e| MiNoteError::Storage(e.to_string()))?;
         let db = Self { conn };
         db.migrate()?;
         Ok(db)
+    }
+
+    pub fn checkpoint_wal(&self) -> Result<()> {
+        self.conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+        Ok(())
     }
 
     fn migrate(&self) -> Result<()> {
@@ -185,12 +193,15 @@ impl LibraryDb {
 
     pub fn delete_folder(&self, folder_id: FolderId) -> Result<()> {
         let id = folder_id.as_str_hyphenated();
-        self.conn
-            .execute("UPDATE documents SET folder_id = NULL WHERE folder_id = ?1", params![id])
+        let tx = self
+            .conn
+            .unchecked_transaction()
             .map_err(|e| MiNoteError::Storage(e.to_string()))?;
-        self.conn
-            .execute("DELETE FROM folders WHERE id = ?1", params![id])
+        tx.execute("UPDATE documents SET folder_id = NULL WHERE folder_id = ?1", params![id])
             .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+        tx.execute("DELETE FROM folders WHERE id = ?1", params![id])
+            .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+        tx.commit().map_err(|e| MiNoteError::Storage(e.to_string()))?;
         Ok(())
     }
 
@@ -246,9 +257,12 @@ impl LibraryDb {
     pub fn upsert_document(&self, summary: &DocumentSummary, searchable_text: &str) -> Result<()> {
         let kind_str = kind_to_str(summary.kind);
         let doc_id_str = summary.id.as_str_hyphenated();
-        self.conn
-            .execute(
-                "INSERT INTO documents (id, title, kind, folder_id, cover_r, cover_g, cover_b, page_count, created_at, updated_at)
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+        tx.execute(
+            "INSERT INTO documents (id, title, kind, folder_id, cover_r, cover_g, cover_b, page_count, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT(id) DO UPDATE SET
                     title = excluded.title,
@@ -259,30 +273,29 @@ impl LibraryDb {
                     cover_b = excluded.cover_b,
                     page_count = excluded.page_count,
                     updated_at = excluded.updated_at",
-                params![
-                    doc_id_str,
-                    summary.title,
-                    kind_str,
-                    summary.folder_id.map(|f| f.as_str_hyphenated()),
-                    i64::from(summary.cover_color.r),
-                    i64::from(summary.cover_color.g),
-                    i64::from(summary.cover_color.b),
-                    summary.page_count as i64,
-                    summary.updated_at.to_rfc3339(),
-                    summary.updated_at.to_rfc3339(),
-                ],
-            )
-            .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+            params![
+                doc_id_str,
+                summary.title,
+                kind_str,
+                summary.folder_id.map(|f| f.as_str_hyphenated()),
+                i64::from(summary.cover_color.r),
+                i64::from(summary.cover_color.g),
+                i64::from(summary.cover_color.b),
+                summary.page_count as i64,
+                summary.updated_at.to_rfc3339(),
+                summary.updated_at.to_rfc3339(),
+            ],
+        )
+        .map_err(|e| MiNoteError::Storage(e.to_string()))?;
 
-        self.conn
-            .execute("DELETE FROM search_index WHERE doc_id = ?1", params![doc_id_str])
+        tx.execute("DELETE FROM search_index WHERE doc_id = ?1", params![doc_id_str])
             .map_err(|e| MiNoteError::Storage(e.to_string()))?;
-        self.conn
-            .execute(
-                "INSERT INTO search_index (doc_id, title, content) VALUES (?1, ?2, ?3)",
-                params![doc_id_str, summary.title, searchable_text],
-            )
-            .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+        tx.execute(
+            "INSERT INTO search_index (doc_id, title, content) VALUES (?1, ?2, ?3)",
+            params![doc_id_str, summary.title, searchable_text],
+        )
+        .map_err(|e| MiNoteError::Storage(e.to_string()))?;
+        tx.commit().map_err(|e| MiNoteError::Storage(e.to_string()))?;
         Ok(())
     }
 
@@ -291,10 +304,17 @@ impl LibraryDb {
         let matched_ids: Option<Vec<String>> = if q_trim.is_empty() {
             None
         } else {
-            let pattern = format!("%{}%", q_trim.to_lowercase());
+            let escaped = q_trim
+                .to_lowercase()
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            let pattern = format!("%{escaped}%");
             let mut stmt = self
                 .conn
-                .prepare("SELECT doc_id FROM search_index WHERE lower(title) LIKE ?1 OR lower(content) LIKE ?1")
+                .prepare(
+                    "SELECT doc_id FROM search_index WHERE lower(title) LIKE ?1 ESCAPE '\\' OR lower(content) LIKE ?1 ESCAPE '\\'",
+                )
                 .map_err(|e| MiNoteError::Storage(e.to_string()))?;
             let ids = stmt
                 .query_map(params![pattern], |r| r.get::<_, String>(0))
@@ -347,7 +367,11 @@ impl LibraryDb {
                     title,
                     kind: str_to_kind(&kind_str),
                     folder_id,
-                    cover_color: ColorRgba::rgb(r as u8, g as u8, b as u8),
+                    cover_color: ColorRgba::rgb(
+                        r.clamp(0, 255) as u8,
+                        g.clamp(0, 255) as u8,
+                        b.clamp(0, 255) as u8,
+                    ),
                     page_count: page_count.max(1) as usize,
                     is_favorite,
                     is_trashed,
@@ -407,6 +431,10 @@ impl LibraryDb {
 
     pub fn delete_permanently(&self, doc_id: DocId) -> Result<()> {
         let id = doc_id.as_str_hyphenated();
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| MiNoteError::Storage(e.to_string()))?;
         for sql in [
             "DELETE FROM favorites WHERE doc_id = ?1",
             "DELETE FROM trash WHERE doc_id = ?1",
@@ -417,10 +445,10 @@ impl LibraryDb {
             "DELETE FROM search_index WHERE doc_id = ?1",
             "DELETE FROM documents WHERE id = ?1",
         ] {
-            self.conn
-                .execute(sql, params![id])
+            tx.execute(sql, params![id])
                 .map_err(|e| MiNoteError::Storage(e.to_string()))?;
         }
+        tx.commit().map_err(|e| MiNoteError::Storage(e.to_string()))?;
         Ok(())
     }
 
@@ -515,5 +543,75 @@ fn str_to_kind(s: &str) -> DocumentKind {
         "quick_note" => DocumentKind::QuickNote,
         "image" => DocumentKind::ImageAnnotation,
         _ => DocumentKind::Notebook,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("minote_{name}_{}.sqlite", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    fn delete_folder_and_like_escape_percent() {
+        let path = temp_db_path("db_tx_like");
+        let db = LibraryDb::open(&path).expect("open db");
+
+        let folder = FolderItem {
+            id: FolderId::new(),
+            name: "Work".to_string(),
+            parent_id: None,
+            item_count: 0,
+            color: ColorRgba::rgb(245, 194, 66),
+            is_favorite: false,
+        };
+        db.upsert_folder(&folder).expect("upsert folder");
+
+        let doc_pct = DocumentSummary {
+            id: DocId::new(),
+            title: "100% done".to_string(),
+            kind: DocumentKind::Notebook,
+            folder_id: Some(folder.id),
+            cover_color: ColorRgba::rgb(10, 20, 30),
+            page_count: 1,
+            is_favorite: false,
+            is_trashed: false,
+            updated_at: Utc::now(),
+        };
+        let doc_plain = DocumentSummary {
+            id: DocId::new(),
+            title: "Plain note".to_string(),
+            kind: DocumentKind::Notebook,
+            folder_id: None,
+            cover_color: ColorRgba::rgb(40, 50, 60),
+            page_count: 1,
+            is_favorite: false,
+            is_trashed: false,
+            updated_at: Utc::now(),
+        };
+        db.upsert_document(&doc_pct, "progress 100%").expect("upsert pct");
+        db.upsert_document(&doc_plain, "no wildcard here").expect("upsert plain");
+
+        let matched = db
+            .list_documents(LibraryFilter::AllDocuments, "%")
+            .expect("list %");
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].id, doc_pct.id);
+
+        db.delete_folder(folder.id).expect("delete folder");
+        assert!(db.list_folders().expect("list folders").is_empty());
+        let after = db
+            .list_documents(LibraryFilter::AllDocuments, "")
+            .expect("list all");
+        let moved = after.iter().find(|d| d.id == doc_pct.id).expect("doc kept");
+        assert_eq!(moved.folder_id, None);
+
+        db.checkpoint_wal().expect("checkpoint wal");
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
     }
 }

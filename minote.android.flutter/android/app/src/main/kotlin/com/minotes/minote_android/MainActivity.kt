@@ -23,6 +23,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        private const val MAX_INTENT_IMPORT_BYTES = 128L * 1024 * 1024
+    }
+
     private val channelName = "com.minotes.android/native"
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val prefsExecutor = Executors.newSingleThreadExecutor()
@@ -142,6 +146,7 @@ class MainActivity : FlutterActivity() {
         prefsExecutor.shutdown()
         try {
             prefsExecutor.awaitTermination(1500, TimeUnit.MILLISECONDS)
+            ioExecutor.awaitTermination(1500, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
@@ -190,6 +195,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun copyUriToImportCache(uri: Uri): String? {
+        var outFile: File? = null
         return try {
             val name = resolveDisplayName(uri)
             val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -201,25 +207,48 @@ class MainActivity : FlutterActivity() {
             }
             val dir = File(cacheDir, "minote_intents")
             if (!dir.exists()) dir.mkdirs()
-            val outFile = File(dir, "${System.currentTimeMillis()}_$safeName")
+            val target = File(dir, "${System.currentTimeMillis()}_$safeName")
+            outFile = target
+            var exceededLimit = false
+            val buffer = ByteArray(32 * 1024)
             contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(outFile).use { output ->
-                    input.copyTo(output, bufferSize = 32 * 1024)
-                    output.flush()
+                FileOutputStream(target).use { output ->
+                    var totalBytes = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        totalBytes += read
+                        if (totalBytes > MAX_INTENT_IMPORT_BYTES) {
+                            exceededLimit = true
+                            break
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                    if (!exceededLimit) {
+                        output.flush()
+                    }
                 }
             } ?: return null
-            if (outFile.length() == 0L) {
-                outFile.delete()
+            if (exceededLimit || target.length() == 0L) {
+                target.delete()
                 return null
             }
-            outFile.absolutePath
+            target.absolutePath
         } catch (_: Exception) {
+            outFile?.delete()
             null
         }
     }
 
     private fun saveFileToDownloads(srcPath: String, displayName: String, mimeType: String): String {
-        val src = File(srcPath)
+        val exportsRoot = File(cacheDir, "minote_exports").canonicalFile
+        val src = File(srcPath).canonicalFile
+        val allowedPrefix = exportsRoot.path.let {
+            if (it.endsWith(File.separator)) it else it + File.separator
+        }
+        if (!src.path.startsWith(allowedPrefix)) {
+            throw SecurityException("INVALID_SRC_PATH")
+        }
         if (!src.exists() || !src.isFile) {
             throw IllegalArgumentException("Source file not found: $srcPath")
         }

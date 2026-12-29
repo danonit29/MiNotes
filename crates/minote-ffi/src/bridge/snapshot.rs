@@ -505,15 +505,4 @@ fn flatten_outline(items: &[OutlineItem], indent: usize) -> Vec<OutlineDto> {
     out
 }
 
-/// Converts premultiplied RGBA8 pixels to straight RGBA8 expected by `ui.decodeImageFromPixels`.
-pub(crate) fn unpremultiply_rgba_in_place(buf: &mut [u8]) {
-    for px in buf.as_chunks_mut::<4>().0 {
-        let a = px[3];
-        if a > 0 && a < 255 {
-            let inv = 255.0 / f32::from(a);
-            px[0] = (f32::from(px[0]) * inv).round().clamp(0.0, 255.0) as u8;
-            px[1] = (f32::from(px[1]) * inv).round().clamp(0.0, 255.0) as u8;
-            px[2] = (f32::from(px[2]) * inv).round().clamp(0.0, 255.0) as u8;
-        }
-    }
-}
+pub(crate) use minote_graphics::unpremultiply_rgba_in_place;

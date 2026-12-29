@@ -284,7 +284,7 @@ impl MiNoteWorkspace {
                 log::warn!("Rejected unsafe image asset path in .minote archive: {rel_path}");
                 continue;
             };
-            if !seen_asset_keys.insert(normalized_key.clone()) {
+            if !seen_asset_keys.insert(normalized_key.to_ascii_lowercase()) {
                 return Err(MiNoteError::Storage(format!(
                     "Duplicate normalized image asset key in .minote archive: {normalized_key}"
                 )));

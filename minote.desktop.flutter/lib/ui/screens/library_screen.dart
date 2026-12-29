@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -39,9 +40,36 @@ class _LibraryScreenState extends State<LibraryScreen> {
   double _dragSidebarRawWidth = 248.0;
   bool _draggingSidebar = false;
   final Set<String> _selectedDocIds = <String>{};
+  bool _toastVisible = false;
+  String _toastMessage = '';
+  bool _toastIsError = false;
+  Timer? _toastTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.toastNotifier.addListener(_onToastEvent);
+  }
+
+  void _onToastEvent() {
+    if (!mounted || widget.controller.inEditor) return;
+    final c = widget.controller;
+    _toastTimer?.cancel();
+    setState(() {
+      _toastMessage = c.statusMessage;
+      _toastIsError = c.statusIsError;
+      _toastVisible = true;
+    });
+    _toastTimer = Timer(Duration(milliseconds: c.statusIsError ? 4200 : 2800), () {
+      if (!mounted) return;
+      setState(() => _toastVisible = false);
+    });
+  }
 
   @override
   void dispose() {
+    _toastTimer?.cancel();
+    widget.controller.toastNotifier.removeListener(_onToastEvent);
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -503,6 +531,66 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ),
                       ),
                     ),
+
+                    // Floating Status Toast Pill
+                    Positioned(
+                      right: 18,
+                      bottom: 18,
+                      child: IgnorePointer(
+                        ignoring: !_toastVisible,
+                        child: AnimatedOpacity(
+                          opacity: _toastVisible ? 1.0 : 0.0,
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutCubic,
+                          child: AnimatedSlide(
+                            offset: _toastVisible ? Offset.zero : const Offset(0, 0.25),
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            child: Container(
+                              constraints: const BoxConstraints(maxWidth: 420),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: _toastIsError ? const Color(0xFF991B1B) : t.surface,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: _toastIsError ? const Color(0xFFEF4444) : t.border,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: t.isDark ? 0.45 : 0.16),
+                                    blurRadius: 16,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  LucideIcon(
+                                    _toastIsError ? MiIcon.alertCircle : MiIcon.check,
+                                    size: 16,
+                                    color: _toastIsError ? Colors.white : t.accent,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      _toastMessage,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: _toastIsError ? Colors.white : t.textPrimary,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -629,7 +717,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             if (act == 'rename') {
                               _showRenameFolderDialog(context, c, folder);
                             } else if (act == 'delete') {
-                              c.dispatch({'cmd': 'delete_folder', 'id': folder.id});
+                              _confirmDestructiveAction(
+                                context,
+                                t,
+                                title: 'Delete folder?',
+                                message:
+                                    'Remove "${folder.name}"? Documents inside will move to Unfiled.',
+                                confirmLabel: 'Delete',
+                                onConfirm: () =>
+                                    c.dispatch({'cmd': 'delete_folder', 'id': folder.id}),
+                              );
                             }
                           },
                           onChangeColor: (col) => c.dispatch({
@@ -808,9 +905,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
         });
       },
       onDelete: () {
-        final cmd = c.libraryFilter == 'trash' ? 'delete_forever' : 'move_to_trash';
+        if (c.libraryFilter == 'trash') {
+          _confirmDestructiveAction(
+            context,
+            t,
+            title: 'Delete ${ids.length} item${ids.length > 1 ? "s" : ""} forever?',
+            message: 'This action cannot be undone.',
+            confirmLabel: 'Delete Forever',
+            onConfirm: () {
+              for (final id in ids) {
+                c.dispatch({'cmd': 'delete_forever', 'id': id});
+              }
+              setState(() {
+                _selectMode = false;
+                _selectedDocIds.clear();
+              });
+            },
+          );
+          return;
+        }
         for (final id in ids) {
-          c.dispatch({'cmd': cmd, 'id': id});
+          c.dispatch({'cmd': 'move_to_trash', 'id': id});
         }
         setState(() {
           _selectMode = false;
@@ -856,8 +971,60 @@ class _LibraryScreenState extends State<LibraryScreen> {
       case 'restore':
         c.dispatch({'cmd': 'restore_from_trash', 'id': doc.id});
       case 'delete':
-        c.dispatch({'cmd': 'delete_forever', 'id': doc.id});
+        _confirmDestructiveAction(
+          context,
+          c.tokens,
+          title: 'Delete forever?',
+          message: '"${doc.title}" will be permanently deleted and cannot be restored.',
+          confirmLabel: 'Delete Forever',
+          onConfirm: () => c.dispatch({'cmd': 'delete_forever', 'id': doc.id}),
+        );
     }
+  }
+
+  void _confirmDestructiveAction(
+    BuildContext context,
+    MiNoteTokens t, {
+    required String title,
+    required String message,
+    required String confirmLabel,
+    required VoidCallback onConfirm,
+  }) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: t.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: t.border),
+        ),
+        title: Text(
+          title,
+          style: TextStyle(color: t.textPrimary, fontSize: 16.5, fontWeight: FontWeight.w700),
+        ),
+        content: Text(
+          message,
+          style: TextStyle(color: t.textSecondary, fontSize: 13.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text('Cancel', style: TextStyle(color: t.textSecondary)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFB91C1C),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              onConfirm();
+            },
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
   }
 
   String _sectionTitle(MiNoteController c) {

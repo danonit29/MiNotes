@@ -59,8 +59,8 @@ extension MiNoteTextEditorState on MiNoteController {
         () => UndoHistoryController()..addListener(_onTextUndoChanged),
       );
 
-  /// Synchronously renders the updated Rust canvas and swaps `canvasImage` + `editingText` on the
-  /// exact same frame so editing existing text boxes never ghosts or flickers.
+  /// Dispatches a text-box mutation and schedules an async canvas render so the UI thread avoids
+  /// blocking on synchronous full-frame rasterization and pixel copies.
   void _dispatchWithAtomicFrameSwap(Map<String, dynamic> cmd, {bool refreshThumbs = false}) {
     if (_disposed) return;
     final snap = _ffi.dispatch(cmd);
@@ -72,41 +72,17 @@ extension MiNoteTextEditorState on MiNoteController {
     bool refreshThumbs = false,
   }) {
     if (_disposed) return;
+    _applySnapshot(snap);
     if (!inEditor || activeIsTextDoc) {
-      _applySnapshot(snap);
       _notifyChange();
       return;
     }
-    final buf = _ffi.renderFrame();
-    if (buf == null) {
-      _applySnapshot(snap);
-      requestCanvasRender();
-      hudNotifier.emit();
-      _notifyChange();
-      return;
+    requestCanvasRender();
+    hudNotifier.emit();
+    if (refreshThumbs) {
+      _scheduleThumbnails(immediate: false);
     }
-    ui.decodeImageFromPixels(
-      buf.rgba,
-      buf.width,
-      buf.height,
-      ui.PixelFormat.rgba8888,
-      (img) {
-        if (_disposed) {
-          img.dispose();
-          return;
-        }
-        final old = canvasImage;
-        canvasImage = img;
-        old?.dispose();
-        _applySnapshot(snap);
-        canvasNotifier.emit();
-        hudNotifier.emit();
-        if (refreshThumbs) {
-          _scheduleThumbnails(immediate: false);
-        }
-        _notifyChange();
-      },
-    );
+    _notifyChange();
   }
 
   void openTextAt(Offset localPos, {bool onlyExisting = false}) {

@@ -486,6 +486,7 @@ class MiNoteController extends ChangeNotifier {
       final outPath = await AndroidPlatformBridge.buildExportTargetPath(outName);
       if (!_disposed) {
         dispatch({'cmd': 'split_pdf_to_path', 'out_path': outPath}, refreshCanvas: false);
+        if (statusIsError) return;
         await AndroidPlatformBridge.shareFiles([outPath], subject: outName);
       }
     } catch (e) {
@@ -515,6 +516,7 @@ class MiNoteController extends ChangeNotifier {
         final outPath = await AndroidPlatformBridge.buildExportTargetPath(name);
         dispatch({'cmd': 'export_pdf_to_path', 'id': docId, 'out_path': outPath},
             refreshCanvas: false);
+        if (statusIsError) return;
         if (saveToDownloads) {
           final saved = await AndroidPlatformBridge.saveToDownloads(
             srcPath: outPath,
@@ -532,6 +534,7 @@ class MiNoteController extends ChangeNotifier {
         final outPath = await AndroidPlatformBridge.buildExportTargetPath(name);
         dispatch({'cmd': 'export_minote_to_path', 'id': docId, 'out_path': outPath},
             refreshCanvas: false);
+        if (statusIsError) return;
         if (saveToDownloads) {
           final saved = await AndroidPlatformBridge.saveToDownloads(
             srcPath: outPath,
@@ -560,6 +563,7 @@ class MiNoteController extends ChangeNotifier {
             },
             refreshCanvas: false,
           );
+          if (statusIsError) return;
           await AndroidPlatformBridge.shareDirectoryFiles(outDir, subject: stem);
         } else {
           final name = pageCount > 1
@@ -578,6 +582,7 @@ class MiNoteController extends ChangeNotifier {
             },
             refreshCanvas: false,
           );
+          if (statusIsError) return;
           await AndroidPlatformBridge.shareFiles([outPath], subject: name);
         }
       }
@@ -691,9 +696,17 @@ class MiNoteController extends ChangeNotifier {
       }
       notifyListeners();
     } catch (e) {
-      libraryStatus = 'error';
-      libraryError = e.toString();
-      libraryNotifier.emit();
+      statusMessage = 'Command failed: $e';
+      statusIsError = true;
+      if (activeDocId != null) {
+        toastNotifier.emit();
+        hudNotifier.emit();
+      } else {
+        libraryStatus = 'error';
+        libraryError = e.toString();
+        toastNotifier.emit();
+        libraryNotifier.emit();
+      }
       notifyListeners();
     }
   }

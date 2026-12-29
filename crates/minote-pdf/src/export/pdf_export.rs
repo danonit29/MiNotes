@@ -671,6 +671,11 @@ fn attach_overlay_to_existing_page(
     let page_box = resolve_page_box(doc, page_id, ov.width_pt, ov.height_pt);
     let pdf_rotate = crate::edit::resolve_inherited_rotate(doc, page_id);
     let effective_rotate = (pdf_rotate + ov.rotation_deg).rem_euclid(360);
+    if ov.rotation_deg.rem_euclid(360) != 0
+        && let Ok(dict) = doc.get_dictionary_mut(page_id)
+    {
+        dict.set("Rotate", Object::Integer(i64::from(effective_rotate)));
+    }
     let xf = page_vis_to_pdf_user_space(page_box, effective_rotate);
     let ops = build_overlay_ops(ov, &page_images, xf);
     if ops.is_empty() {

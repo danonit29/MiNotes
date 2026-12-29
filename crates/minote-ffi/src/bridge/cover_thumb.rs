@@ -144,9 +144,12 @@ pub(crate) fn write_cover_thumbnail(
     if let Some(parent) = target.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let tmp = target.with_extension("png.tmp");
-    if fs::write(&tmp, &png_bytes).is_ok() {
-        let _ = fs::rename(&tmp, &target);
+    let tmp = target.with_file_name(format!("cover_thumb_v2.{}.png.tmp", uuid::Uuid::new_v4()));
+    if fs::write(&tmp, &png_bytes).is_ok()
+        && fs::rename(&tmp, &target).is_err()
+        && let Err(e) = fs::remove_file(&tmp)
+    {
+        log::warn!("failed to remove stale cover thumb tmp {:?}: {e}", tmp);
     }
 }
 
@@ -292,9 +295,14 @@ pub(crate) fn spawn_cover_thumbnail_update(
         if let Some(parent) = target.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let tmp = target.with_extension("png.tmp");
-        if fs::write(&tmp, &png_bytes).is_ok() && fs::rename(&tmp, &target).is_ok() {
-            wakeup_bg.store(true, Ordering::Release);
+        let tmp =
+            target.with_file_name(format!("cover_thumb_v2.{}.png.tmp", uuid::Uuid::new_v4()));
+        if fs::write(&tmp, &png_bytes).is_ok() {
+            if fs::rename(&tmp, &target).is_ok() {
+                wakeup_bg.store(true, Ordering::Release);
+            } else if let Err(e) = fs::remove_file(&tmp) {
+                log::warn!("failed to remove stale cover thumb tmp {:?}: {e}", tmp);
+            }
         }
     });
 }

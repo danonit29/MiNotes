@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -36,9 +37,36 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _showTreeFiles = false;
   final double _sidebarWidth = 248.0;
   final Set<String> _selectedDocIds = <String>{};
+  bool _toastVisible = false;
+  String _toastMessage = '';
+  bool _toastIsError = false;
+  Timer? _toastTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.toastNotifier.addListener(_onToastEvent);
+  }
+
+  void _onToastEvent() {
+    if (!mounted || widget.controller.inEditor) return;
+    final c = widget.controller;
+    _toastTimer?.cancel();
+    setState(() {
+      _toastMessage = c.statusMessage;
+      _toastIsError = c.statusIsError;
+      _toastVisible = true;
+    });
+    _toastTimer = Timer(Duration(milliseconds: c.statusIsError ? 4200 : 2800), () {
+      if (!mounted) return;
+      setState(() => _toastVisible = false);
+    });
+  }
 
   @override
   void dispose() {
+    _toastTimer?.cancel();
+    widget.controller.toastNotifier.removeListener(_onToastEvent);
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -426,6 +454,66 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             curve: Curves.easeOutCubic,
                             child: Center(
                               child: _buildLiquidGlassSelectionBar(context, c, t),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    // Floating Status Toast Pill (top-right so it never covers bottom bar)
+                    Positioned(
+                      right: 18,
+                      top: 10,
+                      child: IgnorePointer(
+                        ignoring: !_toastVisible,
+                        child: AnimatedOpacity(
+                          opacity: _toastVisible ? 1.0 : 0.0,
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutCubic,
+                          child: AnimatedSlide(
+                            offset: _toastVisible ? Offset.zero : const Offset(0, -0.25),
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            child: Container(
+                              constraints: const BoxConstraints(maxWidth: 420),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: _toastIsError ? const Color(0xFF991B1B) : t.surface,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: _toastIsError ? const Color(0xFFEF4444) : t.border,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: t.isDark ? 0.45 : 0.16),
+                                    blurRadius: 16,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  LucideIcon(
+                                    _toastIsError ? MiIcon.alertCircle : MiIcon.check,
+                                    size: 16,
+                                    color: _toastIsError ? Colors.white : t.accent,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      _toastMessage,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: _toastIsError ? Colors.white : t.textPrimary,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
