@@ -512,6 +512,8 @@ class MiNoteController extends ChangeNotifier {
       _thumbDelayTimer?.cancel();
       _thumbJobGen++;
       if (activeDocId != null) {
+        // Default: keep page sidebar closed for infinite board or single-page docs
+        editorDrawerOpen = layoutMode != 'infinite' && pageCount >= 2;
         requestCanvasRender();
         // Defer thumbnail batch until after AnimatedSwitcher transition completes
         _scheduleThumbnails(immediate: false);

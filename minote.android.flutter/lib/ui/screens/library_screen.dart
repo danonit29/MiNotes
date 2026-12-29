@@ -407,7 +407,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
                     if (_showNewMenu)
                       Positioned(
-                        right: 32,
+                        right: isPhoneLayout ? 12 : (isCompactRail ? 14 : 32),
                         top: 88,
                         child: TweenAnimationBuilder<double>(
                           tween: Tween(begin: 0.94, end: 1.0),
