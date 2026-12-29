@@ -25,3 +25,7 @@ minote.android.flutter/android/**/*.jks
 minote.android.flutter/android/**/*.keystore
 *.jks
 *.keystore
+
+# Local IDE / tooling state
+.serena/
+.vscode/

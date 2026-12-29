@@ -1115,6 +1115,8 @@ class MiNoteController extends ChangeNotifier {
     overlayNotifier.dispose();
     thumbsNotifier.dispose();
     textEditorNotifier.dispose();
+    toastNotifier.dispose();
+    exportMenuNotifier.dispose();
     _ffi.dispose();
     super.dispose();
   }

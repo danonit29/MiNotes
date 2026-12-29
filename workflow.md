@@ -177,16 +177,16 @@ J:\MiNotes\
         ├── pubspec.lock
         ├── analysis_options.yaml
         ├── windows/
-        │   ├── CMakeLists.txt                  # BINARY_NAME = "MiNote", install(FILES minote_ffi.dll) cạnh MiNote.exe
+        │   ├── CMakeLists.txt                  # BINARY_NAME = "MiNotes", install(FILES minote_ffi.dll) cạnh MiNotes.exe
         │   └── runner/
-        │       ├── main.cpp                    # Cửa sổ Win32 tiêu đề "MiNote", kích thước 1360x860
+        │       ├── main.cpp                    # Cửa sổ Win32 tiêu đề "MiNotes", kích thước 1360x860
         │       └── win32_window.cpp            # Borderless custom titlebar: WM_NCCALCSIZE + WM_NCHITTEST (6px resize border)
         ├── lib/
         │   ├── main.dart                       # MiNoteApp: MaterialApp, phím tắt (Ctrl+K/Z/Y/W, F11), AnimatedSwitcher Library <-> Editor, --smoke-exit-ms
         │   ├── core/
         │   │   ├── theme/design_tokens.dart    # MiNoteTokens (dark / light) + kInkPalette
         │   │   ├── bridge/
-        │   │   │   ├── minote_ffi.dart         # Wrapper dart:ffi gọi 10 hàm C-ABI từ minote_ffi.dll
+        │   │   │   ├── minote_ffi.dart         # Wrapper dart:ffi gọi 19 hàm C-ABI từ minote_ffi.dll
         │   │   │   └── win32_window.dart       # Win32WindowControls (startDrag, minimize, toggleMaximize, close)
         │   │   └── state/
         │   │       ├── app_state.dart          # MiNoteController (shell, library, snapshot dispatch & lifecycle)
