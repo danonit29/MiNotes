@@ -24,7 +24,7 @@ Tài liệu này là **Nguồn Sự Thật Duy Nhất (SSOT)** mô tả đầy �
 ```text
 J:\MiNotes\
 ├── workflow.md                                 # Tài liệu quy chuẩn kỹ thuật, cấu trúc & luồng xử lý (file này)
-├── Cargo.toml                                  # Workspace (7 crates, resolver = "3", edition = "2024", lints & workspace deps)
+├── Cargo.toml                                  # Workspace (8 crates, resolver = "3", edition = "2024", lints & workspace deps)
 ├── Cargo.lock                                  # Khóa phiên bản toàn bộ cây phụ thuộc Rust
 ├── rustfmt.toml                                # Quy chuẩn định dạng mã Rust (edition = "2024", max_width = 110)
 ├── clippy.toml                                 # Giới hạn độ phức tạp Clippy (too-many-arguments = 9, cognitive = 30)
@@ -43,8 +43,9 @@ J:\MiNotes\
 │   │       ├── lib.rs                          # Re-export toàn bộ public types
 │   │       ├── ids.rs                          # Macro define_id!: DocId, PageId, LayerId, StrokeId, ObjectId, FolderId
 │   │       ├── color.rs                        # ColorRgba (TRANSPARENT, BLACK, WHITE, CRIMSON, BLUE, GREEN, YELLOW, PURPLE)
-│   │       ├── coordinates.rs                  # 5 hệ tọa độ + PageTransform (PT_TO_PX_AT_100 = 96/72) + test roundtrip xoay 0/90/180/270°
-│   │       ├── pen.rs                          # PointerKind, PenBackendMode (Auto/WindowsInk/WinTab), PenSample, PressureCurve, PenConfig
+│   │       ├── coordinates.rs                  # 5 hệ tọa độ + PageTransform + Tile (PT_TO_PX_AT_100 = 96/72) + test roundtrip xoay 0/90/180/270°
+│   │       ├── pen.rs                          # PointerKind, PenBackendMode, PenSample, PenEvent, PlatformCapabilities, PenInputProvider, PressureCurve, PenConfig, monotonic_us
+│   │       ├── reading.rs                      # ReadingPreset & ReadingColors (dữ liệu cấu hình đọc tài liệu thuần)
 │   │       ├── tools.rs                        # ToolKind (16 chế độ), PaperTemplate (6 mẫu), PaperColor, PaperSize
 │   │       ├── theme.rs                        # ThemeMode (System/Dark/Light) & ThemeTokens chuẩn Dark/Light
 │   │       ├── revision.rs                     # PageRevisions (base + per-page bump) chống race worker lỗi thời
@@ -54,8 +55,8 @@ J:\MiNotes\
 │   │   ├── Cargo.toml
 │   │   └── src/
 │   │       ├── lib.rs                          # Re-export backend, editor, pool, reading, text_extract
-│   │       ├── backend.rs                      # Trait PdfBackend, PdfSource, PdfCapabilities, PdfPageInfo, OutlineItem, Tile, RenderRequest/Result
-│   │       ├── reading.rs                      # ReadingPreset (Original, Sepia, NightDark, HighContrastYellow) áp lên Premul RGBA8
+│   │       ├── backend.rs                      # Trait PdfBackend, PdfSource, PdfCapabilities, PdfPageInfo, OutlineItem, RenderRequest/Result (re-export Tile từ minote-core)
+│   │       ├── reading.rs                      # ReadingParams, reading_params() & apply_reading_colors_to_premul_rgba() (re-export ReadingPreset/ReadingColors từ minote-core)
 │   │       ├── hayro_backend.rs                # HayroPdfBackend (memmap2 + Hayro 0.9 + Tile 512x512 + catch_unwind) & AutoPdfBackend
 │   │       ├── pool.rs                         # PdfRenderPool (background workers qua crossbeam-channel, bump_generation)
 │   │       ├── text_extract.rs                 # TextCollector impl hayro_interpret::Device -> PageText, TextGlyph, SearchHit & find()
@@ -86,13 +87,12 @@ J:\MiNotes\
 │   │       ├── viewport.rs                     # ViewportEngine (Continuous/Single/TwoPage, Gapless, FitWidth/FitPage/Actual, reading_anchor, Back/Forward, required_pdf_tiles)
 │   │       └── library.rs                      # LibraryFilter, FolderItem, DocumentSummary
 │   │
-│   ├── minote-storage/                         # [L3] Lưu trữ bền vững, Cache RAM, Undo Journal & .minote Zstd
+│   ├── minote-storage/                         # [L3] Lưu trữ bền vững, Undo Journal & .minote Zstd
 │   │   ├── Cargo.toml
 │   │   └── src/
 │   │       ├── lib.rs
 │   │       ├── atomic.rs                       # atomic_write_bytes() (.tmp_<uuid>.tmp -> sync_all -> check size -> rename)
 │   │       ├── binary_ink.rs                   # encode_page_ink / decode_page_ink (Header "MNIK" v1 + CRC32)
-│   │       ├── cache.rs                        # LruTileCache giới hạn ngân sách RAM (256 MB mặc định)
 │   │       ├── database.rs                     # LibraryDb (SQLite WAL + 10 bảng gồm search_index FTS5)
 │   │       ├── history.rs                      # DocumentCommand, OperationJournal (replay khi crash), HistoryManager (Undo/Redo 256 bước)
 │   │       └── workspace/
@@ -108,6 +108,7 @@ J:\MiNotes\
 │   │       ├── lib.rs
 │   │       ├── text_draw.rs                    # Render Rich Text đa nền tảng bằng parley + fontique + skrifa (fallback bitmap 5x7)
 │   │       ├── cache.rs                        # StaticPageCache & compute_base_content_hash(), stroke_sig()
+│   │       ├── tile_cache.rs                   # LruTileCache, CachedTileKey & TileEntry (RAM cache cho PDF backdrop/tile 512x512)
 │   │       ├── paper.rs                        # draw_paper_pattern() & draw_infinite_paper_pattern()
 │   │       ├── draw/
 │   │       │   ├── mod.rs                      # Re-export image_draw, overlay_draw, shape_draw, stroke_draw
@@ -122,40 +123,54 @@ J:\MiNotes\
 │   │           ├── thumbnail.rs                # render_thumbnail*(), render_cover_thumbnail*(), viewport cover
 │   │           └── tests.rs                    # Kiểm thử cache trang tĩnh, overscan, epoch & crop export
 │   │
-│   ├── minote-platform/                        # [L4] Trừu tượng phần cứng bảng vẽ & OS
+│   ├── minote-platform/                        # [L4] Trừu tượng phần cứng bảng vẽ & OS (re-export PenEvent/PenInputProvider từ minote-core)
 │   │   ├── Cargo.toml
 │   │   └── src/
-│   │       ├── lib.rs                          # Trait PenInputProvider, PenEvent, PlatformCapabilities, detect_platform_capabilities(), attach_hwnd()
-│   │       ├── windows.rs                      # Win32PenProvider: SetWindowSubclass bắt WM_POINTER* history + dò Wintab32.dll
-│   │       └── fallback.rs                     # FallbackPenProvider cho macOS / Linux
+│   │       ├── lib.rs                          # detect_platform_capabilities() & re-export PenEvent, PenInputProvider, PlatformCapabilities
+│   │       ├── windows.rs                      # Win32PenProvider: SetWindowSubclass bắt WM_POINTER* history + dò Wintab32.dll (crossbeam nội bộ, drain_events)
+│   │       └── fallback.rs                     # FallbackPenProvider cho Android / macOS / Linux
 │   │
-│   └── minote-ffi/                             # [L5] Cầu nối C-ABI sang Flutter (`minote_ffi.dll`)
-│       ├── Cargo.toml                          # crate-type = ["cdylib", "rlib"]
+│   ├── minote-app/                             # [L4] Lõi ứng dụng headless (zero unsafe, zero rfd, zero extern "C")
+│   │   ├── Cargo.toml
+│   │   ├── src/
+│   │   │   ├── lib.rs                          # MiNoteApp (alias MiNoteEngineHandle), OpenDocSession & quản lý vòng đời
+│   │   │   ├── runtime.rs                      # PenInputPacket, resolve_pen_timestamp_us, apply_pen_batch, poll_hw_pen, render sync/async, HUD/dispatch
+│   │   │   ├── dialog.rs                       # Trait FileDialogPort & NoopFileDialog (tách hộp thoại OS khỏi nghiệp vụ)
+│   │   │   ├── seed.rs                         # seed_sample_data_if_empty() dữ liệu mẫu khởi tạo lần đầu
+│   │   │   ├── export/
+│   │   │   │   ├── mod.rs
+│   │   │   │   └── pdf_builder.rs              # build_pdf_export_plan(), compute_whiteboard_export_crop(), paginate_text_document_overlays()
+│   │   │   ├── bridge/
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── cover_thumb.rs              # Sinh ảnh bìa cover_thumb_v2.png nền
+│   │   │   │   ├── dto.rs                      # StateSnapshotDto, HudSnapshotDto, EngineCommand
+│   │   │   │   ├── snapshot.rs                 # snapshot_json_scoped() & unpremultiply_rgba_in_place()
+│   │   │   │   └── worker.rs                   # FrameRenderWorker luồng render khung hình nền
+│   │   │   ├── input/
+│   │   │   │   ├── mod.rs
+│   │   │   │   ├── pen_input.rs                # handle_pen() + palm rejection 300ms (last_stylus_event_us), Shape drag, Ink & Image
+│   │   │   │   ├── eraser_ops.rs               # Xử lý tẩy từng phần/toàn nét & tẩy shape
+│   │   │   │   ├── lasso_ops.rs                # Xử lý chọn vùng Lasso, hover xoay, transform & xóa
+│   │   │   │   └── shape_ops.rs                # Helper thuần: kéo-vẽ hình, Lasso move/resize/delete, eraser_hits_shape
+│   │   │   └── commands/
+│   │   │       ├── mod.rs                      # execute() router điều phối EngineCommand
+│   │   │       ├── doc_ops.rs                  # Mở/đóng tab, tạo mới tài liệu, nhập PDF
+│   │   │       ├── folder_ops.rs               # CRUD thư mục, favorite, trash & rename
+│   │   │       ├── viewport_ops.rs             # Zoom, layout, trang, bookmark, PDF search & quick insert
+│   │   │       ├── pdf_poll_ops.rs             # Lên lịch/poll PDF tile nền & fade laser trail
+│   │   │       ├── text_ops.rs                 # CRUD/paste/duplicate inline text box
+│   │   │       └── export_ops/
+│   │   │           ├── mod.rs                  # sanitize_export_stem(), export_minote(), merge/split PDF & tests
+│   │   │           ├── pdf.rs                  # Export Vector PDF (ủy quyền sang export::pdf_builder)
+│   │   │           └── image.rs                # Export PNG/JPEG đa trang, crop whiteboard & mã hóa ảnh
+│   │   └── tests/
+│   │       └── app_workflow.rs                 # Integration tests headless (không qua C-ABI)
+│   │
+│   └── minote-ffi/                             # [L5] Cầu nối C-ABI siêu mỏng (`minote_ffi.dll` / `libminote_ffi.so`)
+│       ├── Cargo.toml                          # crate-type = ["cdylib", "rlib"]; chỉ phụ thuộc minote-core, minote-app, minote-platform (+ rfd non-Android)
 │       └── src/
-│           ├── lib.rs                          # MiNoteEngineHandle & Export extern "C" C-ABI (engine, scroll, resize, pen, render, thumb)
-│           ├── seed.rs                         # seed_sample_data_if_empty() dữ liệu mẫu khởi tạo lần đầu
-│           ├── bridge/
-│           │   ├── mod.rs
-│           │   ├── dto.rs                      # StateSnapshotDto, HudSnapshotDto, EngineCommand
-│           │   ├── snapshot.rs                 # snapshot_json() & unpremultiply_rgba_in_place()
-│           │   └── worker.rs                   # FrameRenderWorker luồng render khung hình nền
-│           ├── input/
-│           │   ├── mod.rs
-│           │   ├── pen_input.rs                # handle_pen() điều phối XP-Pen/chuột, Shape drag, Ink & Image
-│           │   ├── eraser_ops.rs               # Xử lý tẩy từng phần/toàn nét & tẩy shape
-│           │   ├── lasso_ops.rs                # Xử lý chọn vùng Lasso, hover xoay, transform & xóa
-│           │   └── shape_ops.rs                # Helper thuần: kéo-vẽ hình (build_drag_shape), Lasso move/resize/delete, eraser_hits_shape
-│           └── commands/
-│               ├── mod.rs                      # execute() router điều phối EngineCommand
-│               ├── doc_ops.rs                  # Mở/đóng tab, tạo mới tài liệu, nhập PDF
-│               ├── folder_ops.rs               # CRUD thư mục, favorite, trash & rename
-│               ├── viewport_ops.rs             # Zoom, layout, trang, bookmark, PDF search & quick insert
-│               ├── pdf_poll_ops.rs             # Lên lịch/poll PDF tile nền & fade laser trail
-│               ├── text_ops.rs                 # CRUD/paste/duplicate inline text box
-│               └── export_ops/
-│                   ├── mod.rs                  # sanitize_export_stem(), export_minote(), merge/split PDF & tests
-│                   ├── pdf.rs                  # Export Vector PDF & phân trang TextDocument
-│                   └── image.rs                # Export PNG/JPEG đa trang, crop whiteboard & mã hóa ảnh
+│           ├── lib.rs                          # 20 hàm extern "C" (gồm minote_pen_input_batch), ffi_guard_*, ENGINE_POISONED & gắn PenInputProvider 1 lần
+│           └── rfd_dialog.rs                   # RfdFileDialog triển khai FileDialogPort (non-Android)
 │
 ├── minote.desktop.flutter/                     # [L6-Win] Ứng dụng Flutter Desktop (xuất ra MiNote.exe + nhúng minote_ffi.dll)
         ├── ...                                 # (Giữ nguyên hoàn toàn, tách biệt khỏi bản Android)
@@ -245,22 +260,24 @@ MiNoteData/
 
 ## 3. Phân Tầng Phụ Thuộc & Quy Chuẩn An Toàn Mã Nguồn
 
-### 3.1. Đồ thị phụ thuộc bắt buộc (Không Circular Dependency)
-- `minote-core` ➔ *(độc lập hoàn toàn)*
+### 3.1. Đồ thị phụ thuộc bắt buộc (8 Crates, `L0 → L6`, Không Circular Dependency)
+- `minote-core` ➔ *(độc lập hoàn toàn; chứa `Tile`, `ReadingPreset`/`ReadingColors` data, `PenEvent`, `PlatformCapabilities`, `PenInputProvider`)*
 - `minote-pdf` ➔ `minote-core`
-- `minote-engine` ➔ `minote-core`, `minote-pdf`
-- `minote-storage` ➔ `minote-core`, `minote-engine`, `minote-pdf`
-- `minote-graphics` ➔ `minote-core`, `minote-engine`, `minote-pdf`, `minote-storage`
+- `minote-engine` ➔ `minote-core` *(không phụ thuộc `minote-pdf` hay `kurbo`)*
+- `minote-storage` ➔ `minote-core`, `minote-engine` *(không phụ thuộc `minote-pdf`)*
+- `minote-graphics` ➔ `minote-core`, `minote-engine`, `minote-pdf` *(không phụ thuộc `minote-storage`; sở hữu `LruTileCache`)*
 - `minote-platform` ➔ `minote-core`
-- `minote-ffi` ➔ toàn bộ 6 crates trên
-- `minote.desktop.flutter` (Flutter) ➔ giao tiếp hoàn toàn qua `minote_ffi.dll` (không nhúng logic nghiệp vụ vào Dart).
+- `minote-app` ➔ `minote-core`, `minote-pdf`, `minote-engine`, `minote-storage`, `minote-graphics` *(headless: không `minote-platform`, không `rfd`, không `unsafe`)*
+- `minote-ffi` ➔ `minote-core`, `minote-app`, `minote-platform` *(+ `rfd` trên non-Android; chỉ C-ABI & gắn provider)*
+- `minote.desktop.flutter` & `minote.android.flutter` (`L6`) ➔ giao tiếp hoàn toàn qua C-ABI (`minote_ffi.dll` / `libminote_ffi.so`).
 
 ### 3.2. Quy tắc `unsafe_code` & Lints
 - Rust Workspace đặt `[workspace.lints.rust] unsafe_code = "deny"`.
+- `crates/minote-app` tuyệt đối **không có** `#[allow(unsafe_code)]`.
 - Chỉ được phép đặt `#[allow(unsafe_code)]` kèm chú thích `// SAFETY:` giải thích rõ bất biến bộ nhớ tại các vị trí FFI/OS bắt buộc:
   1. `crates/minote-pdf/src/hayro_backend.rs`: gọi `Mmap::map(&file)` trên tệp `original.pdf` chỉ đọc bất biến.
   2. `crates/minote-platform/src/windows.rs`: Win32 `SetWindowSubclass`, `GetPointerType`, `GetPointerPenInfoHistory`, `LoadLibraryW`, `ScreenToClient`, `GetDpiForWindow`.
-  3. `crates/minote-ffi/src/lib.rs`: các hàm `extern "C"` đọc chuỗi C (`CStr::from_ptr`), hủy con trỏ hộp (`Box::from_raw`), giải phóng `CString::from_raw`.
+  3. `crates/minote-ffi/src/lib.rs`: các hàm `extern "C"` đọc chuỗi C (`CStr::from_ptr`), con trỏ mảng `FfiPenSample`, hủy con trỏ hộp (`Box::from_raw`), giải phóng `CString::from_raw`.
 - Flutter (`minote.desktop.flutter`): tuân thủ `flutter_lints: ^6.0.0`, dùng `package:material_ui/material_ui.dart` theo chuẩn Flutter 3.50+, đảm bảo `flutter analyze` đạt **0 issues found**.
 - C++ Windows Runner (`minote.desktop.flutter/windows/runner/`): biên dịch với `/W4 /WX` (**0 Warning**).
 
@@ -385,7 +402,8 @@ Mọi đợt chỉnh sửa code **bắt buộc** đi qua đầy đủ các bư�
 ### 6.1. Quy Trình Build Android (`build_android.bat`)
 - Cô lập `rfd` bằng `[target.'cfg(not(target_os = "android"))'.dependencies]` trong `crates/minote-ffi/Cargo.toml`; mọi luồng import/export/insert ảnh trên Android đi qua JSON command nhận path (`ImportFilePath`, `InsertImagePath`, `ExportPdfToPath`, `ExportMinoteToPath`, `ExportImageToPath`, `MergePdfPaths`, `SplitPdfToPath`).
 - Ngân sách `LruTileCache` mặc định trên Android: `64 MB` (`128 MB` trên Desktop), raster DPR giới hạn `<= 2.0`, zoom liên tục qua `minote_scroll(..., ctrl = 2)`.
-- Native Android (`MainActivity.kt`, kênh `com.minotes.android/native`): nhận **Intent `ACTION_VIEW`** mở thẳng `.pdf` / `.minote` (`content://` & `file://`), lưu file xuất thẳng vào **`Downloads/MiNotes/`** qua `MediaStore.Downloads`, và bật/tắt **Keep Screen Awake** (`FLAG_KEEP_SCREEN_ON`).
+- Native Android (`MainActivity.kt`, kênh `com.minotes.android/native`): nhận **Intent `ACTION_VIEW`** mở thẳng `.pdf` / `.minote` (`content://` & `file://`), lưu file xuất thẳng vào **`Downloads/MiNotes/`** qua `MediaStore.Downloads`, bật/tắt **Keep Screen Awake** (`FLAG_KEEP_SCREEN_ON`), **unbuffered stylus dispatch** (`requestUnbufferedDispatch(InputDevice.SOURCE_STYLUS)` trên API 30+, per-gesture trên API 24–29) và **replay `MotionEvent` historical đồng bộ** (tối đa 16 mẫu/event, bảo đảm monotonic timestamp).
+- Rust FFI hỗ trợ cả `minote_pen_input` (neo delta `timestamp_us` qua `resolve_pen_timestamp_us`) lẫn `minote_pen_input_batch` (`FfiPenSample`, 48 bytes / align 8); palm rejection 2 lớp (Dart window + Rust `last_stylus_event_us` 300 ms).
 - Cấu hình UI Android (`finger_draw_enabled`, `orientation_locked`, `keep_screen_on`, `pill_offset_x/y`) lưu nguyên tử tại `{dataDir}/android_ui.json`.
 - Chạy `J:\MiNotes\build_android.bat`: `cargo ndk -t arm64-v8a --platform 24` → `flutter analyze` (`0 issues`) → `flutter test` → `flutter build apk --release --target-platform android-arm64` (`NDK 28.2.13676358`, ký bằng `android/key.properties` ngoài git).
 - **Quy tắc kiểm thử bắt buộc cả 2 nền tảng (Windows + Android):** Sau mọi thay đổi mã nguồn ảnh hưởng Shared Rust Core hoặc cả 2 app shell, **bắt buộc** chạy đầy đủ:

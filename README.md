@@ -51,31 +51,51 @@ A high-performance handwriting note-taking, digital notebook, infinite whiteboar
 
 ## System Architecture
 
-MiNotes strictly separates the **Flutter UI layer** from the **Rust Core** following a unidirectional dependency graph (`L0` ➔ `L6`, zero circular dependencies):
+MiNotes strictly separates the **Flutter UI shells** (`minote.desktop.flutter`, `minote.android.flutter`) from the **Shared Rust Core** across **8 crates** following a unidirectional dependency graph (`L0` ➔ `L6`, zero circular dependencies, zero redundant coupling):
+
+### Dependency Graph (`L0` ➔ `L6`)
 
 ```mermaid
 flowchart TD
-    UI["minote.desktop.flutter (L6)<br/>Flutter Windows Desktop UI & GPU Overlay"] --> FFI["minote-ffi (L5)<br/>C-ABI Bridge (minote_ffi.dll)"]
-    FFI --> GFX["minote-graphics (L3)<br/>6-Layer Compositor & StaticPageCache"]
-    FFI --> STOR["minote-storage (L3)<br/>SQLite WAL/FTS5, MNIK, Zstd, Undo/Redo"]
-    FFI --> PLAT["minote-platform (L4)<br/>Win32 Pen Input (Windows Ink & WinTab)"]
-    GFX --> ENG["minote-engine (L2)<br/>Document, Ink, Brush, Selection, Viewport"]
+    UI_D["minote.desktop.flutter (L6)<br/>MiNotes.exe"] --> FFI
+    UI_A["minote.android.flutter (L6)<br/>APK (arm64-v8a)"] --> FFI
+    FFI["minote-ffi (L5)<br/>Thin C-ABI Bridge + RfdFileDialog"] --> APP["minote-app (L4)<br/>Headless App (commands, input, worker, pdf_builder)"]
+    FFI --> PLAT["minote-platform (L4)<br/>Win32PenProvider / FallbackPenProvider"]
+    APP --> GFX["minote-graphics (L3)<br/>6-Layer Compositor, StaticPageCache, LruTileCache"]
+    APP --> STOR["minote-storage (L3)<br/>SQLite WAL/FTS5, MNIK, Zstd, Undo/Redo"]
+    APP --> ENG["minote-engine (L2)<br/>Document, Ink, Brush, Selection, Viewport"]
+    APP --> PDF["minote-pdf (L1)<br/>Hayro, Lopdf, Pool, ReadingParams, PDF Export"]
+    GFX --> ENG
+    GFX --> PDF
     STOR --> ENG
-    ENG --> PDF["minote-pdf (L1)<br/>Hayro Backend, Lopdf Editor, Tile Pool"]
-    PDF --> CORE["minote-core (L0)<br/>IDs, Coordinates, PenSample, Theme, Error"]
+    ENG --> CORE["minote-core (L0)<br/>IDs, Coords, Tile, ReadingColors, PenEvent, PenInputProvider"]
+    PDF --> CORE
     PLAT --> CORE
+```
+
+### Runtime Data Flow (Pen, PDF Tiles & Export)
+
+```mermaid
+flowchart LR
+    PEN["Stylus / Mouse<br/>(Win32 WM_POINTER* / Android Unbuffered + History)"] --> BRIDGE["minote_pen_input / batch<br/>(preserve timestamp_us delta)"]
+    BRIDGE --> INP["minote-app::input<br/>(palm rejection 300ms, eraser, lasso, shape)"]
+    INP --> ENG["minote-engine<br/>(OneEuro, SlidingWindow, R-Tree, History)"]
+    ENG --> WRK["FrameRenderWorker<br/>(minote-graphics + LruTileCache)"]
+    WRK --> UI["Flutter GPU Live Overlay<br/>+ Straight RGBA8 Frame"]
+    EXP["minote-app::export::pdf_builder"] --> LOPDF["minote-pdf::LopdfEditor<br/>(vector PDF + XObjects)"]
 ```
 
 | Layer | Crate / Module | Responsibility |
 | :--- | :--- | :--- |
-| `L0` | `crates/minote-core` | Core domain types (`DocId`, `PageId`, `StrokeId`...), 5 coordinate spaces + `PageTransform`, `PenSample`, `ThemeTokens`, `PageRevisions`, `MiNoteError`. |
-| `L1` | `crates/minote-pdf` | `PdfBackend` trait, `HayroPdfBackend` (`memmap2` + `512×512` tiles), `PdfRenderPool`, `TextCollector`, `ReadingPreset`, `LopdfEditor` & vector PDF export. |
-| `L2` | `crates/minote-engine` | `StrokeBuilder` (`OneEuroFilter`, `MotionPredictor`), `brush` ribbon contour, `SmartShape`, `StrokeSpatialIndex` (`rstar` R-Tree), `NoteDocument`, `ViewportEngine`. |
-| `L3` | `crates/minote-storage` | `atomic_write_bytes`, `binary_ink` (`MNIK` + `CRC32`), `LruTileCache`, `LibraryDb` (SQLite WAL + FTS5), `OperationJournal`, `HistoryManager`, `.minote` archive. |
-| `L3` | `crates/minote-graphics` | 6-layer `tiny-skia` compositor (`Paper` ➔ `PDF` ➔ `Objects/Tape` ➔ `Committed Ink` ➔ `Live Ink/Laser` ➔ `Overlay/Lasso/Ruler`), `StaticPageCache`, `render_viewport_cover_thumbnail`. |
-| `L4` | `crates/minote-platform` | `Win32PenProvider` (`SetWindowSubclass`, `GetPointerPenInfoHistory`, `Wintab32.dll` presence probe) and `FallbackPenProvider`. |
-| `L5` | `crates/minote-ffi` | Builds `minote_ffi.dll` (`cdylib`), JSON command dispatch, `FrameRenderWorker`, background cover thumbnail generation. |
-| `L6` | `minote.desktop.flutter` | Flutter Desktop app (`MiNotes.exe`), custom Win32 borderless window, Library, Editor, Live GPU Overlay (`ui.Vertices`). |
+| `L0` | `crates/minote-core` | Pure domain types (`DocId`, `PageId`, `StrokeId`...), 5 coordinate spaces + `PageTransform` + `Tile`, `ReadingPreset`/`ReadingColors` (data only), `PenSample`, `PenEvent`, `PenInputProvider`, `PlatformCapabilities`, `ThemeTokens`, `PageRevisions`, `MiNoteError`. |
+| `L1` | `crates/minote-pdf` | `PdfBackend` trait, `HayroPdfBackend` (`memmap2` + `512×512` tiles), `PdfRenderPool`, `TextCollector`, `ReadingParams` & pixel recolor, `LopdfEditor` & vector PDF export. |
+| `L2` | `crates/minote-engine` | `StrokeBuilder` (`OneEuroFilter`, `MotionPredictor`), `brush` ribbon contour, `SmartShape`, `StrokeSpatialIndex` (`rstar` R-Tree), `NoteDocument`, `ViewportEngine`. No dependency on `minote-pdf`. |
+| `L3` | `crates/minote-storage` | `atomic_write_bytes`, `binary_ink` (`MNIK` + `CRC32`), `LibraryDb` (SQLite WAL + FTS5), `OperationJournal`, `HistoryManager`, `.minote` archive. No dependency on `minote-pdf`. |
+| `L3` | `crates/minote-graphics` | 6-layer `tiny-skia` compositor (`Paper` ➔ `PDF` ➔ `Objects/Tape` ➔ `Committed Ink` ➔ `Live Ink/Laser` ➔ `Overlay/Lasso/Ruler`), `StaticPageCache`, `LruTileCache` (`tile_cache.rs`). No dependency on `minote-storage`. |
+| `L4` | `crates/minote-platform` | `Win32PenProvider` (`SetWindowSubclass`, `GetPointerPenInfoHistory`, `Wintab32.dll` probe) and `FallbackPenProvider`, implementing `minote_core::PenInputProvider` via `drain_events`. |
+| `L4` | `crates/minote-app` | Headless `MiNoteApp` (zero `unsafe`, zero `rfd`): `commands/`, `input/` (palm rejection 300ms), `runtime.rs`, `dialog.rs` (`FileDialogPort`), `export/pdf_builder.rs`, `bridge/` (`dto`, `snapshot`, `worker`, `cover_thumb`), and integration tests without C-ABI. |
+| `L5` | `crates/minote-ffi` | Thin `cdylib` C-ABI bridge (`minote_ffi.dll` / `libminote_ffi.so`), 20 `extern "C"` functions (including `minote_pen_input_batch`), `ffi_guard_*`, `ENGINE_POISONED`, `RfdFileDialog` (non-Android). |
+| `L6` | `minote.desktop.flutter` & `minote.android.flutter` | Separate Flutter shells: Desktop (`MiNotes.exe`, custom Win32 borderless window, GPU overlay) and Android (`arm64-v8a` APK, unbuffered stylus dispatch + historical `MotionEvent` replay). |
 
 ---
 
@@ -83,9 +103,10 @@ flowchart TD
 
 ```text
 MiNotes/
-├── Cargo.toml                  # Rust workspace (7 crates, Edition 2024, unsafe_code = "deny")
+├── Cargo.toml                  # Rust workspace (8 crates, Edition 2024, unsafe_code = "deny")
 ├── Cargo.lock                  # Locked Rust dependency tree
 ├── build.bat                   # End-to-end Windows verification, build, and smoke-test script
+├── build_android.bat           # End-to-end Android verification & release APK build script
 ├── clippy.toml                 # Clippy complexity thresholds
 ├── rustfmt.toml                # Rust formatting rules (max_width = 110)
 ├── workflow.md                 # Internal technical specification & runtime workflows (SSOT)
@@ -97,15 +118,17 @@ MiNotes/
 │   ├── minote-storage/
 │   ├── minote-graphics/
 │   ├── minote-platform/
+│   ├── minote-app/
 │   └── minote-ffi/
-└── minote.desktop.flutter/
-    ├── pubspec.yaml            # Flutter dependencies (material_ui, ffi, cupertino_icons)
-    ├── windows/                # Win32 runner (borderless chrome & bundles minote_ffi.dll)
-    ├── lib/
-    │   ├── main.dart           # App entry point, global shortcuts, AnimatedSwitcher Library <-> Editor
-    │   ├── core/               # Design tokens, FFI bridge, Win32 controls, AppState & PenState
-    │   └── ui/                 # Library, Editor, Dialogs, Window Chrome, Floating Pills
-    └── test/widget_test.dart   # Widget tests for Design Tokens, Chrome & Tab Strip
+├── minote.desktop.flutter/
+│   ├── pubspec.yaml            # Flutter dependencies (material_ui, ffi, cupertino_icons)
+│   ├── windows/                # Win32 runner (borderless chrome & bundles minote_ffi.dll)
+│   ├── lib/
+│   │   ├── main.dart           # App entry point, global shortcuts, AnimatedSwitcher Library <-> Editor
+│   │   ├── core/               # Design tokens, FFI bridge, Win32 controls, AppState & PenState
+│   │   └── ui/                 # Library, Editor, Dialogs, Window Chrome, Floating Pills
+│   └── test/widget_test.dart   # Widget tests for Design Tokens, Chrome & Tab Strip
+└── minote.android.flutter/     # Independent Android Flutter app (arm64-v8a, API 24+, libminote_ffi.so)
 ```
 
 ---
