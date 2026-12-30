@@ -12,12 +12,11 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use minote_core::{ColorRgba, DocId, FolderId, MiNoteError, PageId, Result};
+use minote_core::{ColorRgba, DocId, FolderId, MiNoteError, PageId, ReadingColors, Result};
 use minote_engine::{
     DocumentKind, DocumentSummary, ImageObject, NoteDocument, Page, PageBackground, ShapeObject,
     TapeObject, TextObject,
 };
-use minote_pdf::ReadingColors;
 
 use crate::atomic::atomic_write_bytes;
 use crate::binary_ink::{decode_page_ink, encode_page_ink};

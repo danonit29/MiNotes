@@ -292,9 +292,10 @@ impl PdfBackend for HayroPdfBackend {
         }))
         .map_err(|_| PdfError::Render(format!("panic rendering page {}", request.page + 1)))?;
 
-        request
-            .reading_colors
-            .apply_to_premul_rgba(&mut result.rgba_premul);
+        crate::reading::apply_reading_colors_to_premul_rgba(
+            request.reading_colors,
+            &mut result.rgba_premul,
+        );
         Ok(result)
     }
 

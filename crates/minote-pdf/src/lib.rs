@@ -19,5 +19,8 @@ pub use export::pdf_export::{
 };
 pub use hayro_backend::{AutoPdfBackend, HayroPdfBackend};
 pub use pool::{PdfRenderJobResult, PdfRenderPool};
-pub use reading::{ReadingColors, ReadingParams, ReadingPreset};
+pub use reading::{
+    ReadingColors, ReadingParams, ReadingPreset, apply_reading_colors_to_premul_rgba,
+    reading_params,
+};
 pub use text_extract::{PageText, SearchHit, TextGlyph, extract_page_text};

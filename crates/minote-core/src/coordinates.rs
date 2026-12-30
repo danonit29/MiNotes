@@ -145,6 +145,14 @@ pub fn transform_screen_to_page(m_viewport: Mat3, m_page: Mat3, s: ScreenPoint) 
     PagePoint { x: out.x, y: out.y }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Tile {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

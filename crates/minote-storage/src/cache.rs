@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 
-use minote_pdf::Tile;
+use minote_core::Tile;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CachedTileKey {

@@ -5,9 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use minote_core::{
     ColorRgba, DocId, FolderId, ObjectId, PageId, PageRevisions, PaperColor, PaperSize,
-    PaperTemplate,
+    PaperTemplate, ReadingColors,
 };
-use minote_pdf::ReadingColors;
 
 use crate::ink::Stroke;
 use crate::selection::StrokeSpatialIndex;

@@ -9,10 +9,8 @@ workspace = true
 
 [dependencies]
 minote-core = { workspace = true }
-minote-pdf = { workspace = true }
 glam = { workspace = true }
 ink-stroke-modeler-rs = { workspace = true }
-kurbo = { workspace = true }
 rstar = { workspace = true }
 serde = { workspace = true }
 chrono = { workspace = true }

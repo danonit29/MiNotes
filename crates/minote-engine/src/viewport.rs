@@ -1,5 +1,4 @@
-use minote_core::{PT_TO_PX_AT_100, PagePoint, PageTransform, ScreenPoint};
-use minote_pdf::Tile;
+use minote_core::{PT_TO_PX_AT_100, PagePoint, PageTransform, ScreenPoint, Tile};
 use serde::{Deserialize, Serialize};
 
 use crate::document::Page;

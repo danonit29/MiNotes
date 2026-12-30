@@ -39,13 +39,7 @@ pub struct OutlineItem {
     pub children: Vec<OutlineItem>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Tile {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
+pub use minote_core::Tile;
 
 #[derive(Clone, Debug)]
 pub struct RenderRequest {
