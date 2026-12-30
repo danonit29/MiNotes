@@ -7,6 +7,7 @@ members = [
     "crates/minote-storage",
     "crates/minote-graphics",
     "crates/minote-platform",
+    "crates/minote-app",
     "crates/minote-ffi",
 ]
 
@@ -22,6 +23,7 @@ minote-engine = { path = "crates/minote-engine" }
 minote-storage = { path = "crates/minote-storage" }
 minote-graphics = { path = "crates/minote-graphics" }
 minote-platform = { path = "crates/minote-platform" }
+minote-app = { path = "crates/minote-app" }
 
 glam = "0.29"
 ink-stroke-modeler-rs = "0.1"

@@ -3,7 +3,6 @@
 use minote_core::{PenBackendMode, ThemeMode, ToolKind, pen::PenButtonAction};
 use minote_engine::{DocumentKind, LibraryFilter, PageBackground, PageLayoutMode, ShapeStrokeStyle};
 use minote_pdf::{OutlineItem, ReadingPreset};
-use minote_platform::detect_platform_capabilities;
 
 use crate::MiNoteEngineHandle;
 use crate::bridge::dto::{
@@ -212,7 +211,7 @@ impl MiNoteEngineHandle {
             )
         };
 
-        let caps = detect_platform_capabilities();
+        let caps = self.platform_caps;
         let (filter_name, folder_str) = match self.filter {
             LibraryFilter::AllDocuments => ("all".to_string(), String::new()),
             LibraryFilter::Favorites => ("favorites".to_string(), String::new()),

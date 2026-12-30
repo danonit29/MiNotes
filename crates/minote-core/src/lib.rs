@@ -15,7 +15,10 @@ pub use coordinates::{
 };
 pub use error::{MiNoteError, Result};
 pub use ids::{DocId, FolderId, LayerId, ObjectId, PageId, StrokeId};
-pub use pen::{PenBackendMode, PenConfig, PenSample, PointerKind, PressureCurve, monotonic_us};
+pub use pen::{
+    PenBackendMode, PenConfig, PenEvent, PenInputProvider, PenSample, PlatformCapabilities,
+    PointerKind, PressureCurve, monotonic_us,
+};
 pub use reading::{ReadingColors, ReadingPreset};
 pub use revision::PageRevisions;
 pub use theme::{ThemeMode, ThemeTokens};

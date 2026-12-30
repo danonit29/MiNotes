@@ -1589,6 +1589,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "minote-app"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "image",
+ "log",
+ "minote-core",
+ "minote-engine",
+ "minote-graphics",
+ "minote-pdf",
+ "minote-storage",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "minote-core"
 version = "0.1.0"
 dependencies = [
@@ -1616,19 +1633,12 @@ dependencies = [
 name = "minote-ffi"
 version = "0.1.0"
 dependencies = [
- "chrono",
- "image",
  "log",
+ "minote-app",
  "minote-core",
- "minote-engine",
- "minote-graphics",
- "minote-pdf",
  "minote-platform",
- "minote-storage",
  "rfd",
- "serde",
  "serde_json",
- "uuid",
 ]
 
 [[package]]

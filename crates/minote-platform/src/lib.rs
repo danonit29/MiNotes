@@ -5,30 +5,7 @@ pub mod windows;
 
 use std::sync::OnceLock;
 
-use crossbeam_channel::Receiver;
-use minote_core::{PenBackendMode, PenSample};
-
-#[derive(Clone, Copy, Debug)]
-pub enum PenEvent {
-    Down(PenSample),
-    Move(PenSample),
-    Up(PenSample),
-    Hover(PenSample),
-    Leave,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PlatformCapabilities {
-    pub windows_ink_available: bool,
-    pub wintab_driver_detected: bool,
-}
-
-pub trait PenInputProvider {
-    fn capabilities(&self) -> PlatformCapabilities;
-    fn receiver(&self) -> &Receiver<PenEvent>;
-    fn set_backend_mode(&self, mode: PenBackendMode);
-    fn set_canvas_bounds(&self, x: f32, y: f32, w: f32, h: f32);
-}
+pub use minote_core::{PenEvent, PenInputProvider, PlatformCapabilities};
 
 static CACHED_CAPABILITIES: OnceLock<PlatformCapabilities> = OnceLock::new();
 

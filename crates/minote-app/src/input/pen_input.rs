@@ -723,9 +723,14 @@ impl MiNoteEngineHandle {
             ToolKind::ImageTool => {
                 if kind_code == 2 {
                     let assets_dir = self.workspace.doc_dir(doc_id).join("assets");
-                    if let Some(img) =
-                        insert_image_dialog_at(&assets_dir, &jp, session, page_idx, page_pt)
-                    {
+                    if let Some(img) = insert_image_dialog_at(
+                        self.file_dialog.as_ref(),
+                        &assets_dir,
+                        &jp,
+                        session,
+                        page_idx,
+                        page_pt,
+                    ) {
                         self.lasso.clear();
                         self.lasso.page_index = Some(page_idx);
                         self.lasso.selected_images.push(img.id);
@@ -852,24 +857,18 @@ fn recent_stroke_endpoints(page: &minote_engine::Page) -> Vec<minote_core::PageP
 }
 
 pub(crate) fn insert_image_dialog_at(
+    file_dialog: &dyn crate::dialog::FileDialogPort,
     assets_dir: &std::path::Path,
     journal_path: &std::path::Path,
     session: &mut crate::OpenDocSession,
     page_idx: usize,
     page_pt: minote_core::PagePoint,
 ) -> Option<ImageObject> {
-    #[cfg(not(target_os = "android"))]
-    {
-        let src_path = rfd::FileDialog::new()
-            .add_filter("Images & SVG", &["png", "jpg", "jpeg", "webp", "svg", "svgz"])
-            .pick_file()?;
-        insert_image_from_path_at(assets_dir, journal_path, session, page_idx, page_pt, &src_path)
-    }
-    #[cfg(target_os = "android")]
-    {
-        let _ = (assets_dir, journal_path, session, page_idx, page_pt);
-        None
-    }
+    let src_path = file_dialog.pick_file(
+        "Images & SVG",
+        &["png", "jpg", "jpeg", "webp", "svg", "svgz"],
+    )?;
+    insert_image_from_path_at(assets_dir, journal_path, session, page_idx, page_pt, &src_path)
 }
 
 pub(crate) fn insert_image_from_path_at(

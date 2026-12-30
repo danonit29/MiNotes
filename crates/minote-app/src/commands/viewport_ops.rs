@@ -324,6 +324,7 @@ impl MiNoteEngineHandle {
                         (idx, pt)
                     });
                 if let Some(img) = crate::input::pen_input::insert_image_dialog_at(
+                    self.file_dialog.as_ref(),
                     &assets_dir,
                     &jp,
                     s,

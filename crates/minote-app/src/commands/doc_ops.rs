@@ -167,15 +167,14 @@ impl MiNoteEngineHandle {
         };
         match kind {
             "import" => {
-                #[cfg(not(target_os = "android"))]
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("PDF & MiNotes", &["pdf", "minote"])
-                    .pick_file()
+                if let Some(path) = self
+                    .file_dialog
+                    .pick_file("PDF & MiNotes", &["pdf", "minote"])
                 {
                     self.import_file_from_path(&path);
+                } else if cfg!(target_os = "android") {
+                    self.set_status("Use Android file picker to import files", true);
                 }
-                #[cfg(target_os = "android")]
-                self.set_status("Use Android file picker to import files", true);
             }
             "notebook" => {
                 let doc = NoteDocument::new_notebook(

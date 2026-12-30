@@ -7,7 +7,7 @@ use minote_storage::atomic_write_bytes;
 
 use crate::MiNoteEngineHandle;
 
-use super::pdf::compute_whiteboard_export_crop;
+use crate::export::pdf_builder::compute_whiteboard_export_crop;
 use super::sanitize_export_stem;
 
 pub(super) fn encode_image_bytes(
@@ -97,7 +97,7 @@ impl MiNoteEngineHandle {
             let stem = sanitize_export_stem(&title);
             let page_idx = current_page.min(page_count - 1);
             let out_path = if is_all {
-                let Some(dir) = rfd::FileDialog::new().pick_folder() else {
+                let Some(dir) = self.file_dialog.pick_folder() else {
                     return;
                 };
                 dir
@@ -107,10 +107,9 @@ impl MiNoteEngineHandle {
                 } else {
                     format!("{stem}.{ext}")
                 };
-                let Some(file) = rfd::FileDialog::new()
-                    .set_file_name(&default_name)
-                    .add_filter(filter_label, &[ext])
-                    .save_file()
+                let Some(file) = self
+                    .file_dialog
+                    .save_file(&default_name, filter_label, &[ext])
                 else {
                     return;
                 };

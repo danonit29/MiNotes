@@ -21,6 +21,28 @@ pub enum PointerKind {
     Mouse,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum PenEvent {
+    Down(PenSample),
+    Move(PenSample),
+    Up(PenSample),
+    Hover(PenSample),
+    Leave,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlatformCapabilities {
+    pub windows_ink_available: bool,
+    pub wintab_driver_detected: bool,
+}
+
+pub trait PenInputProvider: Send {
+    fn capabilities(&self) -> PlatformCapabilities;
+    fn drain_events(&self, out: &mut Vec<PenEvent>);
+    fn set_backend_mode(&self, mode: PenBackendMode);
+    fn set_canvas_bounds(&self, x: f32, y: f32, w: f32, h: f32);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum PenBackendMode {
     #[default]

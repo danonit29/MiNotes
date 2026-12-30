@@ -1,594 +1,711 @@
-use std::collections::{HashMap, HashSet};
+//! Thin C-ABI FFI bridge forwarding calls from Flutter Desktop & Android to `minote-app`.
+#![allow(unsafe_code)]
+
+use std::ffi::{CStr, CString, c_char};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
-use minote_core::{
-    ColorRgba, DocId, PagePoint, PageTransform, ScreenPoint, ToolKind,
-};
-use minote_engine::document::PageLoadState;
-use minote_engine::{
-    LaserTrailPoint, LassoState, LibraryFilter, NoteDocument, RulerState, ShapeKind,
-    ShapeStrokeStyle, StrokeBuilder, ViewportEngine,
-};
-use minote_graphics::{LruTileCache, OverlayCursor, StaticPageCache};
-use minote_pdf::{AutoPdfBackend, OutlineItem, PdfHandle, PdfRenderPool, SearchHit};
-use minote_platform::PenInputProvider;
-use minote_storage::{AppSettings, HistoryManager, MiNoteWorkspace, ReadingPosition};
+use minote_app::{MiNoteApp, PenInputPacket};
+use minote_platform::detect_platform_capabilities;
+#[cfg(target_os = "windows")]
+use minote_platform::windows::Win32PenProvider;
 
-mod bridge;
-mod commands;
-mod input;
-mod seed;
+#[cfg(not(target_os = "android"))]
+mod rfd_dialog;
 
-use bridge::worker::FrameRenderWorker;
-use input::shape_ops::ActiveLassoTransform;
-use seed::seed_sample_data_if_empty;
-pub(crate) const PALETTE: [ColorRgba; 6] = [
-    ColorRgba::rgb(22, 22, 24),
-    ColorRgba::rgb(211, 50, 64),
-    ColorRgba::rgb(37, 99, 235),
-    ColorRgba::rgb(22, 163, 74),
-    ColorRgba::rgb(250, 204, 21),
-    ColorRgba::rgb(147, 51, 234),
-];
+pub type MiNoteEngineHandle = MiNoteApp;
 
-#[derive(Clone, Debug)]
-pub(crate) struct PendingSaveMeta {
-    pub page_count: usize,
-    pub modified_at: chrono::DateTime<chrono::Utc>,
+static ENGINE_POISONED: AtomicBool = AtomicBool::new(false);
+
+fn is_engine_poisoned() -> bool {
+    ENGINE_POISONED.load(Ordering::Acquire)
 }
 
-pub(crate) struct OpenDocSession {
-    pub doc: NoteDocument,
-    pub history: HistoryManager,
-    pub viewport: ViewportEngine,
-    pub pdf_handle: Option<PdfHandle>,
-    pub outline: Vec<OutlineItem>,
-    pub search_hits: Vec<SearchHit>,
-    /// Pages whose `.ink` must NOT be overwritten on save (`Unloaded` or `Failed`).
-    pub unhydrated_page_ids: HashSet<minote_core::PageId>,
-    /// Explicit 3-state `.ink` hydration tracking per page (`Unloaded | Loaded | Failed`).
-    pub page_load_states: HashMap<minote_core::PageId, PageLoadState>,
-    pub saved_page_tags: HashMap<minote_core::PageId, u64>,
-    pub saved_page_count: usize,
-    pub saved_modified_at: chrono::DateTime<chrono::Utc>,
-    pub saved_reading_pos: Option<(usize, u32, i32)>,
-    pub pending_saves: HashMap<u64, PendingSaveMeta>,
+#[cfg(test)]
+fn reset_engine_poisoned_for_test() {
+    ENGINE_POISONED.store(false, Ordering::Release);
 }
 
-pub(crate) fn initial_page_load_states(
-    doc: &NoteDocument,
-    unhydrated_page_ids: &HashSet<minote_core::PageId>,
-) -> HashMap<minote_core::PageId, PageLoadState> {
-    doc.pages
-        .iter()
-        .map(|p| {
-            let state = if unhydrated_page_ids.contains(&p.id) {
-                PageLoadState::Unloaded
-            } else {
-                PageLoadState::Loaded
-            };
-            (p.id, state)
-        })
-        .collect()
+fn poisoned_json_ptr() -> *mut c_char {
+    CString::new(r#"{"error":"ENGINE_POISONED"}"#)
+        .map(CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
 }
 
-impl OpenDocSession {
-    pub(crate) fn page_load_state(&self, page_id: minote_core::PageId) -> PageLoadState {
-        if let Some(&state) = self.page_load_states.get(&page_id) {
-            state
-        } else if self.unhydrated_page_ids.contains(&page_id) {
-            PageLoadState::Unloaded
-        } else {
-            PageLoadState::Loaded
+fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic payload".to_string()
+    }
+}
+
+fn try_emergency_dump_marker(handle: *mut MiNoteEngineHandle, reason: &str) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return;
+        }
+        // SAFETY: Caller only passes the live handle pointer just panicked on inside the same FFI call.
+        let app = unsafe { &*handle };
+        app.emergency_dump_marker(reason);
+    }));
+}
+
+fn ffi_guard_readonly_impl<T, F>(fn_name: &str, fallback: T, f: F) -> T
+where
+    F: FnOnce() -> T,
+{
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(val) => val,
+        Err(payload) => {
+            let msg = panic_payload_message(payload.as_ref());
+            log::error!("FFI readonly panic in {fn_name}: {msg}");
+            fallback
         }
     }
+}
 
-    pub(crate) fn skip_ink_page_ids(&self) -> HashSet<minote_core::PageId> {
-        let mut skip = self.unhydrated_page_ids.clone();
-        for (&page_id, &state) in &self.page_load_states {
-            if state != PageLoadState::Loaded {
-                skip.insert(page_id);
+fn ffi_guard_mut_impl<T, F>(fn_name: &str, fallback: T, f: F) -> T
+where
+    F: FnOnce() -> T,
+{
+    ffi_guard_mut_with_dump(fn_name, fallback, |_| {}, f)
+}
+
+fn ffi_guard_mut_with_dump<T, F, D>(fn_name: &str, fallback: T, on_panic: D, f: F) -> T
+where
+    F: FnOnce() -> T,
+    D: FnOnce(&str),
+{
+    if is_engine_poisoned() {
+        log::warn!("FFI mut call {fn_name} rejected: ENGINE_POISONED");
+        return fallback;
+    }
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(val) => val,
+        Err(payload) => {
+            let msg = panic_payload_message(payload.as_ref());
+            ENGINE_POISONED.store(true, Ordering::Release);
+            log::error!("FFI mut panic in {fn_name}: {msg} (engine poisoned)");
+            on_panic(&msg);
+            fallback
+        }
+    }
+}
+
+macro_rules! ffi_guard_readonly {
+    ($name:expr, $fallback:expr, $body:block) => {
+        ffi_guard_readonly_impl($name, $fallback, || $body)
+    };
+}
+
+macro_rules! ffi_guard_mut {
+    ($name:expr, $fallback:expr, $body:block) => {
+        ffi_guard_mut_impl($name, $fallback, || $body)
+    };
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FfiPenSample {
+    pub kind_code: i32,
+    pub pointer_kind: i32,
+    pub x: f32,
+    pub y: f32,
+    pub pressure: f32,
+    pub tilt_x: f32,
+    pub tilt_y: f32,
+    pub hover: i32,
+    pub barrel: i32,
+    pub eraser: i32,
+    pub timestamp_us: u64,
+}
+
+impl From<FfiPenSample> for PenInputPacket {
+    fn from(s: FfiPenSample) -> Self {
+        Self {
+            kind_code: s.kind_code,
+            pointer_kind: s.pointer_kind,
+            x: s.x,
+            y: s.y,
+            pressure: s.pressure,
+            tilt_x: s.tilt_x,
+            tilt_y: s.tilt_y,
+            hover: s.hover != 0,
+            barrel: s.barrel != 0,
+            eraser: s.eraser != 0,
+            timestamp_us: s.timestamp_us,
+        }
+    }
+}
+
+const MAX_PEN_BATCH_LEN: usize = 4096;
+
+/// # Safety
+/// `data_dir_utf8` must be null or point to a valid null-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_engine_new(data_dir_utf8: *const c_char) -> *mut MiNoteEngineHandle {
+    ffi_guard_readonly!("minote_engine_new", std::ptr::null_mut(), {
+        let dir = if data_dir_utf8.is_null() {
+            PathBuf::from("MiNoteData")
+        } else {
+            // SAFETY: Caller passes a valid null-terminated UTF-8 path string or null.
+            let s = unsafe { CStr::from_ptr(data_dir_utf8) }.to_string_lossy();
+            PathBuf::from(s.as_ref())
+        };
+
+        match MiNoteApp::new(dir) {
+            Ok(mut app) => {
+                app.set_platform_capabilities(detect_platform_capabilities());
+                #[cfg(not(target_os = "android"))]
+                app.set_file_dialog(Box::new(rfd_dialog::RfdFileDialog));
+                Box::into_raw(Box::new(app))
+            }
+            Err(e) => {
+                log::error!("minote_engine_new failed: {e}");
+                std::ptr::null_mut()
             }
         }
-        skip
-    }
+    })
+}
 
-    pub(crate) fn record_page_load_result(&mut self, page_id: minote_core::PageId, loaded: bool) {
-        if loaded {
-            self.page_load_states.insert(page_id, PageLoadState::Loaded);
-            self.unhydrated_page_ids.remove(&page_id);
-        } else {
-            // Keep page_id in unhydrated_page_ids so save_document_selective never overwrites .ink.
-            self.page_load_states.insert(page_id, PageLoadState::Failed);
-            self.unhydrated_page_ids.insert(page_id);
+/// # Safety
+/// `handle` must be null or a pointer returned by `minote_engine_new` that has not yet been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_engine_free(handle: *mut MiNoteEngineHandle) {
+    ffi_guard_readonly!("minote_engine_free", (), {
+        if !handle.is_null() {
+            // SAFETY: Handle was allocated by Box::into_raw in minote_engine_new.
+            let app = unsafe { Box::from_raw(handle) };
+            if is_engine_poisoned() {
+                log::warn!("minote_engine_free: skipping save_all_open because ENGINE_POISONED");
+            } else {
+                app.save_all_open();
+            }
         }
+    })
+}
+
+/// # Safety
+/// `ptr` must be null or a string pointer returned by `minote_dispatch_json` / `minote_get_hud_json`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_free_string(ptr: *mut c_char) {
+    ffi_guard_readonly!("minote_free_string", (), {
+        if !ptr.is_null() {
+            // SAFETY: String was created by CString::into_raw.
+            let _ = unsafe { CString::from_raw(ptr) };
+        }
+    })
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer and `cmd_json` must be null or a valid UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_dispatch_json(
+    handle: *mut MiNoteEngineHandle,
+    cmd_json: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
     }
-}
-
-pub(crate) fn snapshot_page_tags(doc: &NoteDocument) -> HashMap<minote_core::PageId, u64> {
-    doc.pages
-        .iter()
-        .enumerate()
-        .map(|(idx, p)| (p.id, doc.revisions.tag_for(idx)))
-        .collect()
-}
-
-pub(crate) fn session_has_unsaved_doc(s: &OpenDocSession) -> bool {
-    if s.doc.modified_at != s.saved_modified_at || s.doc.pages.len() != s.saved_page_count {
-        return true;
-    }
-    s.doc
-        .pages
-        .iter()
-        .enumerate()
-        .any(|(idx, p)| s.saved_page_tags.get(&p.id) != Some(&s.doc.revisions.tag_for(idx)))
-}
-
-pub(crate) fn reading_pos_key(viewport: &ViewportEngine) -> (usize, u32, i32) {
-    (
-        viewport.current_page,
-        (viewport.zoom * 1000.0).round() as u32,
-        viewport.scroll_y.round() as i32,
+    ffi_guard_mut_with_dump(
+        "minote_dispatch_json",
+        poisoned_json_ptr(),
+        |msg| try_emergency_dump_marker(handle, msg),
+        || {
+            // SAFETY: Caller passes a live handle from minote_engine_new and a valid C string.
+            let app = unsafe { &mut *handle };
+            let raw_owned = if cmd_json.is_null() {
+                None
+            } else {
+                // SAFETY: Null-terminated UTF-8 JSON command string.
+                Some(unsafe { CStr::from_ptr(cmd_json) }.to_string_lossy().into_owned())
+            };
+            let out = app.dispatch_command_json(raw_owned.as_deref(), is_engine_poisoned());
+            CString::new(out)
+                .map(CString::into_raw)
+                .unwrap_or(std::ptr::null_mut())
+        },
     )
 }
 
-pub struct MiNoteEngineHandle {
-    pub(crate) workspace: MiNoteWorkspace,
-    pub(crate) settings: AppSettings,
-    pub(crate) filter: LibraryFilter,
-    pub(crate) search_query: String,
-    pub(crate) sessions: HashMap<DocId, OpenDocSession>,
-    pub(crate) tab_order: Vec<DocId>,
-    pub(crate) active_doc_id: Option<DocId>,
-    pub(crate) active_tool: ToolKind,
-    pub(crate) active_color_index: usize,
-    pub(crate) stroke_width_pt: f32,
-    pub(crate) stroke_builder: StrokeBuilder,
-    pub(crate) lasso: LassoState,
-    pub(crate) ruler: RulerState,
-    pub(crate) laser_trail: Vec<LaserTrailPoint>,
-    pub(crate) cursor: Option<OverlayCursor>,
-    pub(crate) tile_cache: Arc<Mutex<LruTileCache>>,
-    pub(crate) page_cache: StaticPageCache,
-    pub(crate) render_worker: FrameRenderWorker,
-    pub(crate) hw_pen: Option<Box<dyn PenInputProvider + Send>>,
-    pub(crate) pdf_epoch: u64,
-    pub(crate) page_pdf_epochs: HashMap<u32, u64>,
-    pub(crate) last_rendered_anchor: Option<(u32, f32, f32, f32, f32, f32)>,
-    pub(crate) pdf_backend: AutoPdfBackend,
-    pub(crate) pdf_pool: PdfRenderPool,
-    pub(crate) pdf_wakeup: Arc<AtomicBool>,
-    pub(crate) last_zoom_at: Option<Instant>,
-    pub(crate) pending_high_res_tiles: bool,
-    pub(crate) active_zoom_gen: u64,
-    pub(crate) dirty_canvas: bool,
-    pub(crate) last_drag_screen: Option<ScreenPoint>,
-    pub(crate) last_canvas_w: f32,
-    pub(crate) last_canvas_h: f32,
-    pub(crate) dpi_scale: f32,
-    pub(crate) frame_buffer: Vec<u8>,
-    pub(crate) thumb_buffer: Vec<u8>,
-    pub(crate) live_preview_buffer: Vec<f32>,
-    pub(crate) status_message: String,
-    pub(crate) status_seq: u64,
-    pub(crate) status_is_error: bool,
-    pub(crate) last_pen_pressure: f32,
-    pub(crate) last_pen_tilt_x: f32,
-    pub(crate) last_pen_tilt_y: f32,
-    pub(crate) last_pen_hover: bool,
-    pub(crate) pen_ts_anchor: Option<(u64, u64)>,
-    pub(crate) last_stylus_event_us: u64,
-    pub(crate) active_pen_xform: Option<(usize, PageTransform)>,
-    pub(crate) barrel_was_down: bool,
-    pub(crate) active_shape_kind: ShapeKind,
-    pub(crate) active_shape_style: ShapeStrokeStyle,
-    pub(crate) shape_fill_enabled: bool,
-    pub(crate) eraser_radius_pt: f32,
-    pub(crate) eraser_deletes_tape: bool,
-    pub(crate) tape_height_pt: f32,
-    pub(crate) tape_color: minote_core::ColorRgba,
-    pub(crate) tape_toggle_seq: u64,
-    pub(crate) tape_drag: Option<(usize, PagePoint, PagePoint)>,
-    pub(crate) straight_highlighter: bool,
-    pub(crate) laser_seq: u64,
-    pub(crate) shape_drag: Option<(usize, PagePoint, PagePoint)>,
-    pub(crate) lasso_transform: Option<ActiveLassoTransform>,
-    pub(crate) editing_text: Option<(usize, minote_core::ObjectId, [f32; 4])>,
-    pub(crate) next_save_seq: u64,
+/// # Safety
+/// `handle` must be a valid live engine pointer and `pointer_kind` must be a valid pointer code.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn minote_pen_input(
+    handle: *mut MiNoteEngineHandle,
+    kind_code: i32,
+    x: f32,
+    y: f32,
+    pressure: f32,
+    tilt_x: f32,
+    tilt_y: f32,
+    hover: i32,
+    barrel: i32,
+    eraser: i32,
+    pointer_kind: i32,
+    timestamp_us: u64,
+) -> i32 {
+    ffi_guard_mut!("minote_pen_input", 0, {
+        if handle.is_null() {
+            return 0;
+        }
+        // SAFETY: Caller passes a valid live handle.
+        let app = unsafe { &mut *handle };
+        let packet = PenInputPacket {
+            kind_code,
+            pointer_kind,
+            x,
+            y,
+            pressure,
+            tilt_x,
+            tilt_y,
+            hover: hover != 0,
+            barrel: barrel != 0,
+            eraser: eraser != 0,
+            timestamp_us,
+        };
+        i32::from(app.apply_pen_packet(packet))
+    })
 }
 
-impl MiNoteEngineHandle {
-    pub(crate) fn new(root: PathBuf) -> minote_core::Result<Self> {
-        let workspace = MiNoteWorkspace::open(root)?;
-        seed_sample_data_if_empty(&workspace)?;
-        let settings = workspace.load_settings();
-        let smoothing = settings.pen.smoothing_strength;
-        let wakeup = Arc::new(AtomicBool::new(false));
-        let wakeup_clone = wakeup.clone();
-        let pdf_pool = PdfRenderPool::new(2, move || {
-            wakeup_clone.store(true, Ordering::Release);
-        });
+/// # Safety
+/// `handle` must be a valid live engine pointer and `samples` must point to at least `count` initialized `FfiPenSample` values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_pen_input_batch(
+    handle: *mut MiNoteEngineHandle,
+    samples: *const FfiPenSample,
+    count: usize,
+) -> i32 {
+    ffi_guard_mut!("minote_pen_input_batch", 0, {
+        if handle.is_null() || samples.is_null() || count == 0 {
+            return 0;
+        }
+        let safe_count = count.min(MAX_PEN_BATCH_LEN);
+        // SAFETY: Caller passes a valid live handle and a contiguous slice of `count` initialized samples.
+        let app = unsafe { &mut *handle };
+        // SAFETY: Null and zero-length checked above; `safe_count <= count`.
+        let slice = unsafe { std::slice::from_raw_parts(samples, safe_count) };
+        let packets: Vec<PenInputPacket> = slice.iter().copied().map(PenInputPacket::from).collect();
+        i32::from(app.apply_pen_batch(&packets))
+    })
+}
 
-        let tile_cache_bytes = if cfg!(target_os = "android") {
-            64 * 1024 * 1024
+/// # Safety
+/// `handle` must be a valid live engine pointer returned by `minote_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_scroll(
+    handle: *mut MiNoteEngineHandle,
+    dx: f32,
+    dy: f32,
+    ctrl: i32,
+    x: f32,
+    y: f32,
+) -> i32 {
+    ffi_guard_mut!("minote_scroll", 0, {
+        if handle.is_null() {
+            return 0;
+        }
+        // SAFETY: Caller passes a valid live handle.
+        let app = unsafe { &mut *handle };
+        i32::from(app.scroll(dx, dy, ctrl, x, y))
+    })
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer returned by `minote_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_resize_canvas(handle: *mut MiNoteEngineHandle, w: f32, h: f32) -> i32 {
+    ffi_guard_mut!("minote_resize_canvas", 0, {
+        if handle.is_null() {
+            return 0;
+        }
+        // SAFETY: Caller passes a valid live handle.
+        let app = unsafe { &mut *handle };
+        i32::from(app.resize_canvas(w, h))
+    })
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer returned by `minote_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_get_hud_json(handle: *mut MiNoteEngineHandle) -> *mut c_char {
+    ffi_guard_readonly!("minote_get_hud_json", std::ptr::null_mut(), {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: Caller passes a valid live handle.
+        let app = unsafe { &*handle };
+        CString::new(app.hud_json())
+            .map(CString::into_raw)
+            .unwrap_or(std::ptr::null_mut())
+    })
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer returned by `minote_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_poll_pdf(handle: *mut MiNoteEngineHandle) -> i32 {
+    ffi_guard_mut!("minote_poll_pdf", 0, {
+        if handle.is_null() {
+            return 0;
+        }
+        // SAFETY: Caller passes a valid live handle.
+        let app = unsafe { &mut *handle };
+        i32::from(app.poll_pdf_events())
+    })
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer and `out_w`, `out_h`, `out_len` must be valid or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_render_frame(
+    handle: *mut MiNoteEngineHandle,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_len: *mut usize,
+) -> *const u8 {
+    ffi_guard_mut!("minote_render_frame", std::ptr::null(), {
+        if handle.is_null() {
+            return std::ptr::null();
+        }
+        // SAFETY: Caller passes valid handle and output pointers.
+        let app = unsafe { &mut *handle };
+        let Some((frame_w, frame_h, bytes)) = app.render_frame_sync() else {
+            return std::ptr::null();
+        };
+        // SAFETY: Output pointers checked for null before writing.
+        unsafe {
+            if !out_w.is_null() {
+                *out_w = frame_w;
+            }
+            if !out_h.is_null() {
+                *out_h = frame_h;
+            }
+            if !out_len.is_null() {
+                *out_len = bytes.len();
+            }
+        }
+        bytes.as_ptr()
+    })
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer and `out_len` must be valid or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_render_thumbnail(
+    handle: *mut MiNoteEngineHandle,
+    page_index: u32,
+    w: u32,
+    h: u32,
+    out_len: *mut usize,
+) -> *const u8 {
+    ffi_guard_readonly!("minote_render_thumbnail", std::ptr::null(), {
+        if handle.is_null() {
+            return std::ptr::null();
+        }
+        // SAFETY: Caller passes valid handle and out_len pointer.
+        let app = unsafe { &mut *handle };
+        let Some(bytes) = app.render_thumbnail_sync(page_index, w, h) else {
+            return std::ptr::null();
+        };
+        // SAFETY: Output pointer checked for null before writing.
+        unsafe {
+            if !out_len.is_null() {
+                *out_len = bytes.len();
+            }
+        }
+        bytes.as_ptr()
+    })
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer and `out_len` must be valid or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_get_live_stroke_points(
+    handle: *mut MiNoteEngineHandle,
+    out_len: *mut usize,
+) -> *const f32 {
+    ffi_guard_readonly!("minote_get_live_stroke_points", std::ptr::null(), {
+        if handle.is_null() {
+            if !out_len.is_null() {
+                // SAFETY: Caller passes valid or null pointer.
+                unsafe { *out_len = 0 };
+            }
+            return std::ptr::null();
+        }
+        // SAFETY: Caller passes valid handle pointer.
+        let app = unsafe { &mut *handle };
+        let pts = app.live_stroke_points();
+        // SAFETY: Output pointer checked for null before writing.
+        unsafe {
+            if !out_len.is_null() {
+                *out_len = pts.len();
+            }
+        }
+        if pts.is_empty() {
+            std::ptr::null()
         } else {
-            128 * 1024 * 1024
-        };
-        let tile_cache = Arc::new(Mutex::new(LruTileCache::new(tile_cache_bytes)));
-        let render_worker = FrameRenderWorker::new(tile_cache.clone());
-
-        Ok(Self {
-            workspace,
-            settings,
-            filter: LibraryFilter::AllDocuments,
-            search_query: String::new(),
-            sessions: HashMap::new(),
-            tab_order: Vec::new(),
-            active_doc_id: None,
-            active_tool: ToolKind::BallpointPen,
-            active_color_index: 1,
-            stroke_width_pt: 3.0,
-            stroke_builder: StrokeBuilder::new(smoothing),
-            lasso: LassoState::default(),
-            ruler: RulerState::default(),
-            laser_trail: Vec::new(),
-            cursor: None,
-            tile_cache,
-            page_cache: StaticPageCache::with_limits(2, 24 * 1024 * 1024),
-            render_worker,
-            hw_pen: None,
-            pdf_epoch: 0,
-            page_pdf_epochs: HashMap::new(),
-            last_rendered_anchor: None,
-            pdf_backend: AutoPdfBackend::new(),
-            pdf_pool,
-            pdf_wakeup: wakeup,
-            last_zoom_at: None,
-            pending_high_res_tiles: false,
-            active_zoom_gen: 0,
-            dirty_canvas: true,
-            last_drag_screen: None,
-            last_canvas_w: 1024.0,
-            last_canvas_h: 720.0,
-            dpi_scale: 1.0,
-            frame_buffer: Vec::new(),
-            thumb_buffer: Vec::new(),
-            live_preview_buffer: Vec::new(),
-            status_message: "Ready".to_string(),
-            status_seq: 0,
-            status_is_error: false,
-            last_pen_pressure: 0.0,
-            last_pen_tilt_x: 0.0,
-            last_pen_tilt_y: 0.0,
-            last_pen_hover: false,
-            pen_ts_anchor: None,
-            last_stylus_event_us: 0,
-            active_pen_xform: None,
-            barrel_was_down: false,
-            active_shape_kind: ShapeKind::Rectangle,
-            active_shape_style: ShapeStrokeStyle::Solid,
-            shape_fill_enabled: false,
-            eraser_radius_pt: 13.0,
-            eraser_deletes_tape: false,
-            tape_height_pt: 26.0,
-            tape_color: minote_core::ColorRgba::new(244, 214, 128, 255),
-            tape_toggle_seq: 0,
-            tape_drag: None,
-            straight_highlighter: true,
-            laser_seq: 0,
-            shape_drag: None,
-            lasso_transform: None,
-            editing_text: None,
-            next_save_seq: 1,
-        })
-    }
-
-    pub(crate) fn set_status(&mut self, msg: impl Into<String>, is_error: bool) {
-        self.status_message = msg.into();
-        self.status_is_error = is_error;
-        self.status_seq = self.status_seq.wrapping_add(1);
-    }
-
-    pub(crate) fn drain_and_apply_save_acks(&mut self) {
-        let acks = minote_storage::workspace::drain_save_acks();
-        let mut last_err: Option<String> = None;
-        for ack in acks {
-            let Some(s) = self.sessions.get_mut(&ack.doc_id) else {
-                // Session already closed; safely ignore late acknowledgement.
-                continue;
-            };
-            match ack.result {
-                Ok(acked_revs) => {
-                    let meta = s.pending_saves.remove(&ack.save_seq);
-                    s.pending_saves.retain(|&seq, _| seq > ack.save_seq);
-                    for (page_id, acked_rev) in acked_revs {
-                        let current_rev = s
-                            .doc
-                            .pages
-                            .iter()
-                            .enumerate()
-                            .find(|(_, p)| p.id == page_id)
-                            .map(|(idx, _)| s.doc.revisions.tag_for(idx));
-                        if current_rev == Some(acked_rev) {
-                            s.saved_page_tags.insert(page_id, acked_rev);
-                        }
-                    }
-                    if let Some(meta) = meta {
-                        if s.doc.pages.len() == meta.page_count {
-                            s.saved_page_count = meta.page_count;
-                        }
-                        if s.doc.modified_at == meta.modified_at {
-                            s.saved_modified_at = meta.modified_at;
-                        }
-                    }
-                    if let Err(e) = self.workspace.update_document_db_summary(&s.doc) {
-                        log::warn!(
-                            "failed to update db summary after save ack for doc {}: {e}",
-                            ack.doc_id
-                        );
-                    }
-                }
-                Err(err) => {
-                    s.pending_saves.remove(&ack.save_seq);
-                    log::error!("background save failed for doc {}: {err}", ack.doc_id);
-                    last_err = Some(format!("Save failed: {err}"));
-                }
-            }
+            pts.as_ptr()
         }
-        if let Some(msg) = last_err {
-            self.set_status(msg, true);
-        }
-    }
+    })
+}
 
-    pub(crate) fn save_all_open_quiet_async(&mut self) {
-        self.drain_and_apply_save_acks();
-        let mut last_err: Option<String> = None;
-        for (id, s) in &mut self.sessions {
-            if session_has_unsaved_doc(s) {
-                let dirty_page_ids: HashSet<minote_core::PageId> = s
-                    .doc
-                    .pages
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, p)| {
-                        (s.page_load_state(p.id) == PageLoadState::Loaded
-                            && !s.unhydrated_page_ids.contains(&p.id)
-                            && s.saved_page_tags.get(&p.id) != Some(&s.doc.revisions.tag_for(idx)))
-                            .then_some(p.id)
-                    })
-                    .collect();
-                let save_seq = self.next_save_seq;
-                self.next_save_seq = self.next_save_seq.wrapping_add(1).max(1);
-                let checkpoint_seq = minote_storage::history::OperationJournal::current_op_seq()
-                    .max(s.history.last_op_seq());
-                match self.workspace.prepare_background_save_with_meta(
-                    &s.doc,
-                    &dirty_page_ids,
-                    save_seq,
-                    checkpoint_seq,
-                ) {
-                    Ok(job) => {
-                        s.pending_saves.insert(
-                            save_seq,
-                            PendingSaveMeta {
-                                page_count: s.doc.pages.len(),
-                                modified_at: s.doc.modified_at,
-                            },
-                        );
-                        minote_storage::enqueue_background_save(job);
-                    }
-                    Err(e) => {
-                        log::error!("failed to prepare background save for doc {id}: {e}");
-                        last_err = Some(format!("Save preparation failed: {e}"));
-                    }
-                }
-            }
-            let pos_key = reading_pos_key(&s.viewport);
-            if s.saved_reading_pos != Some(pos_key) {
-                let _ = self.workspace.db.save_reading_position(
-                    *id,
-                    ReadingPosition {
-                        page_index: s.viewport.current_page,
-                        zoom: s.viewport.zoom,
-                        scroll_y: s.viewport.scroll_y,
-                    },
-                );
-                s.saved_reading_pos = Some(pos_key);
-            }
-        }
-        if let Some(msg) = last_err {
-            self.set_status(msg, true);
-        }
-    }
-
-    pub(crate) fn save_all_open(&self) {
-        minote_storage::flush_background_saves();
-        for (id, s) in &self.sessions {
-            if session_has_unsaved_doc(s) {
-                let skip = s.skip_ink_page_ids();
-                let _ = self.workspace.save_document_selective(&s.doc, &skip);
-            }
-            let pos_key = reading_pos_key(&s.viewport);
-            if s.saved_reading_pos != Some(pos_key) {
-                let _ = self.workspace.db.save_reading_position(
-                    *id,
-                    ReadingPosition {
-                        page_index: s.viewport.current_page,
-                        zoom: s.viewport.zoom,
-                        scroll_y: s.viewport.scroll_y,
-                    },
-                );
-            }
-        }
-        let _ = self.workspace.save_settings(&self.settings);
-    }
-
-    pub(crate) fn hydrate_pages_by_indices(&mut self, doc_id: DocId, indices: &[usize]) {
-        let Some(s) = self.sessions.get_mut(&doc_id) else {
-            return;
-        };
-        if s.unhydrated_page_ids.is_empty() {
+/// Attaches the Win32 window handle once so `Win32PenProvider` captures 200-250Hz pen packets.
+///
+/// # Safety
+/// `handle` must be a valid live engine pointer and `hwnd` must be a live top-level window handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_attach_hwnd(handle: *mut MiNoteEngineHandle, hwnd: isize) {
+    ffi_guard_mut!("minote_attach_hwnd", (), {
+        if handle.is_null() || hwnd == 0 {
             return;
         }
-        for &idx in indices {
-            let Some(page_id) = s.doc.pages.get(idx).map(|p| p.id) else {
-                continue;
-            };
-            if s.page_load_state(page_id) != PageLoadState::Unloaded {
-                continue;
-            }
-            match self.workspace.load_page_ink(doc_id, page_id) {
-                Ok(strokes) => {
-                    s.record_page_load_result(page_id, true);
-                    if !strokes.is_empty()
-                        && let Some(page) = s.doc.pages.get_mut(idx)
-                    {
-                        page.strokes = strokes;
-                        page.rebuild_spatial_index();
-                    }
-                }
-                Err(e) => {
-                    s.record_page_load_result(page_id, false);
-                    log::warn!("failed to hydrate page {page_id:?} in doc {doc_id:?}: {e}");
-                }
-            }
+        // SAFETY: Caller passes valid handle pointer.
+        let app = unsafe { &mut *handle };
+        #[cfg(target_os = "windows")]
+        if !app.has_pen_provider() {
+            let provider = Win32PenProvider::attach_hwnd(hwnd, || {});
+            app.attach_pen_provider(Box::new(provider));
         }
-    }
+        #[cfg(not(target_os = "windows"))]
+        let _ = app;
+    })
+}
 
-    pub(crate) fn hydrate_visible_pages(&mut self, doc_id: DocId) {
-        let indices: Vec<usize> = match self.sessions.get(&doc_id) {
-            Some(s) if !s.unhydrated_page_ids.is_empty() => s
-                .viewport
-                .visible_pages(&s.doc.pages)
-                .into_iter()
-                .map(|p| p.page_index)
-                .collect(),
-            _ => return,
-        };
-        if !indices.is_empty() {
-            self.hydrate_pages_by_indices(doc_id, &indices);
-        }
-    }
-
-    pub(crate) fn hydrate_all_pages(&mut self, doc_id: DocId) {
-        let len = match self.sessions.get(&doc_id) {
-            Some(s) if !s.unhydrated_page_ids.is_empty() => s.doc.pages.len(),
-            _ => return,
-        };
-        let all: Vec<usize> = (0..len).collect();
-        self.hydrate_pages_by_indices(doc_id, &all);
-    }
-
-    pub(crate) fn update_cover_thumb(&mut self, doc_id: DocId) {
-        let Some(s) = self.sessions.get(&doc_id) else {
+/// # Safety
+/// `handle` must be a valid live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_set_canvas_bounds(
+    handle: *mut MiNoteEngineHandle,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+) {
+    ffi_guard_mut!("minote_set_canvas_bounds", (), {
+        if handle.is_null() {
             return;
+        }
+        // SAFETY: Caller passes valid handle pointer.
+        let app = unsafe { &*handle };
+        app.set_canvas_bounds(x, y, w, h);
+    })
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_poll_hw_pen(handle: *mut MiNoteEngineHandle) -> i32 {
+    ffi_guard_mut!("minote_poll_hw_pen", 0, {
+        if handle.is_null() {
+            return 0;
+        }
+        // SAFETY: Caller passes valid handle pointer.
+        let app = unsafe { &mut *handle };
+        app.poll_hw_pen()
+    })
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_request_render_async(handle: *mut MiNoteEngineHandle) -> u64 {
+    ffi_guard_mut!("minote_request_render_async", 0, {
+        if handle.is_null() {
+            return 0;
+        }
+        // SAFETY: Caller passes valid handle pointer.
+        let app = unsafe { &mut *handle };
+        app.request_render_async()
+    })
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer and `out_w`, `out_h`, `out_len`, `out_gen` must be valid or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_poll_rendered_frame(
+    handle: *mut MiNoteEngineHandle,
+    out_w: *mut u32,
+    out_h: *mut u32,
+    out_len: *mut usize,
+    out_gen: *mut u64,
+) -> *const u8 {
+    ffi_guard_readonly!("minote_poll_rendered_frame", std::ptr::null(), {
+        if handle.is_null() {
+            return std::ptr::null();
+        }
+        // SAFETY: Caller passes valid handle and output pointers.
+        let app = unsafe { &mut *handle };
+        let Some((width, height, generation, bytes)) = app.poll_rendered_frame() else {
+            return std::ptr::null();
         };
-        let canvas_bg = if matches!(self.settings.theme, minote_core::ThemeMode::Light) {
-            minote_core::ColorRgba::rgb(242, 243, 246)
-        } else {
-            minote_core::ColorRgba::rgb(20, 20, 22)
+        // SAFETY: Output pointers checked for null before writing.
+        unsafe {
+            if !out_w.is_null() {
+                *out_w = width;
+            }
+            if !out_h.is_null() {
+                *out_h = height;
+            }
+            if !out_len.is_null() {
+                *out_len = bytes.len();
+            }
+            if !out_gen.is_null() {
+                *out_gen = generation;
+            }
+        }
+        bytes.as_ptr()
+    })
+}
+
+/// # Safety
+/// `handle` must be valid, and non-null out pointers must point to writable memory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_get_rendered_frame_anchor(
+    handle: *mut MiNoteEngineHandle,
+    out_page: *mut u32,
+    out_ox: *mut f32,
+    out_oy: *mut f32,
+    out_scale: *mut f32,
+    out_overscan_x: *mut f32,
+    out_overscan_y: *mut f32,
+) -> i32 {
+    ffi_guard_readonly!("minote_get_rendered_frame_anchor", 0, {
+        if handle.is_null() {
+            return 0;
+        }
+        // SAFETY: Caller passes valid handle.
+        let app = unsafe { &*handle };
+        let Some((page, ox, oy, scale, ov_x, ov_y)) = app.rendered_frame_anchor() else {
+            return 0;
         };
-        let viewport_ctx = matches!(
-            s.doc.kind,
-            minote_engine::DocumentKind::Whiteboard
-                | minote_engine::DocumentKind::QuickNote
-                | minote_engine::DocumentKind::Notebook
-        )
-        .then(|| (s.viewport.clone(), canvas_bg));
-        bridge::cover_thumb::spawn_cover_thumbnail_update(
-            &self.workspace,
-            &s.doc,
-            &self.tile_cache,
-            &mut self.pdf_backend,
-            s.pdf_handle,
-            viewport_ctx,
-            &self.pdf_wakeup,
-        );
-    }
+        // SAFETY: Output pointers checked for null before writing.
+        unsafe {
+            if !out_page.is_null() {
+                *out_page = page;
+            }
+            if !out_ox.is_null() {
+                *out_ox = ox;
+            }
+            if !out_oy.is_null() {
+                *out_oy = oy;
+            }
+            if !out_scale.is_null() {
+                *out_scale = scale;
+            }
+            if !out_overscan_x.is_null() {
+                *out_overscan_x = ov_x;
+            }
+            if !out_overscan_y.is_null() {
+                *out_overscan_y = ov_y;
+            }
+        }
+        1
+    })
+}
+
+/// # Safety
+/// `handle` must be valid, and non-null out pointers must point to writable memory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_get_page_screen_xform(
+    handle: *mut MiNoteEngineHandle,
+    page_index: u32,
+    out_ox: *mut f32,
+    out_oy: *mut f32,
+    out_scale: *mut f32,
+) -> i32 {
+    ffi_guard_readonly!("minote_get_page_screen_xform", 0, {
+        if handle.is_null() {
+            return 0;
+        }
+        // SAFETY: Caller passes valid handle.
+        let app = unsafe { &mut *handle };
+        let Some((ox, oy, scale)) = app.page_screen_xform(page_index) else {
+            return 0;
+        };
+        // SAFETY: Output pointers checked for null before writing.
+        unsafe {
+            if !out_ox.is_null() {
+                *out_ox = ox;
+            }
+            if !out_oy.is_null() {
+                *out_oy = oy;
+            }
+            if !out_scale.is_null() {
+                *out_scale = scale;
+            }
+        }
+        1
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use minote_core::{PaperColor, PaperSize, PaperTemplate};
-    use minote_engine::Page;
 
-    fn make_session(doc: NoteDocument, unhydrated_page_ids: HashSet<minote_core::PageId>) -> OpenDocSession {
-        let page_load_states = initial_page_load_states(&doc, &unhydrated_page_ids);
-        let saved_page_tags = snapshot_page_tags(&doc);
-        let saved_page_count = doc.pages.len();
-        let saved_modified_at = doc.modified_at;
-        OpenDocSession {
-            doc,
-            history: HistoryManager::default(),
-            viewport: ViewportEngine::default(),
-            pdf_handle: None,
-            outline: Vec::new(),
-            search_hits: Vec::new(),
-            unhydrated_page_ids,
-            page_load_states,
-            saved_page_tags,
-            saved_page_count,
-            saved_modified_at,
-            saved_reading_pos: None,
-            pending_saves: HashMap::new(),
+    #[test]
+    fn ffi_guard_readonly_and_mut_poison_behavior() {
+        const { assert!(cfg!(panic = "unwind"), "FFI guards require panic = unwind"); }
+
+        reset_engine_poisoned_for_test();
+        assert!(!is_engine_poisoned());
+
+        let ro_val = ffi_guard_readonly!("test_ro", -1_i32, {
+            panic!("readonly boom");
+        });
+        assert_eq!(ro_val, -1);
+        assert!(
+            !is_engine_poisoned(),
+            "readonly panic must not poison the engine"
+        );
+
+        let mut called_after_poison = false;
+        let mut_val = ffi_guard_mut!("test_mut", -2_i32, {
+            panic!("mut boom");
+        });
+        assert_eq!(mut_val, -2);
+        assert!(is_engine_poisoned(), "mut panic must poison the engine");
+
+        let blocked = ffi_guard_mut!("test_mut_after", -3_i32, {
+            called_after_poison = true;
+            42
+        });
+        assert_eq!(blocked, -3);
+        assert!(!called_after_poison, "subsequent mut calls must be blocked");
+
+        reset_engine_poisoned_for_test();
+    }
+
+    #[test]
+    fn ffi_pen_input_batch_null_and_empty_are_safe() {
+        reset_engine_poisoned_for_test();
+        let sample = FfiPenSample {
+            kind_code: 1,
+            pointer_kind: 1,
+            x: 10.0,
+            y: 20.0,
+            pressure: 0.5,
+            tilt_x: 0.0,
+            tilt_y: 0.0,
+            hover: 0,
+            barrel: 0,
+            eraser: 0,
+            timestamp_us: 1_000,
+        };
+        // SAFETY: Testing explicit null/empty guards in `minote_pen_input_batch`.
+        unsafe {
+            assert_eq!(minote_pen_input_batch(std::ptr::null_mut(), &sample, 1), 0);
+            assert_eq!(
+                minote_pen_input_batch(std::ptr::null_mut(), std::ptr::null(), 0),
+                0
+            );
         }
-    }
-
-    #[test]
-    fn toggle_bookmark_marks_session_unsaved_and_bumps_revision() {
-        let doc = NoteDocument::new_whiteboard("Bookmarks".to_string(), None);
-        let mut session = make_session(doc, HashSet::new());
-        assert!(!session_has_unsaved_doc(&session));
-        let tag_before = session.doc.revisions.tag_for(0);
-
-        assert!(commands::toggle_page_bookmark(&mut session, 0));
-        assert!(session.doc.pages[0].bookmarked);
-        assert_ne!(session.doc.revisions.tag_for(0), tag_before);
-        assert!(session_has_unsaved_doc(&session));
-
-        assert!(!commands::toggle_page_bookmark(&mut session, 99));
-    }
-
-    #[test]
-    fn page_load_state_failed_stays_protected_from_overwrite() {
-        let mut doc = NoteDocument::new_whiteboard("Lazy".to_string(), None);
-        let p0 = doc.pages[0].id;
-        doc.pages.push(Page::new_paper(
-            PaperSize::A4Portrait,
-            PaperTemplate::Blank,
-            PaperColor::PureWhite,
-        ));
-        let p1 = doc.pages[1].id;
-        doc.pages.push(Page::new_paper(
-            PaperSize::A4Portrait,
-            PaperTemplate::Blank,
-            PaperColor::PureWhite,
-        ));
-        let p2 = doc.pages[2].id;
-
-        let unhydrated = HashSet::from([p1, p2]);
-        let mut session = make_session(doc, unhydrated);
-
-        assert_eq!(session.page_load_state(p0), PageLoadState::Loaded);
-        assert_eq!(session.page_load_state(p1), PageLoadState::Unloaded);
-        assert_eq!(session.page_load_state(p2), PageLoadState::Unloaded);
-
-        // Simulate load_page_ink returning Err for p1 and Ok for p2.
-        session.record_page_load_result(p1, false);
-        session.record_page_load_result(p2, true);
-
-        assert_eq!(session.page_load_state(p1), PageLoadState::Failed);
-        assert_eq!(session.page_load_state(p2), PageLoadState::Loaded);
-
-        let skip = session.skip_ink_page_ids();
-        assert!(!skip.contains(&p0));
-        assert!(skip.contains(&p1), "Failed page must be skipped on save");
-        assert!(!skip.contains(&p2));
-        assert!(session.unhydrated_page_ids.contains(&p1));
-        assert!(!session.unhydrated_page_ids.contains(&p2));
+        assert_eq!(std::mem::size_of::<FfiPenSample>(), 48);
+        assert_eq!(std::mem::align_of::<FfiPenSample>(), 8);
     }
 }

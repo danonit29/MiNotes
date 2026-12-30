@@ -29,8 +29,8 @@ impl PenInputProvider for FallbackPenProvider {
         }
     }
 
-    fn receiver(&self) -> &Receiver<PenEvent> {
-        &self.rx
+    fn drain_events(&self, out: &mut Vec<PenEvent>) {
+        out.extend(self.rx.try_iter());
     }
 
     fn set_backend_mode(&self, _mode: PenBackendMode) {}
