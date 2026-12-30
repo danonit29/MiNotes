@@ -3,7 +3,7 @@ use tiny_skia::{BlendMode, Color, Paint, Pixmap, PixmapPaint, Rect, Transform};
 use minote_core::{ColorRgba, PagePoint, PageTransform};
 use minote_engine::{
     Page, PageBackground,
-    viewport::{TILE_SIZE_PX, TILE_THRESHOLD_PX, pdf_backdrop_scale},
+    viewport::{TILE_SIZE_PX, TILE_THRESHOLD_PX},
 };
 use minote_pdf::{SearchHit, Tile};
 use crate::tile_cache::{CachedTileKey, LruTileCache, TileEntry};
@@ -26,11 +26,10 @@ fn draw_cached_backdrop_entry(
         return false;
     };
     let exact_px = entry.width == pw_px && entry.height == ph_px;
-    let near_1to1 = entry.width.abs_diff(pw_px) <= 1 && entry.height.abs_diff(ph_px) <= 1;
     let paint = PixmapPaint {
         opacity: 1.0,
         blend_mode: BlendMode::SourceOver,
-        quality: if exact_px || near_1to1 {
+        quality: if exact_px {
             tiny_skia::FilterQuality::Nearest
         } else {
             tiny_skia::FilterQuality::Bicubic
@@ -94,35 +93,33 @@ pub(super) fn draw_page_background_and_pdf(
             p.set_color(Color::WHITE);
             pixmap.fill_rect(page_rect, &p, Transform::identity(), None);
 
-            // Find best cached backdrop or tile for this PDF page
-            let target_quant = (xf.scale * 100.0).round() as u32;
-            let backdrop_scale = pdf_backdrop_scale(page.width_pt, page.height_pt, xf.scale);
-            let backdrop_quant = (backdrop_scale * 100.0).round() as u32;
+            // Find exact backdrop `(pw_px, ph_px, rotation_deg)` first, then nearest matching rotation.
             let pw_px = dw.ceil().max(1.0) as u32;
             let ph_px = dh.ceil().max(1.0) as u32;
+            let rotation_deg = xf.rotation_deg % 360;
 
+            let exact_key = CachedTileKey {
+                doc_key: doc_key.to_string(),
+                page_index: *pdf_page_index,
+                full_w_px: pw_px,
+                full_h_px: ph_px,
+                rotation_deg,
+                tile: None,
+                reading_preset,
+                revision_tag: 0,
+            };
             let mut drew_backdrop = false;
-            for q in [target_quant, backdrop_quant, 150, 100, 60] {
-                let key = CachedTileKey {
-                    doc_key: doc_key.to_string(),
-                    page_index: *pdf_page_index,
-                    scale_quantized: q,
-                    tile: None,
-                    reading_preset,
-                    revision_tag: 0,
-                };
-                if let Some(entry) = tile_cache.get(&key)
-                    && draw_cached_backdrop_entry(pixmap, xf, dw, dh, pw_px, ph_px, entry)
-                {
-                    drew_backdrop = true;
-                    break;
-                }
+            if let Some(entry) = tile_cache.get(&exact_key)
+                && draw_cached_backdrop_entry(pixmap, xf, dw, dh, pw_px, ph_px, entry)
+            {
+                drew_backdrop = true;
             }
             if !drew_backdrop
                 && let Some(entry) = tile_cache.get_nearest_backdrop(
                     doc_key,
                     *pdf_page_index,
-                    target_quant,
+                    pw_px,
+                    rotation_deg,
                     reading_preset,
                     0,
                 )
@@ -165,7 +162,9 @@ pub(super) fn draw_page_background_and_pdf(
                         let tkey = CachedTileKey {
                             doc_key: doc_key.to_string(),
                             page_index: *pdf_page_index,
-                            scale_quantized: target_quant,
+                            full_w_px: pw_px,
+                            full_h_px: ph_px,
+                            rotation_deg,
                             tile: Some(Tile {
                                 x: tx,
                                 y: ty,

@@ -38,20 +38,23 @@ impl MiNoteEngineHandle {
             if zoom_active && spec.tile.is_some() {
                 continue;
             }
-            let quant = (spec.scale * 100.0).round() as u32;
             let key = CachedTileKey {
                 doc_key: doc_key.clone(),
                 page_index: spec.pdf_page_index,
-                scale_quantized: quant,
+                full_w_px: spec.full_w_px,
+                full_h_px: spec.full_h_px,
+                rotation_deg: spec.rotation_deg,
                 tile: spec.tile,
                 reading_preset: preset,
                 revision_tag: 0,
             };
-            let missing = self
-                .tile_cache
-                .lock()
-                .map_or(true, |mut tc| tc.get(&key).is_none());
-            if missing {
+            let need_render = self.tile_cache.lock().map_or(true, |mut tc| {
+                match tc.get(&key) {
+                    None => true,
+                    Some(entry) => !zoom_active && entry.is_preview,
+                }
+            });
+            if need_render {
                 self.pdf_pool.submit_with_zoom_gen(
                     doc_key.clone(),
                     PdfSource::Path(pdf_path.clone()),
@@ -61,7 +64,9 @@ impl MiNoteEngineHandle {
                         tile: spec.tile,
                         reading_colors,
                         revision_tag: 0,
-                        preview: spec.tile.is_none(),
+                        preview: spec.tile.is_none() && zoom_active,
+                        rotation_deg: spec.rotation_deg,
+                        target_full_px: Some((spec.full_w_px, spec.full_h_px)),
                     },
                     zoom_gen,
                 );
@@ -83,28 +88,38 @@ impl MiNoteEngineHandle {
         }
         while let Some(job) = self.pdf_pool.try_recv() {
             if let Ok(res) = job.result {
-                let quant = (res.scale * 100.0).round() as u32;
                 let key = CachedTileKey {
                     doc_key: job.doc_key,
                     page_index: res.page,
-                    scale_quantized: quant,
+                    full_w_px: job.full_w_px,
+                    full_h_px: job.full_h_px,
+                    rotation_deg: job.rotation_deg,
                     tile: res.tile,
                     reading_preset: job.reading_preset,
                     revision_tag: job.revision_tag,
                 };
+                let mut inserted = false;
                 if let Ok(mut tc) = self.tile_cache.lock() {
-                    tc.insert(
-                        key,
-                        TileEntry {
-                            width: res.width,
-                            height: res.height,
-                            rgba_premul: res.rgba_premul,
-                        },
-                    );
+                    let skip_overwrite = res.is_preview
+                        && tc.get(&key).is_some_and(|existing| !existing.is_preview);
+                    if !skip_overwrite {
+                        tc.insert(
+                            key,
+                            TileEntry {
+                                width: res.width,
+                                height: res.height,
+                                rgba_premul: res.rgba_premul,
+                                is_preview: res.is_preview,
+                            },
+                        );
+                        inserted = true;
+                    }
                 }
-                let page_epoch = self.page_pdf_epochs.entry(res.page).or_insert(0);
-                *page_epoch = page_epoch.wrapping_add(1);
-                changed = true;
+                if inserted {
+                    let page_epoch = self.page_pdf_epochs.entry(res.page).or_insert(0);
+                    *page_epoch = page_epoch.wrapping_add(1);
+                    changed = true;
+                }
             }
         }
         if !self.laser_trail.is_empty() {

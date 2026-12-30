@@ -355,6 +355,8 @@ mod tests {
                     reading_colors: ReadingColors::default(),
                     revision_tag: 2,
                     preview: false,
+                    rotation_deg: 0,
+                    target_full_px: None,
                 },
             )
             .unwrap();

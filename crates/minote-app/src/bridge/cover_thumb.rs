@@ -64,12 +64,18 @@ pub(crate) fn write_cover_thumbnail(
     if let Some((vp, _)) = viewport_ctx {
         for placed in vp.visible_pages(&doc_for_render.pages) {
             if let Some(page) = doc_for_render.pages.get(placed.page_index)
-                && let PageBackground::PdfPage { pdf_page_index, .. } = page.background
+                && let PageBackground::PdfPage {
+                    pdf_page_index,
+                    rotation_deg,
+                } = page.background
             {
                 ensure_pdf_backdrop_cached(
                     doc_for_render,
                     &doc_key,
                     pdf_page_index,
+                    rotation_deg,
+                    page.width_pt,
+                    page.height_pt,
                     preset,
                     tile_cache,
                     pdf_backend,
@@ -78,11 +84,17 @@ pub(crate) fn write_cover_thumbnail(
             }
         }
     } else if let Some(p0) = doc_for_render.pages.first()
-        && let PageBackground::PdfPage { pdf_page_index, .. } = p0.background
+        && let PageBackground::PdfPage {
+            pdf_page_index,
+            rotation_deg,
+        } = p0.background
         && ensure_pdf_backdrop_cached(
             doc_for_render,
             &doc_key,
             pdf_page_index,
+            rotation_deg,
+            p0.width_pt,
+            p0.height_pt,
             preset,
             tile_cache,
             pdf_backend,
@@ -172,11 +184,17 @@ pub(crate) fn spawn_cover_thumbnail_update(
     if let Some((ref vp, _)) = viewport_ctx {
         for placed in vp.visible_pages(&doc.pages) {
             if let Some(page) = doc.pages.get(placed.page_index)
-                && let PageBackground::PdfPage { pdf_page_index, .. } = page.background
+                && let PageBackground::PdfPage {
+                    pdf_page_index,
+                    rotation_deg,
+                } = page.background
                 && let Some(item) = ensure_pdf_backdrop_cached(
                     doc,
                     &doc_key,
                     pdf_page_index,
+                    rotation_deg,
+                    page.width_pt,
+                    page.height_pt,
                     preset,
                     tile_cache,
                     pdf_backend,
@@ -187,12 +205,18 @@ pub(crate) fn spawn_cover_thumbnail_update(
             }
         }
     } else if let Some(p0) = doc.pages.first()
-        && let PageBackground::PdfPage { pdf_page_index, .. } = p0.background
+        && let PageBackground::PdfPage {
+            pdf_page_index,
+            rotation_deg,
+        } = p0.background
     {
         if let Some(item) = ensure_pdf_backdrop_cached(
             doc,
             &doc_key,
             pdf_page_index,
+            rotation_deg,
+            p0.width_pt,
+            p0.height_pt,
             preset,
             tile_cache,
             pdf_backend,
@@ -308,29 +332,30 @@ pub(crate) fn spawn_cover_thumbnail_update(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ensure_pdf_backdrop_cached(
     doc: &NoteDocument,
     doc_key: &str,
     pdf_page_index: u32,
+    rotation_deg: u16,
+    page_w_pt: f32,
+    page_h_pt: f32,
     preset: u8,
     tile_cache: &Arc<Mutex<LruTileCache>>,
     pdf_backend: &mut AutoPdfBackend,
     open_pdf_handle: Option<PdfHandle>,
 ) -> Option<(CachedTileKey, TileEntry)> {
-    if let Ok(mut tc) = tile_cache.lock() {
-        for q in [60u32, 100, 150] {
-            let key = CachedTileKey {
-                doc_key: doc_key.to_string(),
-                page_index: pdf_page_index,
-                scale_quantized: q,
-                tile: None,
-                reading_preset: preset,
-                revision_tag: 0,
-            };
-            if let Some(entry) = tc.get(&key) {
-                return Some((key, entry.clone()));
-            }
-        }
+    let rot = rotation_deg % 360;
+    let (disp_w_pt, disp_h_pt) =
+        minote_core::displayed_dimensions_pt(page_w_pt, page_h_pt, rot);
+    let fw = (disp_w_pt.max(1.0) * 0.6).ceil().max(1.0) as u32;
+    let fh = (disp_h_pt.max(1.0) * 0.6).ceil().max(1.0) as u32;
+
+    if let Ok(mut tc) = tile_cache.lock()
+        && let Some(item) =
+            tc.get_nearest_backdrop_entry(doc_key, pdf_page_index, fw, rot, preset, 0)
+    {
+        return Some(item);
     }
 
     let (handle, owned) = if let Some(h) = open_pdf_handle {
@@ -351,13 +376,17 @@ fn ensure_pdf_backdrop_cached(
         reading_colors: doc.reading_colors,
         revision_tag: 0,
         preview: true,
+        rotation_deg: rot,
+        target_full_px: Some((fw, fh)),
     };
     let mut out = None;
     if let Ok(res) = pdf_backend.render(handle, req) {
         let key = CachedTileKey {
             doc_key: doc_key.to_string(),
             page_index: pdf_page_index,
-            scale_quantized: 60,
+            full_w_px: res.width,
+            full_h_px: res.height,
+            rotation_deg: rot,
             tile: None,
             reading_preset: preset,
             revision_tag: 0,
@@ -366,6 +395,7 @@ fn ensure_pdf_backdrop_cached(
             width: res.width,
             height: res.height,
             rgba_premul: res.rgba_premul,
+            is_preview: res.is_preview,
         };
         if let Ok(mut tc) = tile_cache.lock() {
             tc.insert(key.clone(), entry.clone());

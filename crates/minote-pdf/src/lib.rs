@@ -9,7 +9,7 @@ pub mod text_extract;
 
 pub use backend::{
     OutlineItem, PdfBackend, PdfCapabilities, PdfError, PdfHandle, PdfPageInfo, PdfSource,
-    RenderRequest, RenderResult, Tile,
+    RenderCacheStats, RenderRequest, RenderResult, Tile,
 };
 pub use edit::LopdfEditor;
 pub use edit::sample_pdf::generate_sample_physics_pdf;

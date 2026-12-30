@@ -211,7 +211,10 @@ impl MiNoteEngineHandle {
                 None
             };
             let scale = export_scale_for_page(page, target_dpi, crop_bounds_pt);
-            let pdf_render = if let PageBackground::PdfPage { pdf_page_index, .. } = page.background
+            let pdf_render = if let PageBackground::PdfPage {
+                pdf_page_index,
+                rotation_deg,
+            } = page.background
                 && let Some(handle) = pdf_handle
             {
                 self.pdf_backend
@@ -224,6 +227,8 @@ impl MiNoteEngineHandle {
                             reading_colors,
                             revision_tag: 0,
                             preview: false,
+                            rotation_deg: rotation_deg % 360,
+                            target_full_px: None,
                         },
                     )
                     .ok()

@@ -235,11 +235,17 @@ fn render_thumbnail_inner(
         log::error!("render_thumbnail_inner: failed to allocate pixmap {tw}x{th}");
         return (Vec::new(), false);
     };
-    let sx = (tw as f32 - pad_px) / page.width_pt.max(100.0);
-    let sy = (th as f32 - pad_px) / page.height_pt.max(100.0);
+    let rotation_deg = match page.background {
+        PageBackground::PdfPage { rotation_deg, .. } => rotation_deg % 360,
+        _ => 0,
+    };
+    let (disp_w_pt, disp_h_pt) =
+        minote_core::displayed_dimensions_pt(page.width_pt, page.height_pt, rotation_deg);
+    let sx = (tw as f32 - pad_px) / disp_w_pt.max(100.0);
+    let sy = (th as f32 - pad_px) / disp_h_pt.max(100.0);
     let scale = if cover_fit { sx.max(sy) } else { sx.min(sy) };
-    let dw = page.width_pt * scale;
-    let dh = page.height_pt * scale;
+    let dw = disp_w_pt * scale;
+    let dh = disp_h_pt * scale;
     let origin_x = if cover_fit && dw > tw as f32 {
         (tw as f32 - dw) * 0.25
     } else {
@@ -256,10 +262,7 @@ fn render_thumbnail_inner(
         scale,
         width_pt: page.width_pt,
         height_pt: page.height_pt,
-        rotation_deg: match page.background {
-            PageBackground::PdfPage { rotation_deg, .. } => rotation_deg,
-            _ => 0,
-        },
+        rotation_deg,
     };
     pixmap.fill(Color::from_rgba8(245, 245, 248, 255));
     let has_bg = draw_page_background_and_pdf(

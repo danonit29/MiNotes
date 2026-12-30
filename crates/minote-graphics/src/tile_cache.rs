@@ -6,7 +6,9 @@ use minote_core::Tile;
 pub struct CachedTileKey {
     pub doc_key: String,
     pub page_index: u32,
-    pub scale_quantized: u32,
+    pub full_w_px: u32,
+    pub full_h_px: u32,
+    pub rotation_deg: u16,
     pub tile: Option<Tile>,
     pub reading_preset: u8,
     pub revision_tag: u64,
@@ -17,6 +19,7 @@ pub struct TileEntry {
     pub width: u32,
     pub height: u32,
     pub rgba_premul: Vec<u8>,
+    pub is_preview: bool,
 }
 
 /// Memory-bounded LRU cache for rendered PDF backdrops & 512x512 tiles.
@@ -47,36 +50,88 @@ impl LruTileCache {
         None
     }
 
-    /// Finds the closest cached full-page backdrop for `(doc_key, page_index)` regardless of exact scale.
-    /// Prefers cached scales `>= target_quant` (closest above) to avoid sudden blur while zooming.
-    #[must_use]
-    pub fn get_nearest_backdrop(
-        &mut self,
+    fn find_nearest_backdrop_key(
+        &self,
         doc_key: &str,
         page_index: u32,
-        target_quant: u32,
+        target_w_px: u32,
+        rotation_deg: u16,
         reading_preset: u8,
         revision_tag: u64,
-    ) -> Option<&TileEntry> {
-        let best_key = self
-            .entries
+    ) -> Option<CachedTileKey> {
+        let rot = rotation_deg % 360;
+        self.entries
             .keys()
             .filter(|k| {
                 k.tile.is_none()
                     && k.page_index == page_index
+                    && k.rotation_deg % 360 == rot
                     && k.reading_preset == reading_preset
                     && k.revision_tag == revision_tag
                     && k.doc_key == doc_key
             })
             .min_by_key(|k| {
-                let above = k.scale_quantized >= target_quant;
-                let dist = k.scale_quantized.abs_diff(target_quant);
-                // Rank scales >= target_quant ahead of lower-resolution fallbacks.
-                (u8::from(!above), if above { dist } else { u32::MAX - k.scale_quantized })
-            })?
-            .clone();
+                let above = k.full_w_px >= target_w_px;
+                let dist = k.full_w_px.abs_diff(target_w_px);
+                // Rank widths >= target_w_px ahead of lower-resolution fallbacks.
+                (
+                    u8::from(!above),
+                    if above {
+                        dist
+                    } else {
+                        u32::MAX - k.full_w_px
+                    },
+                )
+            })
+            .cloned()
+    }
+
+    /// Finds the closest cached full-page backdrop matching `(doc_key, page_index, rotation_deg, reading_preset, revision_tag)`.
+    /// Prefers cached widths `>= target_w_px` (closest above) to avoid sudden blur while zooming.
+    #[must_use]
+    pub fn get_nearest_backdrop(
+        &mut self,
+        doc_key: &str,
+        page_index: u32,
+        target_w_px: u32,
+        rotation_deg: u16,
+        reading_preset: u8,
+        revision_tag: u64,
+    ) -> Option<&TileEntry> {
+        let best_key = self.find_nearest_backdrop_key(
+            doc_key,
+            page_index,
+            target_w_px,
+            rotation_deg,
+            reading_preset,
+            revision_tag,
+        )?;
         self.touch(&best_key);
         self.entries.get(&best_key)
+    }
+
+    /// Cloned key + entry variant of [`Self::get_nearest_backdrop`] for background cover snapshots.
+    #[must_use]
+    pub fn get_nearest_backdrop_entry(
+        &mut self,
+        doc_key: &str,
+        page_index: u32,
+        target_w_px: u32,
+        rotation_deg: u16,
+        reading_preset: u8,
+        revision_tag: u64,
+    ) -> Option<(CachedTileKey, TileEntry)> {
+        let best_key = self.find_nearest_backdrop_key(
+            doc_key,
+            page_index,
+            target_w_px,
+            rotation_deg,
+            reading_preset,
+            revision_tag,
+        )?;
+        self.touch(&best_key);
+        let entry = self.entries.get(&best_key)?.clone();
+        Some((best_key, entry))
     }
 
     pub fn insert(&mut self, key: CachedTileKey, entry: TileEntry) {
@@ -123,11 +178,13 @@ impl LruTileCache {
 mod tests {
     use super::*;
 
-    fn mk_key(scale_quantized: u32, tile: Option<Tile>) -> CachedTileKey {
+    fn mk_key(full_w_px: u32, rotation_deg: u16, tile: Option<Tile>) -> CachedTileKey {
         CachedTileKey {
             doc_key: "doc-1".to_string(),
             page_index: 0,
-            scale_quantized,
+            full_w_px,
+            full_h_px: full_w_px,
+            rotation_deg,
             tile,
             reading_preset: 0,
             revision_tag: 0,
@@ -138,22 +195,80 @@ mod tests {
     fn nearest_backdrop_prefers_closest_higher_or_highest_lower() {
         let mut cache = LruTileCache::new(16 * 1024 * 1024);
         cache.insert(
-            mk_key(75, None),
-            TileEntry { width: 1, height: 1, rgba_premul: vec![75; 4] },
+            mk_key(750, 0, None),
+            TileEntry {
+                width: 1,
+                height: 1,
+                rgba_premul: vec![75; 4],
+                is_preview: false,
+            },
         );
         cache.insert(
-            mk_key(150, None),
-            TileEntry { width: 1, height: 1, rgba_premul: vec![150; 4] },
+            mk_key(1500, 0, None),
+            TileEntry {
+                width: 1,
+                height: 1,
+                rgba_premul: vec![150; 4],
+                is_preview: false,
+            },
         );
         cache.insert(
-            mk_key(200, Some(Tile { x: 0, y: 0, width: 1, height: 1 })),
-            TileEntry { width: 1, height: 1, rgba_premul: vec![200; 4] },
+            mk_key(
+                2000,
+                0,
+                Some(Tile {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                }),
+            ),
+            TileEntry {
+                width: 1,
+                height: 1,
+                rgba_premul: vec![200; 4],
+                is_preview: false,
+            },
         );
 
-        let hit_above = cache.get_nearest_backdrop("doc-1", 0, 120, 0, 0).expect("hit");
+        let hit_above = cache
+            .get_nearest_backdrop("doc-1", 0, 1200, 0, 0, 0)
+            .expect("hit");
         assert_eq!(hit_above.rgba_premul[0], 150);
 
-        let hit_below = cache.get_nearest_backdrop("doc-1", 0, 250, 0, 0).expect("hit");
+        let hit_below = cache
+            .get_nearest_backdrop("doc-1", 0, 2500, 0, 0, 0)
+            .expect("hit");
         assert_eq!(hit_below.rgba_premul[0], 150);
+    }
+
+    #[test]
+    fn nearest_backdrop_filters_strictly_by_rotation() {
+        let mut cache = LruTileCache::new(16 * 1024 * 1024);
+        cache.insert(
+            mk_key(1000, 0, None),
+            TileEntry {
+                width: 1,
+                height: 1,
+                rgba_premul: vec![10; 4],
+                is_preview: false,
+            },
+        );
+        cache.insert(
+            mk_key(1000, 90, None),
+            TileEntry {
+                width: 1,
+                height: 1,
+                rgba_premul: vec![90; 4],
+                is_preview: true,
+            },
+        );
+
+        assert!(cache.get_nearest_backdrop("doc-1", 0, 1000, 180, 0, 0).is_none());
+        let hit_90 = cache
+            .get_nearest_backdrop("doc-1", 0, 900, 90, 0, 0)
+            .expect("90 deg hit");
+        assert_eq!(hit_90.rgba_premul[0], 90);
+        assert!(hit_90.is_preview);
     }
 }

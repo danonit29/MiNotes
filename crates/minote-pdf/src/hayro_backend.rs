@@ -11,6 +11,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
 use hayro::{RenderCache, RenderSettings, render_into};
 use memmap2::Mmap;
+use minote_core::displayed_dimensions_pt;
 
 use crate::backend::{
     OutlineItem, PdfBackend, PdfCapabilities, PdfError, PdfHandle, PdfPageInfo, PdfSource,
@@ -18,6 +19,184 @@ use crate::backend::{
 };
 use crate::edit::LopdfEditor;
 use crate::text_extract::{PageText, SearchHit, extract_page_text};
+
+pub(crate) const MAX_TILE_DIM: u32 = 2048;
+pub(crate) const MAX_PAGE_DIM: u32 = 4096;
+
+#[must_use]
+pub(crate) fn normalize_rotation(rotation_deg: u16) -> u16 {
+    match rotation_deg % 360 {
+        90 => 90,
+        180 => 180,
+        270 => 270,
+        _ => 0,
+    }
+}
+
+fn rotation_affine(w_pt: f64, h_pt: f64, rotation_deg: u16) -> Affine {
+    match normalize_rotation(rotation_deg) {
+        90 => Affine::new([0.0, 1.0, -1.0, 0.0, h_pt, 0.0]),
+        180 => Affine::new([-1.0, 0.0, 0.0, -1.0, w_pt, h_pt]),
+        270 => Affine::new([0.0, -1.0, 1.0, 0.0, 0.0, w_pt]),
+        _ => Affine::IDENTITY,
+    }
+}
+
+fn load_backing(source: PdfSource) -> Result<Arc<BackingData>, PdfError> {
+    match source {
+        PdfSource::Path(path) => {
+            let file = File::open(&path)?;
+            #[allow(unsafe_code)]
+            // SAFETY: The PDF file is opened read-only and immutable for the lifetime of the
+            // memory mapping in MiNote's read-only PDF layer; original.pdf is never modified in-place.
+            let mmap = unsafe { Mmap::map(&file)? };
+            Ok(Arc::new(BackingData::Mmap(mmap)))
+        }
+        PdfSource::Bytes(bytes) => Ok(Arc::new(BackingData::Owned(bytes))),
+    }
+}
+
+pub(crate) fn default_interpreter_settings() -> InterpreterSettings {
+    InterpreterSettings {
+        font_resolver: Arc::new(crate::system_font::resolve_font),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn default_render_settings() -> RenderSettings {
+    RenderSettings::default()
+}
+
+pub(crate) struct WorkerHayroDoc {
+    _backing: Arc<BackingData>,
+    pdf: Pdf,
+}
+
+impl WorkerHayroDoc {
+    pub(crate) fn open(source: PdfSource) -> Result<Self, PdfError> {
+        let backing = load_backing(source)?;
+        let pdf = Pdf::new(backing.clone()).map_err(|e| PdfError::Parse(format!("{e:?}")))?;
+        Ok(Self {
+            _backing: backing,
+            pdf,
+        })
+    }
+
+    pub(crate) fn pdf(&self) -> &Pdf {
+        &self.pdf
+    }
+}
+
+pub(crate) fn render_page_with_cache_unchecked<'a>(
+    pdf: &'a Pdf,
+    cache: &RenderCache<'a>,
+    interp: &InterpreterSettings,
+    render_cfg: &RenderSettings,
+    request: &RenderRequest,
+) -> Result<RenderResult, PdfError> {
+    let page = pdf
+        .pages()
+        .get(request.page as usize)
+        .ok_or(PdfError::PageOutOfBounds(request.page))?;
+
+    let scale = request.scale.clamp(0.05, 12.0);
+    let rot = normalize_rotation(request.rotation_deg);
+    let (raw_w_pt, raw_h_pt) = page.render_dimensions();
+    let raw_w_pt = raw_w_pt.max(1.0);
+    let raw_h_pt = raw_h_pt.max(1.0);
+    let (disp_w_pt, disp_h_pt) = displayed_dimensions_pt(raw_w_pt, raw_h_pt, rot);
+    let rot_xf = rotation_affine(f64::from(raw_w_pt), f64::from(raw_h_pt), rot)
+        * page.initial_transform(true).to_kurbo();
+
+    let mut result = if let Some(tile) = request.tile {
+        let tw = tile.width.clamp(1, MAX_TILE_DIM) as u16;
+        let th = tile.height.clamp(1, MAX_TILE_DIM) as u16;
+        let (sx, sy) = match request.target_full_px {
+            Some((fw, fh)) if fw > 0 && fh > 0 => (
+                f64::from(fw) / f64::from(disp_w_pt),
+                f64::from(fh) / f64::from(disp_h_pt),
+            ),
+            _ => (f64::from(scale), f64::from(scale)),
+        };
+        let mut ctx = RenderContext::new(tw, th);
+        let mut pixmap = Pixmap::new(tw, th);
+        let mut resources = Resources::default();
+        let transform = Affine::translate((-(tile.x as f64), -(tile.y as f64)))
+            * Affine::scale_non_uniform(sx, sy)
+            * rot_xf;
+        render_into(page, cache, interp, render_cfg, &mut ctx, transform);
+        ctx.flush();
+        ctx.render_with(
+            &mut pixmap,
+            &mut resources,
+            RasterizerSettings {
+                target_init: TargetInit::Clear(WHITE),
+                ..Default::default()
+            },
+        );
+        let width = u32::from(pixmap.width());
+        let height = u32::from(pixmap.height());
+        let rgba_premul = pixmap.data_as_u8_slice().to_vec();
+        RenderResult {
+            page: request.page,
+            width,
+            height,
+            rgba_premul,
+            tile: Some(tile),
+            scale,
+            revision_tag: request.revision_tag,
+            is_preview: request.preview,
+        }
+    } else {
+        // Match compositor's `dw.ceil()` / `target_full_px` grid exactly (avoid 1–2px float drift).
+        let (pw_u32, ph_u32) = match request.target_full_px {
+            Some((fw, fh)) if fw > 0 && fh > 0 => {
+                (fw.clamp(1, MAX_PAGE_DIM), fh.clamp(1, MAX_PAGE_DIM))
+            }
+            _ => (
+                ((disp_w_pt * scale).ceil() as u32).clamp(1, MAX_PAGE_DIM),
+                ((disp_h_pt * scale).ceil() as u32).clamp(1, MAX_PAGE_DIM),
+            ),
+        };
+        let pw = pw_u32 as u16;
+        let ph = ph_u32 as u16;
+        let sx = f64::from(pw_u32) / f64::from(disp_w_pt);
+        let sy = f64::from(ph_u32) / f64::from(disp_h_pt);
+        let mut ctx = RenderContext::new(pw, ph);
+        let mut pixmap = Pixmap::new(pw, ph);
+        let mut resources = Resources::default();
+        let transform = Affine::scale_non_uniform(sx, sy) * rot_xf;
+        render_into(page, cache, interp, render_cfg, &mut ctx, transform);
+        ctx.flush();
+        ctx.render_with(
+            &mut pixmap,
+            &mut resources,
+            RasterizerSettings {
+                target_init: TargetInit::Clear(WHITE),
+                ..Default::default()
+            },
+        );
+        let width = u32::from(pixmap.width());
+        let height = u32::from(pixmap.height());
+        let rgba_premul = pixmap.data_as_u8_slice().to_vec();
+        RenderResult {
+            page: request.page,
+            width,
+            height,
+            rgba_premul,
+            tile: None,
+            scale,
+            revision_tag: request.revision_tag,
+            is_preview: request.preview,
+        }
+    };
+
+    crate::reading::apply_reading_colors_to_premul_rgba(
+        request.reading_colors,
+        &mut result.rgba_premul,
+    );
+    Ok(result)
+}
 
 enum BackingData {
     Mmap(Mmap),
@@ -53,15 +232,11 @@ pub struct HayroPdfBackend {
 impl HayroPdfBackend {
     #[must_use]
     pub fn new() -> Self {
-        let interpreter_settings = InterpreterSettings {
-            font_resolver: Arc::new(crate::system_font::resolve_font),
-            ..Default::default()
-        };
         Self {
             next_id: 1,
             docs: HashMap::new(),
-            interpreter_settings,
-            render_settings: RenderSettings::default(),
+            interpreter_settings: default_interpreter_settings(),
+            render_settings: default_render_settings(),
         }
     }
 }
@@ -79,25 +254,21 @@ impl PdfBackend for HayroPdfBackend {
 
     fn capabilities(&self) -> PdfCapabilities {
         PdfCapabilities {
+            backend_id: "hayro",
             supports_tiles: true,
             supports_text_extraction: true,
             supports_outline: true,
             supports_reading_colors: true,
+            supports_hinting: true,
+            supports_native_text_aa: false,
+            requires_global_lock: false,
+            max_tile_dim: MAX_TILE_DIM,
+            max_page_dim: MAX_PAGE_DIM,
         }
     }
 
     fn open(&mut self, source: PdfSource) -> Result<PdfHandle, PdfError> {
-        let backing: Arc<BackingData> = match source {
-            PdfSource::Path(path) => {
-                let file = File::open(&path)?;
-                #[allow(unsafe_code)]
-                // SAFETY: The PDF file is opened read-only and immutable for the lifetime of the
-                // memory mapping in MiNote's read-only PDF layer; original.pdf is never modified in-place.
-                let mmap = unsafe { Mmap::map(&file)? };
-                Arc::new(BackingData::Mmap(mmap))
-            }
-            PdfSource::Bytes(bytes) => Arc::new(BackingData::Owned(bytes)),
-        };
+        let backing = load_backing(source)?;
 
         let pdf = Pdf::new(backing.clone())
             .map_err(|e| PdfError::Parse(format!("{e:?}")))?;
@@ -213,90 +384,14 @@ impl PdfBackend for HayroPdfBackend {
 
     fn render(&mut self, document: PdfHandle, request: RenderRequest) -> Result<RenderResult, PdfError> {
         let doc = self.docs.get(&document).ok_or(PdfError::InvalidHandle)?;
-        let page = doc
-            .pdf
-            .pages()
-            .get(request.page as usize)
-            .ok_or(PdfError::PageOutOfBounds(request.page))?;
-
-        let scale = request.scale.clamp(0.05, 12.0);
         let interp = &self.interpreter_settings;
         let render_cfg = &self.render_settings;
 
-        let mut result = catch_unwind(AssertUnwindSafe(|| {
+        catch_unwind(AssertUnwindSafe(|| {
             let cache = RenderCache::new();
-            if let Some(tile) = request.tile {
-                let tw = tile.width.clamp(1, 2048) as u16;
-                let th = tile.height.clamp(1, 2048) as u16;
-                let mut ctx = RenderContext::new(tw, th);
-                let mut pixmap = Pixmap::new(tw, th);
-                let mut resources = Resources::default();
-                let transform = Affine::translate((-(tile.x as f64), -(tile.y as f64)))
-                    * Affine::scale_non_uniform(f64::from(scale), f64::from(scale))
-                    * page.initial_transform(true).to_kurbo();
-                render_into(page, &cache, interp, render_cfg, &mut ctx, transform);
-                ctx.flush();
-                ctx.render_with(
-                    &mut pixmap,
-                    &mut resources,
-                    RasterizerSettings {
-                        target_init: TargetInit::Clear(WHITE),
-                        ..Default::default()
-                    },
-                );
-                let width = u32::from(pixmap.width());
-                let height = u32::from(pixmap.height());
-                let rgba_premul = pixmap.data_as_u8_slice().to_vec();
-                RenderResult {
-                    page: request.page,
-                    width,
-                    height,
-                    rgba_premul,
-                    tile: Some(tile),
-                    scale,
-                    revision_tag: request.revision_tag,
-                }
-            } else {
-                // Match compositor's `dw.ceil()` pixel grid exactly (avoid `hayro::render` flooring by 1px).
-                let (w_pt, h_pt) = page.render_dimensions();
-                let pw = ((w_pt.max(1.0) * scale).ceil() as u32).clamp(1, 4096) as u16;
-                let ph = ((h_pt.max(1.0) * scale).ceil() as u32).clamp(1, 4096) as u16;
-                let mut ctx = RenderContext::new(pw, ph);
-                let mut pixmap = Pixmap::new(pw, ph);
-                let mut resources = Resources::default();
-                let transform = Affine::scale_non_uniform(f64::from(scale), f64::from(scale))
-                    * page.initial_transform(true).to_kurbo();
-                render_into(page, &cache, interp, render_cfg, &mut ctx, transform);
-                ctx.flush();
-                ctx.render_with(
-                    &mut pixmap,
-                    &mut resources,
-                    RasterizerSettings {
-                        target_init: TargetInit::Clear(WHITE),
-                        ..Default::default()
-                    },
-                );
-                let width = u32::from(pixmap.width());
-                let height = u32::from(pixmap.height());
-                let rgba_premul = pixmap.data_as_u8_slice().to_vec();
-                RenderResult {
-                    page: request.page,
-                    width,
-                    height,
-                    rgba_premul,
-                    tile: None,
-                    scale,
-                    revision_tag: request.revision_tag,
-                }
-            }
+            render_page_with_cache_unchecked(&doc.pdf, &cache, interp, render_cfg, &request)
         }))
-        .map_err(|_| PdfError::Render(format!("panic rendering page {}", request.page + 1)))?;
-
-        crate::reading::apply_reading_colors_to_premul_rgba(
-            request.reading_colors,
-            &mut result.rgba_premul,
-        );
-        Ok(result)
+        .map_err(|_| PdfError::Render(format!("panic rendering page {}", request.page + 1)))?
     }
 
     fn close(&mut self, document: PdfHandle) {
@@ -368,5 +463,98 @@ impl PdfBackend for AutoPdfBackend {
 
     fn close(&mut self, document: PdfHandle) {
         self.primary.close(document);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edit::sample_pdf::generate_sample_physics_pdf;
+    use crate::reading::ReadingColors;
+
+    #[test]
+    fn render_rotations_swap_dimensions_and_change_pixels() {
+        let dir = std::env::temp_dir().join(format!(
+            "minote_hayro_rot_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf_path = dir.join("sample.pdf");
+        generate_sample_physics_pdf(&pdf_path).unwrap();
+
+        let mut backend = HayroPdfBackend::new();
+        let handle = backend.open(PdfSource::Path(pdf_path)).unwrap();
+        let info = backend.page_info(handle, 0).unwrap();
+
+        let caps = backend.capabilities();
+        assert_eq!(caps.backend_id, "hayro");
+        assert!(caps.supports_hinting);
+        assert!(!caps.supports_native_text_aa);
+        assert!(!caps.requires_global_lock);
+        assert_eq!(caps.max_tile_dim, 2048);
+        assert_eq!(caps.max_page_dim, 4096);
+
+        let r0 = backend
+            .render(
+                handle,
+                RenderRequest {
+                    page: 0,
+                    scale: 0.4,
+                    tile: None,
+                    reading_colors: ReadingColors::default(),
+                    revision_tag: 0,
+                    preview: false,
+                    rotation_deg: 0,
+                    target_full_px: Some((238, 337)),
+                },
+            )
+            .unwrap();
+        assert_eq!((r0.width, r0.height), (238, 337));
+        assert!(!r0.is_preview);
+
+        let r90 = backend
+            .render(
+                handle,
+                RenderRequest {
+                    page: 0,
+                    scale: 0.4,
+                    tile: None,
+                    reading_colors: ReadingColors::default(),
+                    revision_tag: 0,
+                    preview: true,
+                    rotation_deg: 90,
+                    target_full_px: Some((337, 238)),
+                },
+            )
+            .unwrap();
+        assert_eq!((r90.width, r90.height), (337, 238));
+        assert!(r90.is_preview);
+
+        let r270 = backend
+            .render(
+                handle,
+                RenderRequest {
+                    page: 0,
+                    scale: 0.4,
+                    tile: None,
+                    reading_colors: ReadingColors::default(),
+                    revision_tag: 0,
+                    preview: false,
+                    rotation_deg: 270,
+                    target_full_px: None,
+                },
+            )
+            .unwrap();
+        let expected_w = (info.height_pt * 0.4).ceil() as u32;
+        let expected_h = (info.width_pt * 0.4).ceil() as u32;
+        assert_eq!((r270.width, r270.height), (expected_w, expected_h));
+
+        assert_ne!(r0.rgba_premul, r90.rgba_premul);
+        assert_ne!(r90.rgba_premul, r270.rgba_premul);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

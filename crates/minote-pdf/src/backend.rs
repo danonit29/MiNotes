@@ -18,10 +18,23 @@ pub enum PdfSource {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PdfCapabilities {
+    pub backend_id: &'static str,
     pub supports_tiles: bool,
     pub supports_text_extraction: bool,
     pub supports_outline: bool,
     pub supports_reading_colors: bool,
+    pub supports_hinting: bool,
+    pub supports_native_text_aa: bool,
+    pub requires_global_lock: bool,
+    pub max_tile_dim: u32,
+    pub max_page_dim: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RenderCacheStats {
+    pub pages: usize,
+    pub renders: usize,
+    pub resets: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,6 +63,10 @@ pub struct RenderRequest {
     pub reading_colors: ReadingColors,
     pub revision_tag: u64,
     pub preview: bool,
+    /// Additional clockwise view rotation in degrees (0, 90, 180, 270).
+    pub rotation_deg: u16,
+    /// Exact full-page pixel grid `(width, height)` matching compositor coordinates.
+    pub target_full_px: Option<(u32, u32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +79,7 @@ pub struct RenderResult {
     pub tile: Option<Tile>,
     pub scale: f32,
     pub revision_tag: u64,
+    pub is_preview: bool,
 }
 
 #[derive(Debug, Error)]

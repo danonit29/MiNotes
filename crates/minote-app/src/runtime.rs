@@ -9,7 +9,7 @@ use minote_core::{
 };
 use minote_engine::{NoteDocument, Page, PageBackground, StrokeSpatialIndex, width_for_point};
 use minote_graphics::{
-    CachedTileKey, CanvasRenderInput, render_canvas_cached_into, render_thumbnail_with_assets,
+    CanvasRenderInput, render_canvas_cached_into, render_thumbnail_with_assets,
 };
 use minote_pdf::{PdfSource, RenderRequest};
 
@@ -450,18 +450,19 @@ impl MiNoteEngineHandle {
         let doc_key = doc_id.as_str_hyphenated();
         let preset = session.doc.reading_colors.preset as u8;
         let mut tc = self.tile_cache.lock().ok()?;
-        if let PageBackground::PdfPage { pdf_page_index, .. } = page.background {
-            let has_any_backdrop = [60u32, 100, 150].iter().any(|&q| {
-                tc.get(&CachedTileKey {
-                    doc_key: doc_key.clone(),
-                    page_index: pdf_page_index,
-                    scale_quantized: q,
-                    tile: None,
-                    reading_preset: preset,
-                    revision_tag: 0,
-                })
-                .is_some()
-            });
+        if let PageBackground::PdfPage {
+            pdf_page_index,
+            rotation_deg,
+        } = page.background
+        {
+            let rot = rotation_deg % 360;
+            let (disp_w_pt, disp_h_pt) =
+                minote_core::displayed_dimensions_pt(page.width_pt, page.height_pt, rot);
+            let fw = (disp_w_pt.max(1.0) * 0.6).ceil().max(1.0) as u32;
+            let fh = (disp_h_pt.max(1.0) * 0.6).ceil().max(1.0) as u32;
+            let has_any_backdrop = tc
+                .get_nearest_backdrop(&doc_key, pdf_page_index, fw, rot, preset, 0)
+                .is_some();
             if !has_any_backdrop && let Some(pdf_path) = &session.doc.pdf_asset_path {
                 self.pdf_pool.submit(
                     doc_key.clone(),
@@ -473,6 +474,8 @@ impl MiNoteEngineHandle {
                         reading_colors: session.doc.reading_colors,
                         revision_tag: 0,
                         preview: true,
+                        rotation_deg: rot,
+                        target_full_px: Some((fw, fh)),
                     },
                 );
             }

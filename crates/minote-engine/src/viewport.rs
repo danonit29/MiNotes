@@ -51,6 +51,9 @@ pub struct TileRequestSpec {
     pub page_index: usize,
     pub pdf_page_index: u32,
     pub scale: f32,
+    pub full_w_px: u32,
+    pub full_h_px: u32,
+    pub rotation_deg: u16,
     pub tile: Option<Tile>,
 }
 
@@ -164,12 +167,7 @@ impl ViewportEngine {
 
     #[must_use]
     pub fn effective_page_size(page: &Page) -> (f32, f32) {
-        match page.background {
-            crate::document::PageBackground::PdfPage { rotation_deg, .. } if rotation_deg % 180 == 90 => {
-                (page.height_pt, page.width_pt)
-            }
-            _ => (page.width_pt, page.height_pt),
-        }
+        minote_core::displayed_dimensions_pt(page.width_pt, page.height_pt, Self::page_rotation(page))
     }
 
     #[must_use]
@@ -761,38 +759,52 @@ impl ViewportEngine {
             let Some(page) = pages.get(placed.page_index) else {
                 continue;
             };
-            let crate::document::PageBackground::PdfPage { pdf_page_index, .. } = page.background else {
+            let crate::document::PageBackground::PdfPage {
+                pdf_page_index,
+                rotation_deg,
+            } = page.background
+            else {
                 continue;
             };
 
+            let rot = rotation_deg % 360;
+            let (disp_w_pt, disp_h_pt) =
+                minote_core::displayed_dimensions_pt(page.width_pt, page.height_pt, rot);
             let target_scale = (placed.xform.scale * dpi_scale).clamp(0.3, 6.0);
-            let full_w = page.width_pt * target_scale;
-            let full_h = page.height_pt * target_scale;
+            let full_w = disp_w_pt * target_scale;
+            let full_h = disp_h_pt * target_scale;
 
             // Use bucketed tiers while actively zooming, and exact 1:1 when settled below tile threshold.
             let use_exact = exact_backdrop && full_w <= TILE_THRESHOLD_PX && full_h <= TILE_THRESHOLD_PX;
             let backdrop_scale = if use_exact {
                 target_scale
             } else {
-                pdf_backdrop_scale(page.width_pt, page.height_pt, target_scale)
+                pdf_backdrop_scale(disp_w_pt, disp_h_pt, target_scale)
             };
+            let backdrop_w_px = (disp_w_pt * backdrop_scale).ceil().max(1.0) as u32;
+            let backdrop_h_px = (disp_h_pt * backdrop_scale).ceil().max(1.0) as u32;
             specs.push(TileRequestSpec {
                 page_index: placed.page_index,
                 pdf_page_index,
                 scale: backdrop_scale,
+                full_w_px: backdrop_w_px,
+                full_h_px: backdrop_h_px,
+                rotation_deg: rot,
                 tile: None,
             });
 
-            // When zoomed deep (> 4096px), also request visible 512x512 tiles
+            // When zoomed deep (> TILE_THRESHOLD_PX), also request visible 512x512 tiles
             if full_w > TILE_THRESHOLD_PX || full_h > TILE_THRESHOLD_PX {
-                let cols = (full_w.ceil() as u32).div_ceil(TILE_SIZE_PX);
-                let rows = (full_h.ceil() as u32).div_ceil(TILE_SIZE_PX);
+                let full_w_px = full_w.ceil().max(1.0) as u32;
+                let full_h_px = full_h.ceil().max(1.0) as u32;
+                let cols = full_w_px.div_ceil(TILE_SIZE_PX);
+                let rows = full_h_px.div_ceil(TILE_SIZE_PX);
                 for row in 0..rows {
                     for col in 0..cols {
                         let tx = col * TILE_SIZE_PX;
                         let ty = row * TILE_SIZE_PX;
-                        let tw = (full_w.ceil() as u32).saturating_sub(tx).min(TILE_SIZE_PX);
-                        let th = (full_h.ceil() as u32).saturating_sub(ty).min(TILE_SIZE_PX);
+                        let tw = full_w_px.saturating_sub(tx).min(TILE_SIZE_PX);
+                        let th = full_h_px.saturating_sub(ty).min(TILE_SIZE_PX);
                         if tw == 0 || th == 0 {
                             continue;
                         }
@@ -809,6 +821,9 @@ impl ViewportEngine {
                                 page_index: placed.page_index,
                                 pdf_page_index,
                                 scale: target_scale,
+                                full_w_px,
+                                full_h_px,
+                                rotation_deg: rot,
                                 tile: Some(Tile {
                                     x: tx,
                                     y: ty,
@@ -958,5 +973,34 @@ mod tests {
         vp.clamp_scroll();
         assert_eq!(vp.scroll_x, 0.0);
         assert_eq!(vp.scroll_y, 0.0);
+    }
+
+    #[test]
+    fn required_pdf_tiles_swaps_dimensions_for_rotated_pages() {
+        for rot in [90_u16, 270] {
+            let mut page = Page::new_pdf(0, 595.0, 842.0);
+            page.background = PageBackground::PdfPage {
+                pdf_page_index: 0,
+                rotation_deg: rot,
+            };
+            let pages = vec![page];
+            let vp = ViewportEngine {
+                viewport_w: 1200.0,
+                viewport_h: 900.0,
+                zoom: 1.0,
+                fit: ZoomFit::Custom,
+                layout: PageLayoutMode::SinglePage,
+                ..ViewportEngine::default()
+            };
+            let specs = vp.required_pdf_tiles_with_mode(&pages, 1.0, true);
+            assert_eq!(specs.len(), 1);
+            let spec = &specs[0];
+            assert_eq!(spec.rotation_deg, rot);
+            let expected_w = (842.0 * spec.scale).ceil() as u32;
+            let expected_h = (595.0 * spec.scale).ceil() as u32;
+            assert_eq!(spec.full_w_px, expected_w);
+            assert_eq!(spec.full_h_px, expected_h);
+            assert!(spec.full_w_px > spec.full_h_px);
+        }
     }
 }

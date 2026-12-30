@@ -1,6 +1,16 @@
 use glam::{Mat3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+/// Displayed page dimensions in PDF points after applying clockwise view rotation.
+#[must_use]
+pub const fn displayed_dimensions_pt(width_pt: f32, height_pt: f32, rotation_deg: u16) -> (f32, f32) {
+    if rotation_deg % 180 == 90 {
+        (height_pt, width_pt)
+    } else {
+        (width_pt, height_pt)
+    }
+}
+
 /// Logical pixels per PDF point at 100% zoom (96 DPI standard).
 pub const PT_TO_PX_AT_100: f32 = 96.0 / 72.0;
 
@@ -103,11 +113,8 @@ impl PageTransform {
 
     #[must_use]
     pub fn displayed_size_px(&self) -> (f32, f32) {
-        if self.rotation_deg % 180 == 90 {
-            (self.height_pt * self.scale, self.width_pt * self.scale)
-        } else {
-            (self.width_pt * self.scale, self.height_pt * self.scale)
-        }
+        let (w_pt, h_pt) = displayed_dimensions_pt(self.width_pt, self.height_pt, self.rotation_deg);
+        (w_pt * self.scale, h_pt * self.scale)
     }
 
     #[must_use]
@@ -156,6 +163,15 @@ pub struct Tile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn displayed_dimensions_pt_swaps_on_quarter_turns() {
+        assert_eq!(displayed_dimensions_pt(595.0, 842.0, 0), (595.0, 842.0));
+        assert_eq!(displayed_dimensions_pt(595.0, 842.0, 90), (842.0, 595.0));
+        assert_eq!(displayed_dimensions_pt(595.0, 842.0, 180), (595.0, 842.0));
+        assert_eq!(displayed_dimensions_pt(595.0, 842.0, 270), (842.0, 595.0));
+        assert_eq!(displayed_dimensions_pt(595.0, 842.0, 450), (842.0, 595.0));
+    }
 
     #[test]
     fn roundtrip_page_screen_all_rotations() {
