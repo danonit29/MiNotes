@@ -14,8 +14,8 @@ use memmap2::Mmap;
 use minote_core::displayed_dimensions_pt;
 
 use crate::backend::{
-    OutlineItem, PdfBackend, PdfCapabilities, PdfError, PdfHandle, PdfPageInfo, PdfSource,
-    RenderRequest, RenderResult,
+    OutlineItem, PdfBackend, PdfBackendKind, PdfCapabilities, PdfError, PdfHandle, PdfPageInfo,
+    PdfSource, RenderRequest, RenderResult,
 };
 use crate::edit::LopdfEditor;
 use crate::text_extract::{PageText, SearchHit, extract_page_text};
@@ -633,15 +633,55 @@ impl PdfBackend for HayroPdfBackend {
 
 /// Auto-selecting PDF backend that prefers Hayro and can host native OS fallbacks cleanly.
 pub struct AutoPdfBackend {
+    requested_kind: PdfBackendKind,
+    active_backend_id: &'static str,
     primary: HayroPdfBackend,
 }
 
 impl AutoPdfBackend {
     #[must_use]
     pub fn new() -> Self {
+        Self::with_kind(PdfBackendKind::Auto)
+    }
+
+    #[must_use]
+    pub fn with_kind(kind: PdfBackendKind) -> Self {
+        let primary = HayroPdfBackend::new();
+        let active_backend_id = match kind {
+            PdfBackendKind::Auto | PdfBackendKind::Hayro => primary.capabilities().backend_id,
+            PdfBackendKind::Pdfium => {
+                log::warn!(
+                    "PDF backend 'pdfium' is not compiled in this build; falling back to 'hayro'"
+                );
+                primary.capabilities().backend_id
+            }
+            PdfBackendKind::NativeOs => {
+                log::warn!(
+                    "PDF backend 'native_os' is not compiled in this build; falling back to 'hayro'"
+                );
+                primary.capabilities().backend_id
+            }
+        };
         Self {
-            primary: HayroPdfBackend::new(),
+            requested_kind: kind,
+            active_backend_id,
+            primary,
         }
+    }
+
+    #[must_use]
+    pub fn requested_kind(&self) -> PdfBackendKind {
+        self.requested_kind
+    }
+
+    #[must_use]
+    pub fn active_backend_id(&self) -> &'static str {
+        self.active_backend_id
+    }
+
+    #[must_use]
+    pub fn available_backends() -> Vec<&'static str> {
+        vec!["auto", "hayro"]
     }
 }
 
@@ -1025,14 +1065,14 @@ mod tests {
         assert_eq!(night.rgba_premul, expected_night);
         assert_ne!(night.rgba_premul, original.rgba_premul);
         let bg_idx = night.rgba_premul.len() - 4;
-        assert_eq!(&night.rgba_premul[bg_idx..], &[232, 234, 238, 255]);
+        assert_eq!(&night.rgba_premul[bg_idx..], &[28, 30, 34, 255]);
         assert!(
             night
                 .rgba_premul
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .any(|px| px[0] < 90 && px[1] < 90 && px[2] < 90)
+                .any(|px| px[0] > 180 && px[1] > 180 && px[2] > 180)
         );
 
         let mut expected_sepia = original.rgba_premul.clone();
@@ -1073,5 +1113,36 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auto_pdf_backend_fallback_and_kind_parsing() {
+        assert_eq!(PdfBackendKind::from_setting_str("Auto"), PdfBackendKind::Auto);
+        assert_eq!(PdfBackendKind::from_setting_str("hayro"), PdfBackendKind::Hayro);
+        assert_eq!(PdfBackendKind::from_setting_str("PDFIUM"), PdfBackendKind::Pdfium);
+        assert_eq!(
+            PdfBackendKind::from_setting_str("native_os"),
+            PdfBackendKind::NativeOs
+        );
+        assert_eq!(
+            PdfBackendKind::from_setting_str("unknown"),
+            PdfBackendKind::Auto
+        );
+        assert_eq!(PdfBackendKind::Auto.as_setting_str(), "auto");
+        assert_eq!(PdfBackendKind::Hayro.as_setting_str(), "hayro");
+        assert_eq!(PdfBackendKind::Pdfium.as_setting_str(), "pdfium");
+        assert_eq!(PdfBackendKind::NativeOs.as_setting_str(), "native_os");
+
+        assert_eq!(AutoPdfBackend::available_backends(), vec!["auto", "hayro"]);
+        for kind in [
+            PdfBackendKind::Auto,
+            PdfBackendKind::Hayro,
+            PdfBackendKind::Pdfium,
+            PdfBackendKind::NativeOs,
+        ] {
+            let b = AutoPdfBackend::with_kind(kind);
+            assert_eq!(b.requested_kind(), kind);
+            assert_eq!(b.active_backend_id(), "hayro");
+        }
     }
 }

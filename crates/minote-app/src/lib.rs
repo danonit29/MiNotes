@@ -14,7 +14,7 @@ use minote_engine::{
     ShapeStrokeStyle, StrokeBuilder, ViewportEngine,
 };
 use minote_graphics::{LruTileCache, OverlayCursor, StaticPageCache};
-use minote_pdf::{AutoPdfBackend, OutlineItem, PdfHandle, PdfRenderPool, SearchHit};
+use minote_pdf::{AutoPdfBackend, OutlineItem, PdfBackendKind, PdfHandle, PdfRenderPool, SearchHit};
 use minote_storage::{AppSettings, HistoryManager, MiNoteWorkspace, ReadingPosition};
 
 mod bridge;
@@ -217,9 +217,11 @@ impl MiNoteEngineHandle {
         seed_sample_data_if_empty(&workspace)?;
         let settings = workspace.load_settings();
         let smoothing = settings.pen.smoothing_strength;
+        let pdf_kind = PdfBackendKind::from_setting_str(&settings.pdf_backend);
+        let pdf_backend = AutoPdfBackend::with_kind(pdf_kind);
         let wakeup = Arc::new(AtomicBool::new(false));
         let wakeup_clone = wakeup.clone();
-        let pdf_pool = PdfRenderPool::new(2, move || {
+        let pdf_pool = PdfRenderPool::new_with_kind(2, pdf_kind, move || {
             wakeup_clone.store(true, Ordering::Release);
         });
 
@@ -256,7 +258,7 @@ impl MiNoteEngineHandle {
             pdf_epoch: 0,
             page_pdf_epochs: HashMap::new(),
             last_rendered_anchor: None,
-            pdf_backend: AutoPdfBackend::new(),
+            pdf_backend,
             pdf_pool,
             pdf_wakeup: wakeup,
             last_zoom_at: None,
@@ -603,5 +605,39 @@ mod tests {
         assert!(!skip.contains(&p2));
         assert!(session.unhydrated_page_ids.contains(&p1));
         assert!(!session.unhydrated_page_ids.contains(&p2));
+    }
+
+    #[test]
+    fn set_pdf_backend_wires_snapshot_epoch_and_tile_cache() {
+        let dir = std::env::temp_dir().join(format!(
+            "minote_app_pdf_backend_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut app = MiNoteEngineHandle::new(dir.clone()).expect("init app");
+        let snap0: serde_json::Value =
+            serde_json::from_str(&app.snapshot_json_scoped(false)).expect("parse snapshot0");
+        assert_eq!(snap0["pdf_backend"], "auto");
+        assert_eq!(snap0["pdf_backend_active"], "hayro");
+        assert_eq!(
+            snap0["available_pdf_backends"],
+            serde_json::json!(["auto", "hayro"])
+        );
+
+        let epoch_before = app.pdf_epoch;
+        app.execute(crate::bridge::dto::EngineCommand::SetPdfBackend {
+            backend: "pdfium".to_string(),
+        });
+        assert!(app.pdf_epoch > epoch_before);
+        assert_eq!(app.settings.pdf_backend, "pdfium");
+        let snap1: serde_json::Value =
+            serde_json::from_str(&app.snapshot_json_scoped(false)).expect("parse snapshot1");
+        assert_eq!(snap1["pdf_backend"], "pdfium");
+        assert_eq!(snap1["pdf_backend_active"], "hayro");
+        assert!(app.dirty_canvas);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

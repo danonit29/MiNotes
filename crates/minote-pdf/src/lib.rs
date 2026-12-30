@@ -8,8 +8,8 @@ pub mod system_font;
 pub mod text_extract;
 
 pub use backend::{
-    OutlineItem, PdfBackend, PdfCapabilities, PdfError, PdfHandle, PdfPageInfo, PdfSource,
-    RenderCacheStats, RenderRequest, RenderResult, Tile,
+    OutlineItem, PdfBackend, PdfBackendKind, PdfCapabilities, PdfError, PdfHandle, PdfPageInfo,
+    PdfSource, RenderCacheStats, RenderRequest, RenderResult, Tile,
 };
 pub use edit::LopdfEditor;
 pub use edit::sample_pdf::generate_sample_physics_pdf;

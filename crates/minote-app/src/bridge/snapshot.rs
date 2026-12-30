@@ -2,7 +2,7 @@
 
 use minote_core::{PenBackendMode, ThemeMode, ToolKind, pen::PenButtonAction};
 use minote_engine::{DocumentKind, LibraryFilter, PageBackground, PageLayoutMode, ShapeStrokeStyle};
-use minote_pdf::{OutlineItem, ReadingPreset};
+use minote_pdf::{AutoPdfBackend, OutlineItem, PdfBackendKind, ReadingPreset};
 
 use crate::MiNoteEngineHandle;
 use crate::bridge::dto::{
@@ -251,6 +251,14 @@ impl MiNoteEngineHandle {
             layout_mode,
             show_gaps,
             reading_mode,
+            pdf_backend: PdfBackendKind::from_setting_str(&self.settings.pdf_backend)
+                .as_setting_str()
+                .to_string(),
+            pdf_backend_active: self.pdf_backend.active_backend_id().to_string(),
+            available_pdf_backends: AutoPdfBackend::available_backends()
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
             pages_meta,
             outline,
             search_hits,

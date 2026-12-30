@@ -140,6 +140,12 @@ pub(crate) struct StateSnapshotDto {
     pub layout_mode: String,
     pub show_gaps: bool,
     pub reading_mode: String,
+    #[serde(default)]
+    pub pdf_backend: String,
+    #[serde(default)]
+    pub pdf_backend_active: String,
+    #[serde(default)]
+    pub available_pdf_backends: Vec<String>,
     pub pages_meta: Vec<PageMetaDto>,
     pub outline: Vec<OutlineDto>,
     pub search_hits: Vec<SearchHitDto>,
@@ -470,6 +476,9 @@ pub(crate) enum EngineCommand {
         draw_and_hold_ms: u16,
         #[serde(default)]
         auto_fix_shapes_on_lift: bool,
+    },
+    SetPdfBackend {
+        backend: String,
     },
     SelectShapeTool {
         kind: String,

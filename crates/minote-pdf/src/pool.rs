@@ -8,9 +8,11 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use hayro::RenderCache;
 
-use crate::backend::{PdfSource, RenderCacheStats, RenderRequest, RenderResult, Tile};
+use crate::backend::{
+    PdfBackend, PdfBackendKind, PdfSource, RenderCacheStats, RenderRequest, RenderResult, Tile,
+};
 use crate::hayro_backend::{
-    WorkerHayroDoc, default_interpreter_settings, default_max_supersample_pixels,
+    AutoPdfBackend, WorkerHayroDoc, default_interpreter_settings, default_max_supersample_pixels,
     default_render_settings, normalize_rotation, render_page_with_cache_unchecked,
     request_will_supersample_2x,
 };
@@ -385,7 +387,21 @@ fn run_doc_session<'a>(
 impl PdfRenderPool {
     #[must_use]
     pub fn new(worker_count: usize, wake_cb: impl Fn() + Send + Sync + 'static) -> Self {
-        let count = worker_count.clamp(1, 4);
+        Self::new_with_kind(worker_count, PdfBackendKind::Auto, wake_cb)
+    }
+
+    #[must_use]
+    pub fn new_with_kind(
+        worker_count: usize,
+        kind: PdfBackendKind,
+        wake_cb: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        let caps = AutoPdfBackend::with_kind(kind).capabilities();
+        let count = if caps.requires_global_lock {
+            1
+        } else {
+            worker_count.clamp(1, 4)
+        };
         let (tx, job_rx) = unbounded::<PoolMsg>();
         let (res_tx, rx) = unbounded::<PdfRenderJobResult>();
         let generation = Arc::new(AtomicU64::new(1));

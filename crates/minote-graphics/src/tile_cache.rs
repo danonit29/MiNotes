@@ -153,6 +153,12 @@ impl LruTileCache {
         self.entries.insert(key, entry);
     }
 
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+        self.current_bytes = 0;
+    }
+
     pub fn invalidate_doc(&mut self, doc_key: &str) {
         let keys: Vec<CachedTileKey> = self
             .entries

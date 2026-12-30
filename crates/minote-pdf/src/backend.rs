@@ -10,6 +10,38 @@ use crate::text_extract::{PageText, SearchHit};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PdfHandle(pub u64);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PdfBackendKind {
+    #[default]
+    Auto,
+    Hayro,
+    Pdfium,
+    NativeOs,
+}
+
+impl PdfBackendKind {
+    #[must_use]
+    pub fn from_setting_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "hayro" => Self::Hayro,
+            "pdfium" => Self::Pdfium,
+            "native_os" | "nativeos" | "native" => Self::NativeOs,
+            _ => Self::Auto,
+        }
+    }
+
+    #[must_use]
+    pub fn as_setting_str(&self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Hayro => "hayro",
+            Self::Pdfium => "pdfium",
+            Self::NativeOs => "native_os",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum PdfSource {
     Path(PathBuf),

@@ -9,6 +9,7 @@ mod viewport_ops;
 
 use minote_core::{PenBackendMode, ThemeMode, ToolKind, pen::PenButtonAction};
 use minote_engine::{ShapeStrokeStyle, ZoomFit};
+use minote_pdf::{AutoPdfBackend, PdfBackend, PdfBackendKind, PdfRenderPool, PdfSource};
 
 use crate::bridge::dto::EngineCommand;
 use crate::input::shape_ops::shape_kind_from_str;
@@ -438,6 +439,35 @@ impl MiNoteEngineHandle {
                 self.settings.pen.draw_and_hold_ms = draw_and_hold_ms.clamp(500, 1000);
                 self.settings.pen.auto_fix_shapes_on_lift = auto_fix_shapes_on_lift;
                 let _ = self.workspace.save_settings(&self.settings);
+            }
+            EngineCommand::SetPdfBackend { backend } => {
+                let kind = PdfBackendKind::from_setting_str(&backend);
+                self.settings.pdf_backend = kind.as_setting_str().to_string();
+                let _ = self.workspace.save_settings(&self.settings);
+                for session in self.sessions.values_mut() {
+                    if let Some(handle) = session.pdf_handle.take() {
+                        self.pdf_backend.close(handle);
+                    }
+                }
+                self.pdf_backend = AutoPdfBackend::with_kind(kind);
+                let wakeup_clone = self.pdf_wakeup.clone();
+                self.pdf_pool = PdfRenderPool::new_with_kind(2, kind, move || {
+                    wakeup_clone.store(true, std::sync::atomic::Ordering::Release);
+                });
+                for session in self.sessions.values_mut() {
+                    if let Some(pdf_path) = session.doc.pdf_asset_path.clone()
+                        && let Ok(handle) = self.pdf_backend.open(PdfSource::Path(pdf_path))
+                    {
+                        session.pdf_handle = Some(handle);
+                    }
+                }
+                self.pdf_epoch = self.pdf_epoch.wrapping_add(1);
+                self.page_pdf_epochs.clear();
+                if let Ok(mut tc) = self.tile_cache.lock() {
+                    tc.clear();
+                }
+                self.request_visible_pdf_tiles();
+                self.dirty_canvas = true;
             }
             EngineCommand::SaveAll => self.save_all_open(),
             EngineCommand::SaveAllQuiet => self.save_all_open_quiet_async(),
