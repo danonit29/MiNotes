@@ -4,7 +4,7 @@ use minote_core::{ColorRgba, PaperColor, PaperSize, PaperTemplate, ScreenPoint, 
 use minote_engine::{
     LassoState, NoteDocument, Page, PageLayoutMode, RulerState, Stroke, StrokePoint, ViewportEngine,
 };
-use minote_storage::LruTileCache;
+use crate::tile_cache::LruTileCache;
 
 use crate::cache::StaticPageCache;
 

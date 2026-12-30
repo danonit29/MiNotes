@@ -11,7 +11,6 @@ workspace = true
 minote-core = { workspace = true }
 minote-engine = { workspace = true }
 minote-pdf = { workspace = true }
-minote-storage = { workspace = true }
 tiny-skia = { workspace = true }
 image = { workspace = true }
 skrifa = { workspace = true }

@@ -8,10 +8,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use minote_core::ColorRgba;
 use minote_engine::{LaserTrailPoint, LassoState, NoteDocument, RulerState, ShapeObject, ViewportEngine};
 use minote_graphics::{
-    CanvasRenderInput, StaticPageCache, render_canvas_cached_with_overscan_into,
+    CanvasRenderInput, LruTileCache, StaticPageCache, render_canvas_cached_with_overscan_into,
 };
 use minote_pdf::SearchHit;
-use minote_storage::LruTileCache;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RenderAnchor {

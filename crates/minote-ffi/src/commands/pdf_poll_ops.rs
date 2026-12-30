@@ -3,8 +3,8 @@
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use minote_graphics::{CachedTileKey, TileEntry};
 use minote_pdf::{PdfSource, RenderRequest};
-use minote_storage::{CachedTileKey, TileEntry};
 
 use crate::MiNoteEngineHandle;
 

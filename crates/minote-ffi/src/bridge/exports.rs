@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use minote_core::{ColorRgba, PenSample, PointerKind, ScreenPoint, ThemeMode};
 use minote_engine::{NoteDocument, Page, PageBackground, width_for_point};
 use minote_graphics::{
-    CanvasRenderInput, render_canvas_cached_into, render_thumbnail_with_assets,
+    CachedTileKey, CanvasRenderInput, render_canvas_cached_into, render_thumbnail_with_assets,
 };
 use minote_pdf::{PdfSource, RenderRequest};
 #[cfg(target_os = "windows")]
@@ -18,7 +18,6 @@ use minote_platform::windows::Win32PenProvider;
 #[cfg(target_os = "windows")]
 use minote_platform::PenInputProvider;
 use minote_platform::PenEvent;
-use minote_storage::CachedTileKey;
 
 use super::dto::{EngineCommand, HudSnapshotDto};
 use super::snapshot::{shape_style_to_str, tool_to_str, unpremultiply_rgba_in_place};

@@ -6,7 +6,7 @@ use minote_engine::{
     viewport::{TILE_SIZE_PX, TILE_THRESHOLD_PX, pdf_backdrop_scale},
 };
 use minote_pdf::{SearchHit, Tile};
-use minote_storage::{CachedTileKey, LruTileCache, TileEntry};
+use crate::tile_cache::{CachedTileKey, LruTileCache, TileEntry};
 
 use crate::paper::draw_paper_pattern;
 use crate::text_draw::draw_text_block;

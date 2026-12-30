@@ -2,7 +2,7 @@ use tiny_skia::{Color, Pixmap};
 
 use minote_core::{ColorRgba, PageTransform};
 use minote_engine::{LassoState, NoteDocument, Page, PageBackground, PageLayoutMode, ViewportEngine};
-use minote_storage::LruTileCache;
+use crate::tile_cache::LruTileCache;
 
 use crate::draw::{draw_page_objects, draw_strokes_layered};
 

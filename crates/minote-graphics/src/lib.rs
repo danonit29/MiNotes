@@ -3,8 +3,10 @@ pub mod compositor;
 pub mod draw;
 pub mod paper;
 pub mod text_draw;
+pub mod tile_cache;
 
 pub use cache::StaticPageCache;
+pub use tile_cache::{CachedTileKey, LruTileCache, TileEntry};
 pub use compositor::{
     CanvasFrame, CanvasRenderInput, OverlayCursor, PageExportOptions, render_canvas,
     render_canvas_cached_into, render_canvas_cached_with_overscan_into, render_cover_thumbnail,

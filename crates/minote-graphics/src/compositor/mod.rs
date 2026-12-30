@@ -15,7 +15,7 @@ use minote_engine::{
     PlacedPage, RulerState, ShapeObject, ViewportEngine,
 };
 use minote_pdf::SearchHit;
-use minote_storage::LruTileCache;
+use crate::tile_cache::LruTileCache;
 
 use crate::cache::{CachedPageEntry, PageCacheKey, StaticPageCache, compute_base_content_hash, stroke_sig};
 use crate::draw::{

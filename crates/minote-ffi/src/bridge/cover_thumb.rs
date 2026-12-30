@@ -11,10 +11,11 @@ use minote_engine::{
     DocumentKind, NoteDocument, PageBackground, TextObject, ViewportEngine,
 };
 use minote_graphics::{
-    render_viewport_cover_thumbnail_with_assets, try_render_cover_thumbnail_with_assets,
+    CachedTileKey, LruTileCache, TileEntry, render_viewport_cover_thumbnail_with_assets,
+    try_render_cover_thumbnail_with_assets,
 };
 use minote_pdf::{AutoPdfBackend, PdfBackend, PdfHandle, PdfSource, RenderRequest};
-use minote_storage::{CachedTileKey, LruTileCache, MiNoteWorkspace, TileEntry};
+use minote_storage::MiNoteWorkspace;
 
 use super::snapshot::unpremultiply_rgba_in_place;
 
