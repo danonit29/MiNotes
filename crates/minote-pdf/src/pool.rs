@@ -10,8 +10,9 @@ use hayro::RenderCache;
 
 use crate::backend::{PdfSource, RenderCacheStats, RenderRequest, RenderResult, Tile};
 use crate::hayro_backend::{
-    WorkerHayroDoc, default_interpreter_settings, default_render_settings, normalize_rotation,
-    render_page_with_cache_unchecked,
+    WorkerHayroDoc, default_interpreter_settings, default_max_supersample_pixels,
+    default_render_settings, normalize_rotation, render_page_with_cache_unchecked,
+    request_will_supersample_2x,
 };
 
 const MAX_OPEN_PDFS_PER_WORKER: usize = 2;
@@ -214,15 +215,17 @@ fn run_doc_session<'a>(
     current_zoom_gen: &Arc<AtomicU64>,
     closed_map: &Arc<Mutex<HashMap<String, u64>>>,
     pending_map: &Arc<Mutex<HashMap<PendingJobKey, u64>>>,
+    #[cfg(target_os = "android")] supersample_gate: &Arc<Mutex<()>>,
     interp_settings: &hayro::hayro_interpret::InterpreterSettings,
     render_settings: &hayro::RenderSettings,
     wake: &Arc<dyn Fn() + Send + Sync + 'static>,
 ) -> SessionExit {
     let mut cache = RenderCache::new();
     let mut cached_pages: HashSet<u32> = HashSet::new();
-    let mut cached_scales: HashSet<u32> = HashSet::new();
+    let mut cached_scales: HashSet<(u32, bool)> = HashSet::new();
     let mut stats = RenderCacheStats::default();
     let mut next_job = Some(first_job);
+    let max_supersample_pixels = default_max_supersample_pixels();
 
     loop {
         let job = if let Some(j) = next_job.take() {
@@ -292,11 +295,16 @@ fn run_doc_session<'a>(
         }
 
         let scale_q = (job.request.scale.max(0.0) * 100.0).round() as u32;
+        let supersampled = catch_unwind(AssertUnwindSafe(|| {
+            request_will_supersample_2x(pdf, &job.request, max_supersample_pixels)
+        }))
+        .unwrap_or(false);
+        let scale_key = (scale_q, supersampled);
         let generation_bumped = job.generation > session_gen;
         let hits_cap = (cached_pages.len() >= MAX_CACHE_PAGES
             && !cached_pages.contains(&job.request.page))
             || stats.renders >= MAX_CACHE_RENDERS
-            || (cached_scales.len() >= MAX_CACHE_SCALES && !cached_scales.contains(&scale_q));
+            || (cached_scales.len() >= MAX_CACHE_SCALES && !cached_scales.contains(&scale_key));
         if generation_bumped || hits_cap {
             cache = RenderCache::new();
             cached_pages.clear();
@@ -314,21 +322,30 @@ fn run_doc_session<'a>(
         let req_target = job.request.target_full_px;
         let page_num = job.request.page;
 
-        let render_attempt = catch_unwind(AssertUnwindSafe(|| {
-            render_page_with_cache_unchecked(
-                pdf,
-                &cache,
-                interp_settings,
-                render_settings,
-                &job.request,
-            )
-        }));
+        let render_attempt = {
+            #[cfg(target_os = "android")]
+            let _ss_guard = if supersampled {
+                Some(supersample_gate.lock().unwrap_or_else(|e| e.into_inner()))
+            } else {
+                None
+            };
+            catch_unwind(AssertUnwindSafe(|| {
+                render_page_with_cache_unchecked(
+                    pdf,
+                    &cache,
+                    interp_settings,
+                    render_settings,
+                    max_supersample_pixels,
+                    &job.request,
+                )
+            }))
+        };
 
         let panicked = render_attempt.is_err();
         let (full_w_px, full_h_px, result) = match render_attempt {
             Ok(Ok(res)) => {
                 cached_pages.insert(page_num);
-                cached_scales.insert(scale_q);
+                cached_scales.insert(scale_key);
                 stats.pages = cached_pages.len();
                 stats.renders = stats.renders.saturating_add(1);
                 let (fw, fh) = match req_target {
@@ -375,6 +392,8 @@ impl PdfRenderPool {
         let latest_zoom_gen = Arc::new(AtomicU64::new(0));
         let closed_gen = Arc::new(Mutex::new(HashMap::<String, u64>::new()));
         let pending_keys = Arc::new(Mutex::new(HashMap::<PendingJobKey, u64>::new()));
+        #[cfg(target_os = "android")]
+        let supersample_gate = Arc::new(Mutex::new(()));
         let wake: Arc<dyn Fn() + Send + Sync + 'static> = Arc::new(wake_cb);
         let mut workers = Vec::with_capacity(count);
 
@@ -385,6 +404,8 @@ impl PdfRenderPool {
             let current_zoom_gen = latest_zoom_gen.clone();
             let closed_map = closed_gen.clone();
             let pending_map = pending_keys.clone();
+            #[cfg(target_os = "android")]
+            let supersample_gate = supersample_gate.clone();
             let wake = wake.clone();
             let handle = std::thread::Builder::new()
                 .name(format!("minote-pdf-worker-{idx}"))
@@ -513,6 +534,8 @@ impl PdfRenderPool {
                                     &current_zoom_gen,
                                     &closed_map,
                                     &pending_map,
+                                    #[cfg(target_os = "android")]
+                                    &supersample_gate,
                                     &interp_settings,
                                     &render_settings,
                                     &wake,
