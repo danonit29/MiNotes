@@ -11,6 +11,8 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.AtomicFile
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -25,6 +27,7 @@ import java.util.concurrent.TimeUnit
 class MainActivity : FlutterActivity() {
     companion object {
         private const val MAX_INTENT_IMPORT_BYTES = 128L * 1024 * 1024
+        private const val MAX_HISTORICAL_REPLAY_PER_EVENT = 16
     }
 
     private val channelName = "com.minotes.android/native"
@@ -32,6 +35,10 @@ class MainActivity : FlutterActivity() {
     private val prefsExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var methodChannel: MethodChannel? = null
+    private var stylusUnbufferedArmed = false
+    private var dispatchingHistoricalStylus = false
+    private val histProps = arrayOf(MotionEvent.PointerProperties())
+    private val histCoords = arrayOf(MotionEvent.PointerCoords())
 
     @Volatile
     private var pendingImportPath: String? = null
@@ -139,6 +146,111 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent, notifyFlutter = true)
+    }
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        armUnbufferedStylusSourceIfSupported()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!dispatchingHistoricalStylus && isStylusMotionEvent(ev)) {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                requestUnbufferedForStylus(ev)
+            }
+            if (shouldReplayStylusHistory(ev)) {
+                replayStylusHistory(ev)
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (isStylusMotionEvent(ev) && ev.actionMasked == MotionEvent.ACTION_HOVER_ENTER) {
+            requestUnbufferedForStylus(ev)
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    private fun armUnbufferedStylusSourceIfSupported() {
+        if (stylusUnbufferedArmed) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val view = window?.decorView ?: return
+            view.requestUnbufferedDispatch(InputDevice.SOURCE_STYLUS)
+            stylusUnbufferedArmed = true
+        }
+    }
+
+    private fun requestUnbufferedForStylus(ev: MotionEvent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            armUnbufferedStylusSourceIfSupported()
+        } else {
+            window?.decorView?.requestUnbufferedDispatch(ev)
+        }
+    }
+
+    private fun isStylusMotionEvent(ev: MotionEvent): Boolean {
+        if (ev.isFromSource(InputDevice.SOURCE_STYLUS)) {
+            return true
+        }
+        val count = ev.pointerCount
+        for (i in 0 until count) {
+            val tool = ev.getToolType(i)
+            if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun shouldReplayStylusHistory(ev: MotionEvent): Boolean {
+        if (ev.actionMasked != MotionEvent.ACTION_MOVE || ev.historySize <= 0 || ev.pointerCount != 1) {
+            return false
+        }
+        val tool = ev.getToolType(0)
+        return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
+    }
+
+    private fun replayStylusHistory(ev: MotionEvent) {
+        val total = ev.historySize
+        val startIdx = (total - MAX_HISTORICAL_REPLAY_PER_EVENT).coerceAtLeast(0)
+        val currentEventTime = ev.eventTime
+        var lastDispatchedTime = ev.downTime
+        ev.getPointerProperties(0, histProps[0])
+        dispatchingHistoricalStylus = true
+        try {
+            for (h in startIdx until total) {
+                val histTime = ev.getHistoricalEventTime(h)
+                if (histTime < lastDispatchedTime || histTime > currentEventTime) {
+                    continue
+                }
+                lastDispatchedTime = histTime
+                ev.getHistoricalPointerCoords(0, h, histCoords[0])
+                val histEvent = MotionEvent.obtain(
+                    ev.downTime,
+                    histTime,
+                    MotionEvent.ACTION_MOVE,
+                    1,
+                    histProps,
+                    histCoords,
+                    ev.metaState,
+                    ev.buttonState,
+                    ev.xPrecision,
+                    ev.yPrecision,
+                    ev.deviceId,
+                    ev.edgeFlags,
+                    ev.source,
+                    ev.flags,
+                )
+                try {
+                    super.dispatchTouchEvent(histEvent)
+                } finally {
+                    histEvent.recycle()
+                }
+            }
+        } finally {
+            dispatchingHistoricalStylus = false
+        }
     }
 
     override fun onDestroy() {

@@ -44,6 +44,62 @@ typedef _PenInputDart = int Function(
   int,
 );
 
+final class NativePenSample extends Struct {
+  @Int32()
+  external int kindCode;
+  @Int32()
+  external int pointerKind;
+  @Float()
+  external double x;
+  @Float()
+  external double y;
+  @Float()
+  external double pressure;
+  @Float()
+  external double tiltX;
+  @Float()
+  external double tiltY;
+  @Int32()
+  external int hover;
+  @Int32()
+  external int barrel;
+  @Int32()
+  external int eraser;
+  @Uint64()
+  external int timestampUs;
+}
+
+class PenSamplePacket {
+  final int kindCode;
+  final int pointerKind;
+  final double x;
+  final double y;
+  final double pressure;
+  final double tiltX;
+  final double tiltY;
+  final bool hover;
+  final bool barrel;
+  final bool eraser;
+  final int timestampUs;
+
+  const PenSamplePacket({
+    required this.kindCode,
+    required this.pointerKind,
+    required this.x,
+    required this.y,
+    required this.pressure,
+    required this.tiltX,
+    required this.tiltY,
+    required this.hover,
+    required this.barrel,
+    required this.eraser,
+    required this.timestampUs,
+  });
+}
+
+typedef _PenInputBatchNative = Int32 Function(Pointer<Void>, Pointer<NativePenSample>, Size);
+typedef _PenInputBatchDart = int Function(Pointer<Void>, Pointer<NativePenSample>, int);
+
 typedef _ScrollNative = Int32 Function(Pointer<Void>, Float, Float, Int32, Float, Float);
 typedef _ScrollDart = int Function(Pointer<Void>, double, double, int, double, double);
 typedef _ResizeNative = Int32 Function(Pointer<Void>, Float, Float);
@@ -181,6 +237,7 @@ class MiNoteFfi {
   late final _DispatchJsonDart _dispatchJson;
   late final _GetHudJsonDart _getHudJson;
   late final _PenInputDart _penInput;
+  late final _PenInputBatchDart _penInputBatch;
   late final _ScrollDart _scroll;
   late final _ResizeDart _resize;
   late final _PollPdfDart _pollPdf;
@@ -217,6 +274,9 @@ class MiNoteFfi {
     _getHudJson =
         _lib.lookupFunction<_GetHudJsonNative, _GetHudJsonDart>('minote_get_hud_json');
     _penInput = _lib.lookupFunction<_PenInputNative, _PenInputDart>('minote_pen_input');
+    _penInputBatch = _lib.lookupFunction<_PenInputBatchNative, _PenInputBatchDart>(
+      'minote_pen_input_batch',
+    );
     _scroll = _lib.lookupFunction<_ScrollNative, _ScrollDart>('minote_scroll');
     _resize = _lib.lookupFunction<_ResizeNative, _ResizeDart>('minote_resize_canvas');
     _pollPdf = _lib.lookupFunction<_PollPdfNative, _PollPdfDart>('minote_poll_pdf');
@@ -340,6 +400,32 @@ class MiNoteFfi {
           timestampUs,
         ) !=
         0;
+  }
+
+  /// Sends a chronological batch of stylus/pointer samples to Rust in a single FFI call.
+  bool penInputBatch(List<PenSamplePacket> samples) {
+    if (_handle == nullptr || samples.isEmpty) return false;
+    final ptr = calloc<NativePenSample>(samples.length);
+    try {
+      for (var i = 0; i < samples.length; i++) {
+        final s = samples[i];
+        ptr[i]
+          ..kindCode = s.kindCode
+          ..pointerKind = s.pointerKind
+          ..x = s.x
+          ..y = s.y
+          ..pressure = s.pressure
+          ..tiltX = s.tiltX
+          ..tiltY = s.tiltY
+          ..hover = s.hover ? 1 : 0
+          ..barrel = s.barrel ? 1 : 0
+          ..eraser = s.eraser ? 1 : 0
+          ..timestampUs = s.timestampUs;
+      }
+      return _penInputBatch(_handle, ptr, samples.length) != 0;
+    } finally {
+      calloc.free(ptr);
+    }
   }
 
   bool scroll({

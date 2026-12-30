@@ -324,6 +324,76 @@ pub(crate) fn resolve_pen_timestamp_us(
     mapped
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FfiPenSample {
+    pub kind_code: i32,
+    pub pointer_kind: i32,
+    pub x: f32,
+    pub y: f32,
+    pub pressure: f32,
+    pub tilt_x: f32,
+    pub tilt_y: f32,
+    pub hover: i32,
+    pub barrel: i32,
+    pub eraser: i32,
+    pub timestamp_us: u64,
+}
+
+const MAX_PEN_BATCH_LEN: usize = 4096;
+
+#[allow(clippy::too_many_arguments)]
+fn apply_single_pen_input(
+    engine: &mut MiNoteEngineHandle,
+    kind_code: i32,
+    x: f32,
+    y: f32,
+    pressure: f32,
+    tilt_x: f32,
+    tilt_y: f32,
+    hover: i32,
+    barrel: i32,
+    eraser: i32,
+    pointer_kind: i32,
+    timestamp_us: u64,
+    now_us: u64,
+) -> bool {
+    let mut dirty_any = false;
+    if pointer_kind == 1
+        && let Some(hw) = &engine.hw_pen
+    {
+        if kind_code == 0 || kind_code == 3 {
+            while hw.receiver().try_recv().is_ok() {}
+        } else if kind_code == 1 || kind_code == 2 {
+            let buffered: Vec<PenEvent> = hw.receiver().try_iter().collect();
+            for ev in buffered {
+                if let PenEvent::Move(sub) = ev
+                    && engine.handle_pen(1, sub)
+                {
+                    dirty_any = true;
+                }
+            }
+        }
+    }
+    let effective_ts = resolve_pen_timestamp_us(&mut engine.pen_ts_anchor, timestamp_us, now_us);
+    let sample = PenSample {
+        pos: ScreenPoint { x, y },
+        pressure: pressure.clamp(0.0, 1.0),
+        tilt_x: tilt_x.clamp(-1.0, 1.0),
+        tilt_y: tilt_y.clamp(-1.0, 1.0),
+        hover: hover != 0,
+        barrel_pressed: barrel != 0,
+        eraser_inverted: eraser != 0,
+        kind: match pointer_kind {
+            1 => PointerKind::Pen,
+            2 => PointerKind::Touch,
+            _ => PointerKind::Mouse,
+        },
+        timestamp_us: effective_ts,
+    };
+    engine.handle_pen(kind_code, sample) || dirty_any
+}
+
 /// # Safety
 /// `handle` must be a valid live engine pointer and `pointer_kind` must be a valid pointer code.
 #[unsafe(no_mangle)]
@@ -347,42 +417,64 @@ pub unsafe extern "C" fn minote_pen_input(
         }
         // SAFETY: Caller passes a valid live handle.
         let engine = unsafe { &mut *handle };
+        let now_us = minote_core::monotonic_us();
+        i32::from(apply_single_pen_input(
+            engine,
+            kind_code,
+            x,
+            y,
+            pressure,
+            tilt_x,
+            tilt_y,
+            hover,
+            barrel,
+            eraser,
+            pointer_kind,
+            timestamp_us,
+            now_us,
+        ))
+    })
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer and `samples` must point to at least `count` initialized `FfiPenSample` values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn minote_pen_input_batch(
+    handle: *mut MiNoteEngineHandle,
+    samples: *const FfiPenSample,
+    count: usize,
+) -> i32 {
+    ffi_guard_mut!("minote_pen_input_batch", 0, {
+        if handle.is_null() || samples.is_null() || count == 0 {
+            return 0;
+        }
+        let safe_count = count.min(MAX_PEN_BATCH_LEN);
+        // SAFETY: Caller passes a valid live handle and a contiguous slice of `count` initialized samples.
+        let engine = unsafe { &mut *handle };
+        // SAFETY: Null and zero-length checked above; `safe_count <= count`.
+        let slice = unsafe { std::slice::from_raw_parts(samples, safe_count) };
+        let now_us = minote_core::monotonic_us();
         let mut dirty_any = false;
-        if pointer_kind == 1
-            && let Some(hw) = &engine.hw_pen
-        {
-            if kind_code == 0 || kind_code == 3 {
-                while hw.receiver().try_recv().is_ok() {}
-            } else if kind_code == 1 || kind_code == 2 {
-                let buffered: Vec<PenEvent> = hw.receiver().try_iter().collect();
-                for ev in buffered {
-                    if let PenEvent::Move(sub) = ev
-                        && engine.handle_pen(1, sub)
-                    {
-                        dirty_any = true;
-                    }
-                }
+        for s in slice {
+            if apply_single_pen_input(
+                engine,
+                s.kind_code,
+                s.x,
+                s.y,
+                s.pressure,
+                s.tilt_x,
+                s.tilt_y,
+                s.hover,
+                s.barrel,
+                s.eraser,
+                s.pointer_kind,
+                s.timestamp_us,
+                now_us,
+            ) {
+                dirty_any = true;
             }
         }
-        let now_us = minote_core::monotonic_us();
-        let effective_ts =
-            resolve_pen_timestamp_us(&mut engine.pen_ts_anchor, timestamp_us, now_us);
-        let sample = PenSample {
-            pos: ScreenPoint { x, y },
-            pressure: pressure.clamp(0.0, 1.0),
-            tilt_x: tilt_x.clamp(-1.0, 1.0),
-            tilt_y: tilt_y.clamp(-1.0, 1.0),
-            hover: hover != 0,
-            barrel_pressed: barrel != 0,
-            eraser_inverted: eraser != 0,
-            kind: match pointer_kind {
-                1 => PointerKind::Pen,
-                2 => PointerKind::Touch,
-                _ => PointerKind::Mouse,
-            },
-            timestamp_us: effective_ts,
-        };
-        i32::from(engine.handle_pen(kind_code, sample) || dirty_any)
+        i32::from(dirty_any)
     })
 }
 
@@ -1198,5 +1290,33 @@ mod tests {
             resolve_pen_timestamp_us(&mut anchor, 6_020_000, 6_500_000),
             6_500_000
         );
+    }
+
+    #[test]
+    fn ffi_pen_input_batch_null_and_empty_are_safe() {
+        reset_engine_poisoned_for_test();
+        let sample = FfiPenSample {
+            kind_code: 1,
+            pointer_kind: 1,
+            x: 10.0,
+            y: 20.0,
+            pressure: 0.5,
+            tilt_x: 0.0,
+            tilt_y: 0.0,
+            hover: 0,
+            barrel: 0,
+            eraser: 0,
+            timestamp_us: 1_000,
+        };
+        // SAFETY: Testing explicit null/empty guards in `minote_pen_input_batch`.
+        unsafe {
+            assert_eq!(minote_pen_input_batch(std::ptr::null_mut(), &sample, 1), 0);
+            assert_eq!(
+                minote_pen_input_batch(std::ptr::null_mut(), std::ptr::null(), 0),
+                0
+            );
+        }
+        assert_eq!(std::mem::size_of::<FfiPenSample>(), 48);
+        assert_eq!(std::mem::align_of::<FfiPenSample>(), 8);
     }
 }
