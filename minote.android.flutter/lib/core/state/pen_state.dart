@@ -165,7 +165,7 @@ extension MiNotePenHandlers on MiNoteController {
     final pRange = (event.pressureMax - event.pressureMin).abs();
     final normPressure = event.kind == PointerDeviceKind.mouse
         ? 0.68
-        : (pRange > 1e-4 ? ((event.pressure - event.pressureMin) / pRange).clamp(0.05, 1.0) : 0.7);
+        : (pRange > 1e-4 ? ((event.pressure - event.pressureMin) / pRange).clamp(0.0, 1.0) : 0.7);
     final tiltX = math.sin(event.tilt) * math.cos(event.orientation);
     final tiltY = math.sin(event.tilt) * math.sin(event.orientation);
     final isPen = event.kind == PointerDeviceKind.stylus ||

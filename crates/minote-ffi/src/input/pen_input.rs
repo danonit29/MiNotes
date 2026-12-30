@@ -14,6 +14,26 @@ use crate::input::lasso_ops::handle_lasso_point;
 use crate::input::shape_ops::build_drag_shape;
 use crate::{MiNoteEngineHandle, PALETTE};
 
+pub(crate) const PALM_REJECTION_WINDOW_US: u64 = 300_000;
+
+pub(crate) fn is_touch_blocked_by_palm_rejection(
+    palm_rejection_enabled: bool,
+    sample_kind: PointerKind,
+    stroke_active: bool,
+    last_stylus_event_us: u64,
+    sample_ts_us: u64,
+) -> bool {
+    if !palm_rejection_enabled || sample_kind != PointerKind::Touch {
+        return false;
+    }
+    if stroke_active {
+        return true;
+    }
+    last_stylus_event_us > 0
+        && sample_ts_us >= last_stylus_event_us
+        && sample_ts_us - last_stylus_event_us < PALM_REJECTION_WINDOW_US
+}
+
 impl MiNoteEngineHandle {
     pub(crate) fn reset_transient_selection(&mut self) {
         self.lasso.clear();
@@ -319,6 +339,15 @@ impl MiNoteEngineHandle {
     }
 
     pub(crate) fn handle_pen(&mut self, kind_code: i32, sample: PenSample) -> bool {
+        let sample_ts = if sample.timestamp_us > 0 {
+            sample.timestamp_us
+        } else {
+            minote_core::monotonic_us()
+        };
+        if sample.kind == PointerKind::Pen && kind_code != 4 {
+            self.last_stylus_event_us = self.last_stylus_event_us.max(sample_ts);
+        }
+
         self.last_pen_pressure = sample.pressure;
         self.last_pen_tilt_x = sample.tilt_x;
         self.last_pen_tilt_y = sample.tilt_y;
@@ -347,10 +376,13 @@ impl MiNoteEngineHandle {
             return false;
         };
 
-        if self.settings.pen.palm_rejection
-            && sample.kind == PointerKind::Touch
-            && self.stroke_builder.active.is_some()
-        {
+        if is_touch_blocked_by_palm_rejection(
+            self.settings.pen.palm_rejection,
+            sample.kind,
+            self.stroke_builder.active.is_some(),
+            self.last_stylus_event_us,
+            sample_ts,
+        ) {
             return false;
         }
 
@@ -890,4 +922,55 @@ pub(crate) fn insert_image_from_path_at(
     );
     session.doc.modified_at = chrono::Utc::now();
     Some(img)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palm_rejection_blocks_touch_during_stroke_and_grace_window() {
+        assert!(is_touch_blocked_by_palm_rejection(
+            true,
+            PointerKind::Touch,
+            true,
+            0,
+            1_000_000,
+        ));
+        assert!(is_touch_blocked_by_palm_rejection(
+            true,
+            PointerKind::Touch,
+            false,
+            1_000_000,
+            1_299_999,
+        ));
+        assert!(!is_touch_blocked_by_palm_rejection(
+            true,
+            PointerKind::Touch,
+            false,
+            1_000_000,
+            1_300_000,
+        ));
+        assert!(!is_touch_blocked_by_palm_rejection(
+            false,
+            PointerKind::Touch,
+            true,
+            1_000_000,
+            1_010_000,
+        ));
+        assert!(!is_touch_blocked_by_palm_rejection(
+            true,
+            PointerKind::Pen,
+            true,
+            1_000_000,
+            1_010_000,
+        ));
+        assert!(!is_touch_blocked_by_palm_rejection(
+            true,
+            PointerKind::Mouse,
+            true,
+            1_000_000,
+            1_010_000,
+        ));
+    }
 }

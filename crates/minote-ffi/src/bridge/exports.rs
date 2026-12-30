@@ -285,6 +285,47 @@ pub unsafe extern "C" fn minote_dispatch_json(
 
 /// # Safety
 /// `handle` must be a valid live engine pointer returned by `minote_engine_new`.
+/// Maps a caller-supplied pointer timestamp (e.g. Flutter `event.timeStamp`) onto the
+/// shared monotonic microsecond clock while preserving exact inter-sample deltas during bursts.
+pub(crate) fn resolve_pen_timestamp_us(
+    anchor: &mut Option<(u64, u64)>,
+    raw_ts_us: u64,
+    now_us: u64,
+) -> u64 {
+    const MAX_CONTINUOUS_GAP_US: u64 = 5_000_000;
+    const MAX_CLOCK_DRIFT_US: u64 = 250_000;
+
+    if raw_ts_us == 0 {
+        return match *anchor {
+            Some((_, prev_mapped)) => now_us.max(prev_mapped),
+            None => now_us,
+        };
+    }
+
+    let mapped = match *anchor {
+        Some((prev_raw, prev_mapped)) if raw_ts_us >= prev_raw => {
+            let delta = raw_ts_us - prev_raw;
+            if delta <= MAX_CONTINUOUS_GAP_US {
+                let candidate = prev_mapped.saturating_add(delta);
+                if candidate.abs_diff(now_us) <= MAX_CLOCK_DRIFT_US {
+                    candidate.max(prev_mapped)
+                } else {
+                    now_us.max(prev_mapped)
+                }
+            } else {
+                now_us.max(prev_mapped)
+            }
+        }
+        Some((_, prev_mapped)) => now_us.max(prev_mapped),
+        None => now_us,
+    };
+
+    *anchor = Some((raw_ts_us, mapped));
+    mapped
+}
+
+/// # Safety
+/// `handle` must be a valid live engine pointer and `pointer_kind` must be a valid pointer code.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn minote_pen_input(
     handle: *mut MiNoteEngineHandle,
@@ -306,7 +347,6 @@ pub unsafe extern "C" fn minote_pen_input(
         }
         // SAFETY: Caller passes a valid live handle.
         let engine = unsafe { &mut *handle };
-        let _ = timestamp_us;
         let mut dirty_any = false;
         if pointer_kind == 1
             && let Some(hw) = &engine.hw_pen
@@ -324,7 +364,9 @@ pub unsafe extern "C" fn minote_pen_input(
                 }
             }
         }
-        let effective_ts = minote_core::monotonic_us();
+        let now_us = minote_core::monotonic_us();
+        let effective_ts =
+            resolve_pen_timestamp_us(&mut engine.pen_ts_anchor, timestamp_us, now_us);
         let sample = PenSample {
             pos: ScreenPoint { x, y },
             pressure: pressure.clamp(0.0, 1.0),
@@ -1123,5 +1165,38 @@ mod tests {
         assert!(!called_after_poison, "subsequent mut calls must be blocked");
 
         reset_engine_poisoned_for_test();
+    }
+
+    #[test]
+    fn resolve_pen_timestamp_preserves_burst_deltas() {
+        let mut anchor = None;
+        let t0 = resolve_pen_timestamp_us(&mut anchor, 1_000, 100_000);
+        let t1 = resolve_pen_timestamp_us(&mut anchor, 5_000, 100_000);
+        let t2 = resolve_pen_timestamp_us(&mut anchor, 9_000, 100_000);
+        let t3 = resolve_pen_timestamp_us(&mut anchor, 13_000, 100_000);
+        assert_eq!([t0, t1, t2, t3], [100_000, 104_000, 108_000, 112_000]);
+    }
+
+    #[test]
+    fn resolve_pen_timestamp_handles_zero_backwards_pause_and_drift() {
+        let mut anchor = None;
+        assert_eq!(resolve_pen_timestamp_us(&mut anchor, 0, 50_000), 50_000);
+        assert_eq!(anchor, None);
+
+        assert_eq!(resolve_pen_timestamp_us(&mut anchor, 10_000, 100_000), 100_000);
+        // Zero raw timestamp keeps monotonicity without corrupting anchor.
+        assert_eq!(resolve_pen_timestamp_us(&mut anchor, 0, 95_000), 100_000);
+        // Backwards raw timestamp re-anchors without going backwards.
+        assert_eq!(resolve_pen_timestamp_us(&mut anchor, 8_000, 120_000), 120_000);
+        // Gap > 5s re-anchors to current monotonic clock.
+        assert_eq!(
+            resolve_pen_timestamp_us(&mut anchor, 6_010_000, 6_120_000),
+            6_120_000
+        );
+        // Clock drift > 250ms re-anchors to current monotonic clock.
+        assert_eq!(
+            resolve_pen_timestamp_us(&mut anchor, 6_020_000, 6_500_000),
+            6_500_000
+        );
     }
 }
