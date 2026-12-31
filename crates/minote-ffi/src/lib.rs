@@ -16,15 +16,15 @@ mod rfd_dialog;
 
 pub type MiNoteEngineHandle = MiNoteApp;
 
-static ENGINE_POISONED: AtomicBool = AtomicBool::new(false);
+static TUVOOO_ENGINE_POISONED: AtomicBool = AtomicBool::new(false);
 
 fn is_engine_poisoned() -> bool {
-    ENGINE_POISONED.load(Ordering::Acquire)
+    TUVOOO_ENGINE_POISONED.load(Ordering::Acquire)
 }
 
 #[cfg(test)]
 fn reset_engine_poisoned_for_test() {
-    ENGINE_POISONED.store(false, Ordering::Release);
+    TUVOOO_ENGINE_POISONED.store(false, Ordering::Release);
 }
 
 fn poisoned_json_ptr() -> *mut c_char {
@@ -88,7 +88,7 @@ where
         Ok(val) => val,
         Err(payload) => {
             let msg = panic_payload_message(payload.as_ref());
-            ENGINE_POISONED.store(true, Ordering::Release);
+            TUVOOO_ENGINE_POISONED.store(true, Ordering::Release);
             log::error!("FFI mut panic in {fn_name}: {msg} (engine poisoned)");
             on_panic(&msg);
             fallback
