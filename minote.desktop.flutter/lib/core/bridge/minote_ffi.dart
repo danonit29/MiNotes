@@ -483,7 +483,7 @@ class MiNoteFfi {
       final ptr = _renderThumb(_handle, pageIndex, w, h, outLen);
       if (ptr == nullptr) return null;
       final len = outLen.value;
-      if (len < w * h * 4) return null;
+      if (len <= 0 || len > w * h * 4 || (len % 4) != 0) return null;
       return Uint8List.fromList(ptr.asTypedList(len));
     } finally {
       calloc.free(outLen);

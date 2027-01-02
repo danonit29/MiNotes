@@ -404,7 +404,7 @@ pub unsafe extern "C" fn minote_render_thumbnail(
     h: u32,
     out_len: *mut usize,
 ) -> *const u8 {
-    ffi_guard_readonly!("minote_render_thumbnail", std::ptr::null(), {
+    ffi_guard_mut!("minote_render_thumbnail", std::ptr::null(), {
         if handle.is_null() {
             return std::ptr::null();
         }

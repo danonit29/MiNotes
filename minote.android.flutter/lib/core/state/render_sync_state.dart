@@ -129,7 +129,7 @@ extension MiNoteRenderSync on MiNoteController {
         _armPdfWatch();
         requestCanvasRender();
         if (inEditor) {
-          _scheduleThumbnails(immediate: false);
+          _scheduleThumbnails(immediate: false, forceRefresh: true);
         }
       }
       _pollAsyncRenderedFrame();

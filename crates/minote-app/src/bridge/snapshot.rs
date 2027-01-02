@@ -158,11 +158,27 @@ impl MiNoteEngineHandle {
                 .pages
                 .iter()
                 .enumerate()
-                .map(|(i, p)| PageMetaDto {
-                    index: i,
-                    label: format!("{}", i + 1),
-                    is_pdf: matches!(p.background, PageBackground::PdfPage { .. }),
-                    bookmarked: p.bookmarked,
+                .map(|(i, p)| {
+                    let rotation_deg = match p.background {
+                        PageBackground::PdfPage { rotation_deg, .. } => {
+                            match rotation_deg % 360 {
+                                90 => 90,
+                                180 => 180,
+                                270 => 270,
+                                _ => 0,
+                            }
+                        }
+                        _ => 0,
+                    };
+                    PageMetaDto {
+                        index: i,
+                        label: format!("{}", i + 1),
+                        is_pdf: matches!(p.background, PageBackground::PdfPage { .. }),
+                        bookmarked: p.bookmarked,
+                        width_pt: p.width_pt,
+                        height_pt: p.height_pt,
+                        rotation_deg,
+                    }
                 })
                 .collect();
             let outline = flatten_outline(&s.outline, 0);

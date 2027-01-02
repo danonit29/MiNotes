@@ -15,21 +15,114 @@ class _EditorLeftDrawer extends StatefulWidget {
 }
 
 class _EditorLeftDrawerState extends State<_EditorLeftDrawer> {
-  static const double _pageItemExtent = 122.0;
+  static const double _maxCardWidth = 132.0;
+  static const double _minCardHeight = 48.0;
+  static const double _maxCardHeight = 196.0;
+  static const double _cardBottomSpacing = 12.0;
+  static const double _cardLabelGap = 4.0;
+  static const double _cardLabelHeight = 18.0;
   static const double _pageListPaddingTop = 4.0;
+  static const Duration _visibleThumbDebounceDuration = Duration(milliseconds: 80);
 
   final ScrollController _pagesScrollCtrl = ScrollController();
   final ScrollController _bookmarksScrollCtrl = ScrollController();
+  Timer? _visibleThumbDebounce;
+
   int _lastSyncedPage = -1;
+  int _lastSyncedPageCount = -1;
   String? _lastSyncedDocId;
   String _lastSyncedTab = '';
+  bool _lastDrawerOpen = false;
+
+  // Prefix-sum offset caches: length == list.length + 1
+  List<double> _pagesOffsets = const [0.0];
+  int _pagesLayoutSig = 0;
+  List<double> _bookmarksOffsets = const [0.0];
+  int _bookmarksLayoutSig = 0;
+
+  static Size _thumbCardSize(double aspectRatio) {
+    final aspect = aspectRatio.clamp(0.25, 4.0);
+    double w = _maxCardWidth;
+    double h = w / aspect;
+    if (h > _maxCardHeight) {
+      h = _maxCardHeight;
+      w = h * aspect;
+    } else if (h < _minCardHeight) {
+      h = _minCardHeight;
+      w = (h * aspect).clamp(36.0, _maxCardWidth);
+    }
+    return Size(w, h);
+  }
+
+  static double _itemExtentFor(PageMetaModel p) {
+    final card = _thumbCardSize(p.aspectRatio);
+    return card.height + _cardLabelGap + _cardLabelHeight + _cardBottomSpacing;
+  }
+
+  static int _computeLayoutSig(List<PageMetaModel> list, String? docId) {
+    return Object.hash(
+      docId,
+      list.length,
+      Object.hashAll(
+        list.map((p) => Object.hash(p.index, p.widthPt, p.heightPt, p.rotationDeg)),
+      ),
+    );
+  }
+
+  static List<double> _buildOffsets(List<PageMetaModel> list) {
+    final offsets = List<double>.filled(list.length + 1, 0.0);
+    var acc = 0.0;
+    for (var i = 0; i < list.length; i++) {
+      offsets[i] = acc;
+      acc += _itemExtentFor(list[i]);
+    }
+    offsets[list.length] = acc;
+    return offsets;
+  }
+
+  static int _indexForOffset(List<double> offsets, double offset) {
+    final count = offsets.length - 1;
+    if (count <= 0) return 0;
+    if (offset <= 0.0) return 0;
+    final lastIdx = count - 1;
+    if (offset >= offsets[lastIdx]) return lastIdx;
+    var lo = 0;
+    var hi = lastIdx;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) >> 1;
+      if (offsets[mid] <= offset) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo;
+  }
+
+  List<double> _offsetsFor(List<PageMetaModel> list, {required bool onlyBookmarks}) {
+    final sig = _computeLayoutSig(list, widget.controller.activeDocId);
+    if (onlyBookmarks) {
+      if (sig != _bookmarksLayoutSig || _bookmarksOffsets.length != list.length + 1) {
+        _bookmarksLayoutSig = sig;
+        _bookmarksOffsets = _buildOffsets(list);
+      }
+      return _bookmarksOffsets;
+    }
+    if (sig != _pagesLayoutSig || _pagesOffsets.length != list.length + 1) {
+      _pagesLayoutSig = sig;
+      _pagesOffsets = _buildOffsets(list);
+    }
+    return _pagesOffsets;
+  }
 
   @override
   void initState() {
     super.initState();
+    _pagesScrollCtrl.addListener(_onScrollChanged);
+    _bookmarksScrollCtrl.addListener(_onScrollChanged);
     widget.controller.hudNotifier.addListener(_onControllerSync);
     widget.controller.shellNotifier.addListener(_onControllerSync);
-    _scheduleSync(immediate: true);
+    _scheduleSync(immediate: true, requestThumbs: true);
   }
 
   @override
@@ -40,7 +133,7 @@ class _EditorLeftDrawerState extends State<_EditorLeftDrawer> {
       oldWidget.controller.shellNotifier.removeListener(_onControllerSync);
       widget.controller.hudNotifier.addListener(_onControllerSync);
       widget.controller.shellNotifier.addListener(_onControllerSync);
-      _scheduleSync(immediate: true);
+      _scheduleSync(immediate: true, requestThumbs: true);
     } else {
       _onControllerSync();
     }
@@ -48,6 +141,9 @@ class _EditorLeftDrawerState extends State<_EditorLeftDrawer> {
 
   @override
   void dispose() {
+    _visibleThumbDebounce?.cancel();
+    _pagesScrollCtrl.removeListener(_onScrollChanged);
+    _bookmarksScrollCtrl.removeListener(_onScrollChanged);
     widget.controller.hudNotifier.removeListener(_onControllerSync);
     widget.controller.shellNotifier.removeListener(_onControllerSync);
     _pagesScrollCtrl.dispose();
@@ -55,19 +151,38 @@ class _EditorLeftDrawerState extends State<_EditorLeftDrawer> {
     super.dispose();
   }
 
+  void _onScrollChanged() {
+    _visibleThumbDebounce?.cancel();
+    _visibleThumbDebounce = Timer(_visibleThumbDebounceDuration, () {
+      if (!mounted) return;
+      _requestVisibleRange();
+    });
+  }
+
   void _onControllerSync() {
     final c = widget.controller;
     final docChanged = _lastSyncedDocId != c.activeDocId;
+    final countChanged = _lastSyncedPageCount != c.pageCount;
     final tabChanged = _lastSyncedTab != c.editorSidebarTab;
     final pageChanged = _lastSyncedPage != c.currentPage;
-    if (!docChanged && !tabChanged && !pageChanged) return;
-    _scheduleSync(immediate: docChanged || tabChanged);
+    final drawerOpened = !_lastDrawerOpen && c.editorDrawerOpen;
+    if (!docChanged && !countChanged && !tabChanged && !pageChanged && !drawerOpened) {
+      _lastDrawerOpen = c.editorDrawerOpen;
+      return;
+    }
+    _scheduleSync(
+      immediate: docChanged || tabChanged || drawerOpened,
+      requestThumbs: docChanged || countChanged || tabChanged || drawerOpened || pageChanged,
+    );
   }
 
-  void _scheduleSync({required bool immediate}) {
+  void _scheduleSync({required bool immediate, required bool requestThumbs}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _syncScrollToCurrentPage(immediate: immediate);
+      if (requestThumbs) {
+        _requestVisibleRange();
+      }
     });
   }
 
@@ -75,10 +190,12 @@ class _EditorLeftDrawerState extends State<_EditorLeftDrawer> {
     final c = widget.controller;
     final tab = c.editorSidebarTab;
     _lastSyncedDocId = c.activeDocId;
+    _lastSyncedPageCount = c.pageCount;
     _lastSyncedTab = tab;
     _lastSyncedPage = c.currentPage;
+    _lastDrawerOpen = c.editorDrawerOpen;
 
-    if (tab != 'pages' && tab != 'bookmarks') return;
+    if (!c.editorDrawerOpen || (tab != 'pages' && tab != 'bookmarks')) return;
     final onlyBookmarks = tab == 'bookmarks';
     final scrollCtrl = onlyBookmarks ? _bookmarksScrollCtrl : _pagesScrollCtrl;
     if (!scrollCtrl.hasClients) return;
@@ -89,9 +206,11 @@ class _EditorLeftDrawerState extends State<_EditorLeftDrawer> {
     final pos = list.indexWhere((p) => p.index == c.currentPage);
     if (pos < 0) return;
 
+    final offsets = _offsetsFor(list, onlyBookmarks: onlyBookmarks);
     final position = scrollCtrl.position;
-    final itemTop = _pageListPaddingTop + pos * _pageItemExtent;
-    final itemBottom = itemTop + _pageItemExtent;
+    final itemTop = _pageListPaddingTop + offsets[pos];
+    final itemBottom = _pageListPaddingTop + offsets[pos + 1];
+    final itemExtent = itemBottom - itemTop;
     final viewport = position.viewportDimension;
     final currentOffset = position.pixels;
 
@@ -99,7 +218,7 @@ class _EditorLeftDrawerState extends State<_EditorLeftDrawer> {
         itemBottom <= currentOffset + viewport - 8.0;
     if (!immediate && isFullyVisible) return;
 
-    final target = (itemTop - (viewport - _pageItemExtent) / 2.0)
+    final target = (itemTop - (viewport - itemExtent) / 2.0)
         .clamp(position.minScrollExtent, position.maxScrollExtent);
     if ((target - currentOffset).abs() < 1.0) return;
 
@@ -111,6 +230,49 @@ class _EditorLeftDrawerState extends State<_EditorLeftDrawer> {
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
       );
+    }
+  }
+
+  void _requestVisibleRange() {
+    final c = widget.controller;
+    final tab = c.editorSidebarTab;
+    if (!c.editorDrawerOpen || c.activeIsTextDoc || (tab != 'pages' && tab != 'bookmarks')) {
+      return;
+    }
+    final onlyBookmarks = tab == 'bookmarks';
+    final scrollCtrl = onlyBookmarks ? _bookmarksScrollCtrl : _pagesScrollCtrl;
+    final list = onlyBookmarks
+        ? c.pagesMeta.where((p) => p.bookmarked).toList()
+        : c.pagesMeta;
+    if (list.isEmpty) return;
+
+    if (!scrollCtrl.hasClients) {
+      if (onlyBookmarks) {
+        c.requestThumbnailPages(list.take(12).map((p) => p.index).toList());
+      } else {
+        final anchor = c.currentPage.clamp(0, list.length - 1);
+        final f = (anchor - 4).clamp(0, list.length - 1);
+        final l = (anchor + 8).clamp(f, list.length - 1);
+        c.requestVisibleThumbnails(list[f].index, list[l].index);
+      }
+      return;
+    }
+
+    final offsets = _offsetsFor(list, onlyBookmarks: onlyBookmarks);
+    final position = scrollCtrl.position;
+    final startOffset = (position.pixels - _pageListPaddingTop).clamp(0.0, double.infinity);
+    final endOffset = startOffset + position.viewportDimension;
+    final firstPos = _indexForOffset(offsets, startOffset);
+    final lastPos = _indexForOffset(offsets, endOffset);
+
+    if (onlyBookmarks) {
+      final bufFirst = (firstPos - 2).clamp(0, list.length - 1);
+      final bufLast = (lastPos + 2).clamp(bufFirst, list.length - 1);
+      c.requestThumbnailPages([
+        for (var i = bufFirst; i <= bufLast; i++) list[i].index,
+      ]);
+    } else {
+      c.requestVisibleThumbnails(list[firstPos].index, list[lastPos].index);
     }
   }
 
@@ -255,25 +417,32 @@ class _EditorLeftDrawerState extends State<_EditorLeftDrawer> {
         ),
       );
     }
+    final offsets = _offsetsFor(list, onlyBookmarks: onlyBookmarks);
     return ListView.builder(
       key: ValueKey('pages_$onlyBookmarks'),
       controller: onlyBookmarks ? _bookmarksScrollCtrl : _pagesScrollCtrl,
-      itemExtent: _pageItemExtent,
+      itemExtentBuilder: (idx, _) {
+        if (idx < 0 || idx + 1 >= offsets.length) return null;
+        return offsets[idx + 1] - offsets[idx];
+      },
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: _pageListPaddingTop),
       itemCount: list.length,
       itemBuilder: (context, idx) {
         final p = list[idx];
         final active = p.index == c.currentPage;
         final thumb = c.pageThumbs[p.index];
+        final cardSize = _thumbCardSize(p.aspectRatio);
         return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.only(bottom: _cardBottomSpacing),
           child: GestureDetector(
             onTap: () => c.dispatch({'cmd': 'go_to_page', 'index': p.index}),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Container(
-                  height: 86,
-                  width: 132,
+                  width: cardSize.width,
+                  height: cardSize.height,
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(8),
@@ -313,15 +482,18 @@ class _EditorLeftDrawerState extends State<_EditorLeftDrawer> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  p.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: active ? t.accent : t.textSecondary,
-                    fontSize: 11.5,
-                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                const SizedBox(height: _cardLabelGap),
+                SizedBox(
+                  height: _cardLabelHeight,
+                  child: Text(
+                    p.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: active ? t.accent : t.textSecondary,
+                      fontSize: 11.5,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                    ),
                   ),
                 ),
               ],

@@ -9,6 +9,81 @@ use crate::draw::{draw_page_objects, draw_strokes_layered};
 use super::pdf_backdrop::draw_page_background_and_pdf;
 use super::render_infinite_board_page;
 
+/// Computes tight pixel dimensions fitting a page's displayed aspect ratio inside `(max_w, max_h)`
+/// with no padding or letterboxing, clamped to `24..=400`.
+#[must_use]
+pub fn compute_tight_thumbnail_size(
+    width_pt: f32,
+    height_pt: f32,
+    rotation_deg: u16,
+    max_w: u32,
+    max_h: u32,
+) -> (u32, u32) {
+    let max_w = max_w.clamp(24, 400);
+    let max_h = max_h.clamp(24, 400);
+    let (disp_w_pt, disp_h_pt) =
+        minote_core::displayed_dimensions_pt(width_pt, height_pt, rotation_deg % 360);
+    let dw = disp_w_pt.max(1.0);
+    let dh = disp_h_pt.max(1.0);
+    let scale = (max_w as f32 / dw).min(max_h as f32 / dh);
+    let tw = (dw * scale).round().clamp(24.0, max_w as f32) as u32;
+    let th = (dh * scale).round().clamp(24.0, max_h as f32) as u32;
+    (tw, th)
+}
+
+/// Renders a tight aspect-ratio-preserving page thumbnail (Premultiplied RGBA8) with no outer
+/// padding or baked gray letterbox/pillarbox border. Returns `(rgba_premul, width, height)`.
+pub fn render_tight_thumbnail_with_assets(
+    page: &Page,
+    doc_key: &str,
+    tile_cache: &mut LruTileCache,
+    reading_preset: u8,
+    max_w: u32,
+    max_h: u32,
+    assets_dir: Option<&std::path::Path>,
+) -> (Vec<u8>, u32, u32) {
+    let rotation_deg = match page.background {
+        PageBackground::PdfPage { rotation_deg, .. } => rotation_deg % 360,
+        _ => 0,
+    };
+    let (tw, th) =
+        compute_tight_thumbnail_size(page.width_pt, page.height_pt, rotation_deg, max_w, max_h);
+    let Some(mut pixmap) = Pixmap::new(tw, th) else {
+        log::error!("render_tight_thumbnail_with_assets: failed to allocate pixmap {tw}x{th}");
+        return (Vec::new(), 0, 0);
+    };
+    let (disp_w_pt, disp_h_pt) =
+        minote_core::displayed_dimensions_pt(page.width_pt, page.height_pt, rotation_deg);
+    let sx = tw as f32 / disp_w_pt.max(1.0);
+    let sy = th as f32 / disp_h_pt.max(1.0);
+    // Cover the tight integer canvas edge-to-edge (sub-pixel difference only for normal ratios).
+    let scale = sx.max(sy);
+    let dw = disp_w_pt * scale;
+    let dh = disp_h_pt * scale;
+    let xf = PageTransform {
+        origin_x: (tw as f32 - dw) * 0.5,
+        origin_y: (th as f32 - dh) * 0.5,
+        scale,
+        width_pt: page.width_pt,
+        height_pt: page.height_pt,
+        rotation_deg,
+    };
+    pixmap.fill(Color::WHITE);
+    let _ = draw_page_background_and_pdf(
+        &mut pixmap,
+        page,
+        &xf,
+        doc_key,
+        reading_preset,
+        tile_cache,
+        &[],
+        false,
+    );
+    draw_page_objects(&mut pixmap, page, &xf, &LassoState::default(), None, assets_dir);
+    draw_strokes_layered(&mut pixmap, &page.strokes, &xf, &[], None);
+    (pixmap.take(), tw, th)
+}
+
 /// Renders a crisp small page thumbnail (Premultiplied RGBA8) for the Editor page sidebar.
 pub fn render_thumbnail(
     page: &Page,

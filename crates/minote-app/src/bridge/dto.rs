@@ -54,6 +54,9 @@ pub(crate) struct PageMetaDto {
     pub label: String,
     pub is_pdf: bool,
     pub bookmarked: bool,
+    pub width_pt: f32,
+    pub height_pt: f32,
+    pub rotation_deg: u16,
 }
 
 #[derive(Serialize)]

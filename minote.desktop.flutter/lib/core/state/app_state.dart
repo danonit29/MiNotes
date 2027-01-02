@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -32,6 +33,7 @@ class MiNoteController extends ChangeNotifier {
   Timer? _textDocSyncTimer;
   Timer? _thumbDelayTimer;
   Timer? _thumbSingleTimer;
+  Timer? _pendingThumbRetryTimer;
   String? _pendingTextDocId;
   String? _pendingTextDocBody;
   bool _rendering = false;
@@ -153,10 +155,21 @@ class MiNoteController extends ChangeNotifier {
   double gpuPreviewOverscanY = 0.0;
   List<double>? _latestHudEditRect;
   final Map<int, List<double>> _pendingEditRects = {};
-  final Map<int, ui.Image> pageThumbs = {};
+  static const int maxCachedThumbs = 84;
+  static const int _thumbPrefetchBuffer = 8;
+  static const int _thumbMaxReqW = 148;
+  static const int _thumbMaxReqH = 210;
+  final LinkedHashMap<int, ui.Image> pageThumbs = LinkedHashMap<int, ui.Image>();
   final Map<String, int> _coverThumbRevs = {};
+  final Set<int> _pendingThumbPages = <int>{};
+  final Set<int> _inFlightThumbPages = <int>{};
   String? _thumbsDocId;
+  int _thumbDocGen = 0;
   int _thumbJobGen = 0;
+  int _thumbVisibleFirst = 0;
+  int _thumbVisibleLast = 0;
+  bool _hasExplicitThumbWindow = false;
+  int _thumbRetryAttempts = 0;
 
   // High-frequency GPU overlay state (0 widget rebuilds during pen/hover)
   LivePreviewStroke? liveStroke;
@@ -510,7 +523,8 @@ class MiNoteController extends ChangeNotifier {
       pendingCommittedStrokes.clear();
       _resizeDebounceTimer?.cancel();
       _thumbDelayTimer?.cancel();
-      _thumbJobGen++;
+      _pendingThumbRetryTimer?.cancel();
+      _clearThumbCache();
       if (activeDocId != null) {
         // Default: keep page sidebar closed for infinite board or single-page docs
         editorDrawerOpen = layoutMode != 'infinite' && pageCount >= 2;
@@ -702,6 +716,7 @@ class MiNoteController extends ChangeNotifier {
     _textDocSyncTimer?.cancel();
     _thumbDelayTimer?.cancel();
     _thumbSingleTimer?.cancel();
+    _pendingThumbRetryTimer?.cancel();
     _holdSnapTimer?.cancel();
     _snapPulseTimer?.cancel();
     for (final ctrl in _textDocUndoCtrls.values) {

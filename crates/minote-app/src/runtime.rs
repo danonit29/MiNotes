@@ -9,7 +9,8 @@ use minote_core::{
 };
 use minote_engine::{NoteDocument, Page, PageBackground, StrokeSpatialIndex, width_for_point};
 use minote_graphics::{
-    CanvasRenderInput, render_canvas_cached_into, render_thumbnail_with_assets,
+    CanvasRenderInput, compute_tight_thumbnail_size, render_canvas_cached_into,
+    render_tight_thumbnail_with_assets,
 };
 use minote_pdf::{PdfSource, RenderRequest};
 
@@ -458,30 +459,37 @@ impl MiNoteEngineHandle {
             let rot = rotation_deg % 360;
             let (disp_w_pt, disp_h_pt) =
                 minote_core::displayed_dimensions_pt(page.width_pt, page.height_pt, rot);
-            let fw = (disp_w_pt.max(1.0) * 0.6).ceil().max(1.0) as u32;
-            let fh = (disp_h_pt.max(1.0) * 0.6).ceil().max(1.0) as u32;
+            let (tw, th) = compute_tight_thumbnail_size(page.width_pt, page.height_pt, rot, w, h);
+            let target_max_px = tw.max(th) as f32;
+            let page_max_pt = disp_w_pt.max(disp_h_pt).max(1.0);
+            let thumb_scale = ((target_max_px * 1.25) / page_max_pt).clamp(0.05, 0.5);
+            let fw = (disp_w_pt.max(1.0) * thumb_scale).ceil().max(1.0) as u32;
+            let fh = (disp_h_pt.max(1.0) * thumb_scale).ceil().max(1.0) as u32;
             let has_any_backdrop = tc
                 .get_nearest_backdrop(&doc_key, pdf_page_index, fw, rot, preset, 0)
                 .is_some();
-            if !has_any_backdrop && let Some(pdf_path) = &session.doc.pdf_asset_path {
-                self.pdf_pool.submit(
-                    doc_key.clone(),
-                    PdfSource::Path(pdf_path.clone()),
-                    RenderRequest {
-                        page: pdf_page_index,
-                        scale: 0.6,
-                        tile: None,
-                        reading_colors: session.doc.reading_colors,
-                        revision_tag: 0,
-                        preview: true,
-                        rotation_deg: rot,
-                        target_full_px: Some((fw, fh)),
-                    },
-                );
+            if !has_any_backdrop {
+                if let Some(pdf_path) = &session.doc.pdf_asset_path {
+                    self.pdf_pool.submit(
+                        doc_key.clone(),
+                        PdfSource::Path(pdf_path.clone()),
+                        RenderRequest {
+                            page: pdf_page_index,
+                            scale: thumb_scale,
+                            tile: None,
+                            reading_colors: session.doc.reading_colors,
+                            revision_tag: 0,
+                            preview: true,
+                            rotation_deg: rot,
+                            target_full_px: Some((fw, fh)),
+                        },
+                    );
+                }
+                return None;
             }
         }
         let assets_dir = self.workspace.doc_dir(doc_id).join("assets");
-        let mut rgba = render_thumbnail_with_assets(
+        let (mut rgba, tw, th) = render_tight_thumbnail_with_assets(
             page,
             &doc_key,
             &mut tc,
@@ -491,6 +499,9 @@ impl MiNoteEngineHandle {
             Some(assets_dir.as_path()),
         );
         drop(tc);
+        if rgba.is_empty() || tw == 0 || th == 0 {
+            return None;
+        }
         unpremultiply_rgba_in_place(&mut rgba);
         self.thumb_buffer = rgba;
         Some(self.thumb_buffer.as_slice())

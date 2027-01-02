@@ -127,17 +127,37 @@ class PageMetaModel {
   final String label;
   final bool isPdf;
   final bool bookmarked;
+  final double widthPt;
+  final double heightPt;
+  final int rotationDeg;
+
   const PageMetaModel({
     required this.index,
     required this.label,
     required this.isPdf,
     required this.bookmarked,
+    this.widthPt = 595.0,
+    this.heightPt = 842.0,
+    this.rotationDeg = 0,
   });
+
+  double get aspectRatio {
+    final w = (widthPt.isFinite && widthPt > 0) ? widthPt : 595.0;
+    final h = (heightPt.isFinite && heightPt > 0) ? heightPt : 842.0;
+    final swapped = (rotationDeg.abs() % 180) != 0;
+    final dispW = swapped ? h : w;
+    final dispH = swapped ? w : h;
+    return (dispW / dispH).clamp(0.25, 4.0);
+  }
+
   factory PageMetaModel.fromJson(Map<String, dynamic> j) => PageMetaModel(
         index: (j['index'] as num?)?.toInt() ?? 0,
         label: j['label'] as String? ?? '1',
         isPdf: j['is_pdf'] as bool? ?? false,
         bookmarked: j['bookmarked'] as bool? ?? false,
+        widthPt: (j['width_pt'] as num?)?.toDouble() ?? 595.0,
+        heightPt: (j['height_pt'] as num?)?.toDouble() ?? 842.0,
+        rotationDeg: (j['rotation_deg'] as num?)?.toInt() ?? 0,
       );
 }
 
