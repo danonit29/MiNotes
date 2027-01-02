@@ -1,7 +1,7 @@
 pub mod backend;
 pub mod edit;
 pub mod export;
-pub mod hayro_backend;
+pub mod hayro;
 pub mod pool;
 pub mod reading;
 pub mod system_font;
@@ -17,7 +17,7 @@ pub use export::pdf_export::{
     ExportAnnotationRect, ExportCapsule, ExportImage, ExportPageOverlay, ExportShape,
     ExportShapeKind, ExportShapeStyle, ExportStroke,
 };
-pub use hayro_backend::{AutoPdfBackend, HayroPdfBackend};
+pub use hayro::{AutoPdfBackend, HayroPdfBackend};
 pub use pool::{PdfRenderJobResult, PdfRenderPool};
 pub use reading::{
     ReadingColors, ReadingParams, ReadingPreset, apply_reading_colors_to_premul_rgba,

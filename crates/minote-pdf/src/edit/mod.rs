@@ -230,7 +230,7 @@ mod tests {
     use crate::export::pdf_export::{
         ExportCapsule, ExportShape, ExportShapeKind, ExportStroke, HIGHLIGHT_GS_NAME,
     };
-    use crate::hayro_backend::HayroPdfBackend;
+    use crate::hayro::HayroPdfBackend;
     use crate::reading::ReadingColors;
     use super::sample_pdf::generate_sample_physics_pdf;
 

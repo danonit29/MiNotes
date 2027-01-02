@@ -11,7 +11,7 @@ use hayro::RenderCache;
 use crate::backend::{
     PdfBackend, PdfBackendKind, PdfSource, RenderCacheStats, RenderRequest, RenderResult, Tile,
 };
-use crate::hayro_backend::{
+use crate::hayro::{
     AutoPdfBackend, WorkerHayroDoc, default_interpreter_settings, default_max_supersample_pixels,
     default_render_settings, normalize_rotation, render_page_with_cache_unchecked,
     request_will_supersample_2x,
