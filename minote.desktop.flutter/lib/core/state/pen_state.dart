@@ -364,7 +364,8 @@ extension MiNotePenHandlers on MiNoteController {
     _pendingScrollPos = pos;
     if (ctrl) {
       if (dy != 0.0) {
-        _pendingZoomSteps += dy < 0.0 ? 1 : -1;
+        final step = math.pow(1.12, -dy / 120.0).toDouble();
+        _pendingZoomFactor = (_pendingZoomFactor * step).clamp(0.5, 2.0);
       }
     } else {
       _pendingPanDx += dx;

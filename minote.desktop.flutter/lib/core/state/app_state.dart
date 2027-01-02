@@ -30,6 +30,7 @@ class MiNoteController extends ChangeNotifier {
   Stopwatch? _pendingZoomWatch;
   Timer? _autosaveTimer;
   Timer? _resizeDebounceTimer;
+  Timer? _zoomSettleTimer;
   Timer? _textDocSyncTimer;
   Timer? _thumbDelayTimer;
   Timer? _thumbSingleTimer;
@@ -43,7 +44,7 @@ class MiNoteController extends ChangeNotifier {
   bool _windowFocused = true;
   double _pendingPanDx = 0.0;
   double _pendingPanDy = 0.0;
-  int _pendingZoomSteps = 0;
+  double _pendingZoomFactor = 1.0;
   Offset _pendingScrollPos = Offset.zero;
   bool _hasPendingPan = false;
   DateTime _suppressAutosaveUntil = DateTime.fromMillisecondsSinceEpoch(0);
@@ -504,7 +505,8 @@ class MiNoteController extends ChangeNotifier {
       _hasPendingPan = false;
       _pendingPanDx = 0.0;
       _pendingPanDy = 0.0;
-      _pendingZoomSteps = 0;
+      _pendingZoomFactor = 1.0;
+      _zoomSettleTimer?.cancel();
       _snapAnchor = null;
       gpuPreviewDx = 0.0;
       gpuPreviewDy = 0.0;
@@ -522,6 +524,7 @@ class MiNoteController extends ChangeNotifier {
       }
       pendingCommittedStrokes.clear();
       _resizeDebounceTimer?.cancel();
+    _zoomSettleTimer?.cancel();
       _thumbDelayTimer?.cancel();
       _pendingThumbRetryTimer?.cancel();
       _clearThumbCache();
@@ -713,6 +716,7 @@ class MiNoteController extends ChangeNotifier {
     _vsyncTicker?.dispose();
     _autosaveTimer?.cancel();
     _resizeDebounceTimer?.cancel();
+    _zoomSettleTimer?.cancel();
     _textDocSyncTimer?.cancel();
     _thumbDelayTimer?.cancel();
     _thumbSingleTimer?.cancel();

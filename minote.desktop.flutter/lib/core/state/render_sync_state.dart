@@ -16,7 +16,7 @@ extension MiNoteRenderSync on MiNoteController {
         (_activeAsyncRenderGen > 0 ||
             _rendering ||
             _hasPendingPan ||
-            _pendingZoomSteps != 0 ||
+            (_pendingZoomFactor - 1.0).abs() > 1e-4 ||
             DateTime.now().isBefore(_pdfWatchUntil));
     if (hasWork) {
       if (!ticker.isActive) {
@@ -28,42 +28,50 @@ extension MiNoteRenderSync on MiNoteController {
   }
 
   void _flushPendingScroll() {
-    if (!_hasPendingPan && _pendingZoomSteps == 0) return;
+    final hasZoom = (_pendingZoomFactor - 1.0).abs() > 1e-4;
+    if (!_hasPendingPan && !hasZoom) return;
     final doPan = _hasPendingPan;
     final panDx = _pendingPanDx;
     final panDy = _pendingPanDy;
-    final zoomSteps = _pendingZoomSteps;
+    final zoomFactor = _pendingZoomFactor;
     final pos = _pendingScrollPos;
     _hasPendingPan = false;
     _pendingPanDx = 0.0;
     _pendingPanDy = 0.0;
-    _pendingZoomSteps = 0;
+    _pendingZoomFactor = 1.0;
     if (_disposed || !inEditor || activeIsTextDoc) return;
 
-    var anyChanged = false;
+    var panChanged = false;
+    var zoomChanged = false;
     if (doPan && (panDx != 0.0 || panDy != 0.0)) {
       if (_ffi.scroll(dx: panDx, dy: panDy, ctrl: false, x: pos.dx, y: pos.dy)) {
-        anyChanged = true;
+        panChanged = true;
       }
     }
-    if (zoomSteps != 0) {
-      final dy = zoomSteps > 0 ? -120.0 : 120.0;
-      final steps = zoomSteps.abs().clamp(1, 8);
-      for (var i = 0; i < steps; i++) {
-        if (_ffi.scroll(dx: 0.0, dy: dy, ctrl: true, x: pos.dx, y: pos.dy)) {
-          anyChanged = true;
-        }
+    if (hasZoom) {
+      if (_ffi.scrollZoomFactor(factor: zoomFactor, x: pos.dx, y: pos.dy)) {
+        zoomChanged = true;
       }
       _pendingZoomWatch ??= Stopwatch()..start();
       _pendingZoomWatch!.reset();
       _pendingZoomWatch!.start();
     }
-    if (anyChanged) {
+    if (panChanged || zoomChanged) {
       _armPdfWatch();
       _applyHud(_ffi.getHud());
       _updateGpuPreviewTransform();
       canvasNotifier.emit();
-      requestCanvasRender();
+      if (zoomChanged) {
+        // GPU preview handles 60-144 FPS scaling immediately; settle crisp CPU render after wheel bursts.
+        _zoomSettleTimer?.cancel();
+        _zoomSettleTimer = Timer(const Duration(milliseconds: 90), () {
+          if (_disposed || !inEditor || activeIsTextDoc) return;
+          requestCanvasRender();
+        });
+      }
+      if (panChanged && !zoomChanged) {
+        requestCanvasRender();
+      }
     }
   }
 
