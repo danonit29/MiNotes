@@ -1,3 +1,4 @@
+mod backend;
 mod export_raster;
 mod pdf_backdrop;
 mod thumbnail;
@@ -25,6 +26,7 @@ use crate::draw::{
 };
 use crate::paper::draw_infinite_paper_pattern;
 
+pub use backend::{CompositorBackend, CompositorKind, CpuTinySkiaBackend};
 pub use export_raster::{PageExportOptions, render_page_for_export, unpremultiply_rgba_in_place};
 use pdf_backdrop::draw_page_background_and_pdf;
 pub use thumbnail::{

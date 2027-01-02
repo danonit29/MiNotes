@@ -354,8 +354,14 @@ extension MiNotePenHandlers on MiNoteController {
       if (activeTool == 'hand' && kindCode == 1) {
         _updateGpuPreviewTransform();
         canvasNotifier.emit();
+        final overX = gpuPreviewOverscanX > 1.0 ? gpuPreviewOverscanX * 0.7 : 48.0;
+        final overY = gpuPreviewOverscanY > 1.0 ? gpuPreviewOverscanY * 0.7 : 48.0;
+        if (gpuPreviewDx.abs() >= overX || gpuPreviewDy.abs() >= overY) {
+          requestCanvasRender();
+        }
+      } else {
+        requestCanvasRender();
       }
-      requestCanvasRender();
     }
   }
 
