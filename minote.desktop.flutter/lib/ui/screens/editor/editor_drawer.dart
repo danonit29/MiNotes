@@ -1,6 +1,6 @@
 part of '../editor_screen.dart';
 
-class _EditorLeftDrawer extends StatelessWidget {
+class _EditorLeftDrawer extends StatefulWidget {
   final MiNoteController controller;
   final MiNoteTokens tokens;
   final TextEditingController searchCtrl;
@@ -11,9 +11,113 @@ class _EditorLeftDrawer extends StatelessWidget {
   });
 
   @override
+  State<_EditorLeftDrawer> createState() => _EditorLeftDrawerState();
+}
+
+class _EditorLeftDrawerState extends State<_EditorLeftDrawer> {
+  static const double _pageItemExtent = 122.0;
+  static const double _pageListPaddingTop = 4.0;
+
+  final ScrollController _pagesScrollCtrl = ScrollController();
+  final ScrollController _bookmarksScrollCtrl = ScrollController();
+  int _lastSyncedPage = -1;
+  String? _lastSyncedDocId;
+  String _lastSyncedTab = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.hudNotifier.addListener(_onControllerSync);
+    widget.controller.shellNotifier.addListener(_onControllerSync);
+    _scheduleSync(immediate: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _EditorLeftDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.hudNotifier.removeListener(_onControllerSync);
+      oldWidget.controller.shellNotifier.removeListener(_onControllerSync);
+      widget.controller.hudNotifier.addListener(_onControllerSync);
+      widget.controller.shellNotifier.addListener(_onControllerSync);
+      _scheduleSync(immediate: true);
+    } else {
+      _onControllerSync();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.hudNotifier.removeListener(_onControllerSync);
+    widget.controller.shellNotifier.removeListener(_onControllerSync);
+    _pagesScrollCtrl.dispose();
+    _bookmarksScrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onControllerSync() {
+    final c = widget.controller;
+    final docChanged = _lastSyncedDocId != c.activeDocId;
+    final tabChanged = _lastSyncedTab != c.editorSidebarTab;
+    final pageChanged = _lastSyncedPage != c.currentPage;
+    if (!docChanged && !tabChanged && !pageChanged) return;
+    _scheduleSync(immediate: docChanged || tabChanged);
+  }
+
+  void _scheduleSync({required bool immediate}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _syncScrollToCurrentPage(immediate: immediate);
+    });
+  }
+
+  void _syncScrollToCurrentPage({required bool immediate}) {
+    final c = widget.controller;
+    final tab = c.editorSidebarTab;
+    _lastSyncedDocId = c.activeDocId;
+    _lastSyncedTab = tab;
+    _lastSyncedPage = c.currentPage;
+
+    if (tab != 'pages' && tab != 'bookmarks') return;
+    final onlyBookmarks = tab == 'bookmarks';
+    final scrollCtrl = onlyBookmarks ? _bookmarksScrollCtrl : _pagesScrollCtrl;
+    if (!scrollCtrl.hasClients) return;
+
+    final list = onlyBookmarks
+        ? c.pagesMeta.where((p) => p.bookmarked).toList()
+        : c.pagesMeta;
+    final pos = list.indexWhere((p) => p.index == c.currentPage);
+    if (pos < 0) return;
+
+    final position = scrollCtrl.position;
+    final itemTop = _pageListPaddingTop + pos * _pageItemExtent;
+    final itemBottom = itemTop + _pageItemExtent;
+    final viewport = position.viewportDimension;
+    final currentOffset = position.pixels;
+
+    final isFullyVisible = itemTop >= currentOffset + 8.0 &&
+        itemBottom <= currentOffset + viewport - 8.0;
+    if (!immediate && isFullyVisible) return;
+
+    final target = (itemTop - (viewport - _pageItemExtent) / 2.0)
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if ((target - currentOffset).abs() < 1.0) return;
+
+    if (immediate) {
+      scrollCtrl.jumpTo(target);
+    } else {
+      scrollCtrl.animateTo(
+        target,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final c = controller;
-    final t = tokens;
+    final c = widget.controller;
+    final t = widget.tokens;
     return Column(
       children: [
         Padding(
@@ -115,7 +219,9 @@ class _EditorLeftDrawer extends StatelessWidget {
     }
     return ListView.builder(
       key: ValueKey('pages_$onlyBookmarks'),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      controller: onlyBookmarks ? _bookmarksScrollCtrl : _pagesScrollCtrl,
+      itemExtent: _pageItemExtent,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: _pageListPaddingTop),
       itemCount: list.length,
       itemBuilder: (context, idx) {
         final p = list[idx];
@@ -172,6 +278,8 @@ class _EditorLeftDrawer extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   p.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: active ? t.accent : t.textSecondary,
                     fontSize: 11.5,
@@ -216,6 +324,7 @@ class _EditorLeftDrawer extends StatelessWidget {
   }
 
   Widget _buildSearch(MiNoteController c, MiNoteTokens t) {
+    final searchCtrl = widget.searchCtrl;
     return Padding(
       key: const ValueKey('search'),
       padding: const EdgeInsets.all(10),
