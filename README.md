@@ -24,8 +24,8 @@
 ### Library Workspace (Dark Mode)
 ![MiNotes Library Dark Mode](assets/screenshots/library-dark.png)
 
-### Crisp PDF Annotation & Aspect-Ratio Pages Sidebar (616-page PDF)
-> Auto-scrolled `Pages` sidebar synced to page `61 / 616` with real page aspect-ratio thumbnails, LRU windowed loading, floating ink toolbar, and crisp `2×` supersampled text rendering.
+### Crisp PDF Annotation & Aspect-Ratio Pages Sidebar
+> Sample `University Physics.pdf` opened in the Editor with the auto-scrolled `Pages` sidebar showing real page aspect-ratio thumbnails, floating ink toolbar, and crisp `2×` supersampled Pure-Rust text rendering.
 
 ![MiNotes PDF Editor and Pages Sidebar](assets/screenshots/editor-pdf-sidebar.png)
 
