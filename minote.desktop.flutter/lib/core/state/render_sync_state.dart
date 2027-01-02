@@ -64,7 +64,7 @@ extension MiNoteRenderSync on MiNoteController {
       if (zoomChanged) {
         // GPU preview handles 60-144 FPS scaling immediately; settle crisp CPU render after wheel bursts.
         _zoomSettleTimer?.cancel();
-        _zoomSettleTimer = Timer(const Duration(milliseconds: 90), () {
+        _zoomSettleTimer = Timer(const Duration(milliseconds: 165), () {
           if (_disposed || !inEditor || activeIsTextDoc) return;
           requestCanvasRender();
         });
@@ -107,11 +107,11 @@ extension MiNoteRenderSync on MiNoteController {
     }
     _flushPendingScroll();
     if (activeDocId != null && !activeIsTextDoc && liveStroke == null) {
+      final isZoomSettling = _zoomSettleTimer?.isActive ?? false;
       if (_ffi.pollPdf()) {
         _armPdfWatch();
-        requestCanvasRender();
-        if (inEditor) {
-          _scheduleThumbnails(immediate: false, forceRefresh: true);
+        if (!isZoomSettling) {
+          requestCanvasRender();
         }
       }
       _pollAsyncRenderedFrame();

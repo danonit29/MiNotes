@@ -73,9 +73,7 @@ class _CanvasScenePainter extends CustomPainter {
         img,
         src,
         dst,
-        Paint()
-          ..filterQuality =
-              pureTranslate ? FilterQuality.low : FilterQuality.medium,
+        Paint()..filterQuality = FilterQuality.low,
       );
     }
     canvas.restore();

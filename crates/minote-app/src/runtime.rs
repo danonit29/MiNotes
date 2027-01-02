@@ -312,6 +312,7 @@ impl MiNoteEngineHandle {
                 .zoom_at_screen_point(&s.doc.pages, target, ScreenPoint { x, y });
             self.last_zoom_at = Some(Instant::now());
             self.active_zoom_gen = self.pdf_pool.bump_zoom_generation();
+            self.pending_high_res_tiles = true;
         } else if ctrl != 0 {
             let factor = if dy < 0.0 { 1.12 } else { 0.89 };
             let target = s.viewport.zoom * factor;
@@ -319,10 +320,11 @@ impl MiNoteEngineHandle {
                 .zoom_at_screen_point(&s.doc.pages, target, ScreenPoint { x, y });
             self.last_zoom_at = Some(Instant::now());
             self.active_zoom_gen = self.pdf_pool.bump_zoom_generation();
+            self.pending_high_res_tiles = true;
         } else {
             s.viewport.scroll_by(&s.doc.pages, dx, dy);
+            self.request_visible_pdf_tiles();
         }
-        self.request_visible_pdf_tiles();
         self.dirty_canvas = true;
         true
     }

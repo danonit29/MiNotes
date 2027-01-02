@@ -26,18 +26,18 @@ impl MiNoteEngineHandle {
         let pdf_path = pdf_path.clone();
         let zoom_active = self
             .last_zoom_at
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(110));
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(160));
+        if zoom_active {
+            self.pending_high_res_tiles = true;
+            return;
+        }
         let specs = session.viewport.required_pdf_tiles_with_mode(
             &session.doc.pages,
             self.dpi_scale,
-            !zoom_active,
+            true,
         );
-        let has_specs = !specs.is_empty();
         let zoom_gen = (self.active_zoom_gen > 0).then_some(self.active_zoom_gen);
         for spec in specs {
-            if zoom_active && spec.tile.is_some() {
-                continue;
-            }
             let key = CachedTileKey {
                 doc_key: doc_key.clone(),
                 page_index: spec.pdf_page_index,
@@ -51,7 +51,7 @@ impl MiNoteEngineHandle {
             let need_render = self.tile_cache.lock().map_or(true, |mut tc| {
                 match tc.get(&key) {
                     None => true,
-                    Some(entry) => !zoom_active && entry.is_preview,
+                    Some(entry) => entry.is_preview,
                 }
             });
             if need_render {
@@ -64,7 +64,7 @@ impl MiNoteEngineHandle {
                         tile: spec.tile,
                         reading_colors,
                         revision_tag: 0,
-                        preview: spec.tile.is_none() && zoom_active,
+                        preview: false,
                         rotation_deg: spec.rotation_deg,
                         target_full_px: Some((spec.full_w_px, spec.full_h_px)),
                     },
@@ -72,7 +72,7 @@ impl MiNoteEngineHandle {
                 );
             }
         }
-        self.pending_high_res_tiles = zoom_active && has_specs;
+        self.pending_high_res_tiles = false;
     }
 
     pub(crate) fn poll_pdf(&mut self) -> bool {
@@ -81,7 +81,7 @@ impl MiNoteEngineHandle {
         if self.pending_high_res_tiles
             && self
                 .last_zoom_at
-                .is_some_and(|t| t.elapsed() >= Duration::from_millis(110))
+                .is_some_and(|t| t.elapsed() >= Duration::from_millis(160))
         {
             self.pending_high_res_tiles = false;
             self.request_visible_pdf_tiles();
