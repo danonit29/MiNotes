@@ -137,7 +137,7 @@ fn resolve_standard(std_font: &StandardFont) -> (FontData, u32) {
     if let Some(found) = resolve_fontique_fallback(generic, bold, italic) {
         return found;
     }
-    std_font.get_font_data()
+    std_font.font_data()
 }
 
 fn resolve_fallback(q: &FallbackFontQuery) -> (FontData, u32) {

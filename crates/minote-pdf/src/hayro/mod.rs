@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_interpret::{InterpreterCache, InterpreterSettings};
 use hayro::hayro_syntax::Pdf;
 use hayro::{RenderCache, RenderSettings};
 use memmap2::Mmap;
@@ -14,7 +14,7 @@ use crate::backend::{
     PdfSource, RenderRequest, RenderResult,
 };
 use crate::edit::LopdfEditor;
-use crate::text_extract::{PageText, SearchHit, extract_page_text};
+use crate::text_extract::{PageText, SearchHit, extract_page_text, extract_page_text_with_cache};
 
 pub use render::{
     default_max_supersample_pixels,
@@ -130,7 +130,7 @@ impl PdfBackend for HayroPdfBackend {
         let page = doc
             .pdf
             .pages()
-            .get(index as usize)
+            .nth(index as usize)
             .ok_or(PdfError::PageOutOfBounds(index))?;
         let (w, h) = page.render_dimensions();
         let rotation_deg = match page.rotation() {
@@ -168,9 +168,9 @@ impl PdfBackend for HayroPdfBackend {
         let page = doc
             .pdf
             .pages()
-            .get(index as usize)
+            .nth(index as usize)
             .ok_or(PdfError::PageOutOfBounds(index))?;
-        let text = catch_unwind(AssertUnwindSafe(|| extract_page_text(page)))
+        let text = catch_unwind(AssertUnwindSafe(|| extract_page_text(&page)))
             .map_err(|_| PdfError::Render(format!("panic extracting text on page {}", index + 1)))?;
         while doc.text_cache.len() >= MAX_CACHED_TEXT_PAGES {
             if let Some(oldest) = doc.text_order.pop_front() {
@@ -192,15 +192,18 @@ impl PdfBackend for HayroPdfBackend {
     ) -> Result<Vec<SearchHit>, PdfError> {
         let doc = self.docs.get(&document).ok_or(PdfError::InvalidHandle)?;
         let pages = doc.pdf.pages();
+        let interp_cache = InterpreterCache::new();
         let mut all_hits = Vec::new();
-        for (idx, page) in pages.iter().enumerate() {
+        for (idx, page) in pages.enumerate() {
             let p = idx as u32;
             let extracted;
             let page_text = if let Some(cached) = doc.text_cache.get(&p) {
                 cached
             } else {
-                extracted = catch_unwind(AssertUnwindSafe(|| extract_page_text(page)))
-                    .map_err(|_| PdfError::Render(format!("panic extracting text on page {}", p + 1)))?;
+                extracted = catch_unwind(AssertUnwindSafe(|| {
+                    extract_page_text_with_cache(&page, &interp_cache)
+                }))
+                .map_err(|_| PdfError::Render(format!("panic extracting text on page {}", p + 1)))?;
                 &extracted
             };
             for (snippet, rects) in page_text.find(query, case_sensitive) {

@@ -5,11 +5,11 @@ use hayro::hayro_interpret::font::Glyph;
 use hayro::hayro_interpret::hayro_cmap::BfString;
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_interpret::{
-    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
-    InterpreterCache, InterpreterSettings, SoftMask, interpret_page,
+    ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps, InterpreterCache,
+    InterpreterSettings, Path, TransparencyGroup, interpret_page,
 };
 use hayro::hayro_syntax::page::Page;
-use hayro::kurbo::{BezPath, Point, Rect};
+use hayro::kurbo::{Point, Rect};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -137,19 +137,10 @@ struct TextCollector {
 impl<'a> Device<'a> for TextCollector {
     fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {}
     fn push_clip_path(&mut self, _: &ClipPath) {}
-    fn push_clip_rect(&mut self, _: &Rect) {}
-    fn push_transparency_group(
-        &mut self,
-        _: f32,
-        _: Option<SoftMask<'a>>,
-        _: BlendMode,
-        _: bool,
-        _: bool,
-    ) {}
+    fn push_transparency_group(&mut self, _: TransparencyGroup<'a>) {}
     fn pop_clip(&mut self) {}
     fn pop_transparency_group(&mut self) {}
-    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
-    fn draw_rect(&mut self, _: &Rect, _: DrawProps<'a>, _: &DrawMode) {}
+    fn draw_path(&mut self, _: &Path, _: DrawProps<'a>, _: &DrawMode) {}
 
     fn draw_glyph_run(
         &mut self,
@@ -192,6 +183,10 @@ impl<'a> Device<'a> for TextCollector {
 
 pub fn extract_page_text(page: &Page<'_>) -> PageText {
     let cache = InterpreterCache::new();
+    extract_page_text_with_cache(page, &cache)
+}
+
+pub fn extract_page_text_with_cache<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>) -> PageText {
     let settings = InterpreterSettings {
         font_resolver: Arc::new(crate::system_font::resolve_font),
         ..Default::default()
@@ -202,14 +197,14 @@ pub fn extract_page_text(page: &Page<'_>) -> PageText {
     let mut ctx = Context::new(
         transform.to_kurbo(),
         target,
-        &cache,
+        cache,
         page.xref(),
         settings,
     );
     let mut collector = TextCollector { glyphs: Vec::new() };
     interpret_page(page, &mut ctx, &mut collector);
 
-    let mut glyphs = collector.glyphs;
+    let glyphs = collector.glyphs;
     let mut line_of = Vec::with_capacity(glyphs.len());
     let mut space_before = Vec::with_capacity(glyphs.len());
     let mut current_line = 0_u32;
@@ -234,8 +229,6 @@ pub fn extract_page_text(page: &Page<'_>) -> PageText {
         prev_rect = Some(g.rect);
     }
 
-    // Filter empty whitespace glyphs while keeping alignment consistent
-    let _ = &mut glyphs;
     PageText {
         glyphs,
         line_of,

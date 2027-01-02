@@ -81,7 +81,7 @@ pub(crate) fn request_will_supersample_2x(
             (fw.clamp(1, MAX_PAGE_DIM), fh.clamp(1, MAX_PAGE_DIM))
         }
         _ => {
-            let Some(page) = pdf.pages().get(request.page as usize) else {
+            let Some(page) = pdf.pages().nth(request.page as usize) else {
                 return false;
             };
             let scale = request.scale.clamp(0.05, 12.0);
@@ -229,7 +229,7 @@ pub(crate) fn render_page_with_cache_unchecked<'a>(
 ) -> Result<RenderResult, PdfError> {
     let page = pdf
         .pages()
-        .get(request.page as usize)
+        .nth(request.page as usize)
         .ok_or(PdfError::PageOutOfBounds(request.page))?;
 
     let scale = request.scale.clamp(0.05, 12.0);
@@ -280,7 +280,7 @@ pub(crate) fn render_page_with_cache_unchecked<'a>(
             base_transform
         };
         render_into(
-            page,
+            &page,
             cache,
             interp,
             &effective_render_cfg,
@@ -362,7 +362,7 @@ pub(crate) fn render_page_with_cache_unchecked<'a>(
             base_transform
         };
         render_into(
-            page,
+            &page,
             cache,
             interp,
             &effective_render_cfg,
