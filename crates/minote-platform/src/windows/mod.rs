@@ -1,3 +1,6 @@
+mod wintab;
+
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -10,18 +13,20 @@ use windows_sys::Win32::UI::Input::Pointer::{
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    PT_PEN, WM_ACTIVATE, WM_KILLFOCUS, WM_NCDESTROY, WM_POINTERDOWN, WM_POINTERUP,
-    WM_POINTERUPDATE,
+    PT_PEN, WM_ACTIVATE, WM_DESTROY, WM_KILLFOCUS, WM_NCDESTROY, WM_POINTERDOWN, WM_POINTERUP,
+    WM_POINTERUPDATE, WM_SETFOCUS,
 };
 
 use minote_core::{PenBackendMode, PenSample, PointerKind, ScreenPoint, monotonic_us};
 
+use self::wintab::{WT_PACKET, WinTabContext, decode_orientation};
 use crate::{PenEvent, PenInputProvider, PlatformCapabilities};
 
 const PEN_FLAG_BARREL_BIT: u32 = 0x0001;
 const PEN_FLAG_INVERTED_BIT: u32 = 0x0002;
 const PEN_FLAG_ERASER_BIT: u32 = 0x0004;
 const POINTER_FLAG_INCONTACT_BIT: u32 = 0x0000_0004;
+const WINTAB_BTN_BARREL_BIT: u32 = 0x0002;
 
 #[derive(Clone, Copy)]
 struct CanvasRect {
@@ -32,12 +37,66 @@ struct CanvasRect {
 }
 
 struct HookState {
+    hwnd: isize,
     tx: Sender<PenEvent>,
     wake: Arc<dyn Fn() + Send + Sync>,
     mode: Mutex<PenBackendMode>,
+    wintab_active: AtomicBool,
+    wintab: Mutex<Option<WinTabContext>>,
     canvas_rect: Mutex<CanvasRect>,
     down_active: Mutex<bool>,
     last_batch_us: Mutex<u64>,
+}
+
+impl HookState {
+    fn deactivate_wintab(&self) {
+        self.wintab_active.store(false, Ordering::Release);
+        let ctx = self.wintab.lock().ok().and_then(|mut g| g.take());
+        drop(ctx);
+        if let Ok(mut d) = self.down_active.lock() {
+            *d = false;
+        }
+        if let Ok(mut g) = self.last_batch_us.lock() {
+            *g = 0;
+        }
+    }
+
+    fn apply_backend_mode(&self, mode: PenBackendMode) {
+        if let Ok(mut guard) = self.mode.lock() {
+            *guard = mode;
+        }
+        match mode {
+            PenBackendMode::WinTab => {
+                let already_open = self.wintab.lock().map(|g| g.is_some()).unwrap_or(false);
+                if already_open {
+                    self.wintab_active.store(true, Ordering::Release);
+                    if let Ok(g) = self.wintab.lock()
+                        && let Some(ctx) = g.as_ref()
+                    {
+                        ctx.set_enabled(true);
+                    }
+                    return;
+                }
+                match WinTabContext::open(self.hwnd) {
+                    Some(ctx) => {
+                        ctx.set_enabled(true);
+                        if let Ok(mut g) = self.wintab.lock() {
+                            *g = Some(ctx);
+                        }
+                        self.wintab_active.store(true, Ordering::Release);
+                        log::info!("WinTab WT_PACKET context opened successfully");
+                    }
+                    None => {
+                        self.wintab_active.store(false, Ordering::Release);
+                        log::warn!("WinTab WTOpenW unavailable; falling back to Windows Ink");
+                    }
+                }
+            }
+            PenBackendMode::WindowsInk | PenBackendMode::Auto => {
+                self.deactivate_wintab();
+            }
+        }
+    }
 }
 
 pub fn probe_capabilities() -> PlatformCapabilities {
@@ -53,15 +112,24 @@ pub struct Win32PenProvider {
     wintab_detected: bool,
 }
 
+impl Drop for Win32PenProvider {
+    fn drop(&mut self) {
+        self.state.deactivate_wintab();
+    }
+}
+
 impl Win32PenProvider {
     #[allow(unsafe_code)]
     pub fn attach_hwnd(hwnd_raw: isize, wake_cb: impl Fn() + Send + Sync + 'static) -> Self {
         let (tx, rx) = unbounded();
         let wintab_detected = crate::detect_platform_capabilities().wintab_driver_detected;
         let state = Arc::new(HookState {
+            hwnd: hwnd_raw,
             tx,
             wake: Arc::new(wake_cb),
             mode: Mutex::new(PenBackendMode::Auto),
+            wintab_active: AtomicBool::new(false),
+            wintab: Mutex::new(None),
             canvas_rect: Mutex::new(CanvasRect {
                 x: 0.0,
                 y: 0.0,
@@ -106,9 +174,7 @@ impl PenInputProvider for Win32PenProvider {
     }
 
     fn set_backend_mode(&self, mode: PenBackendMode) {
-        if let Ok(mut guard) = self.state.mode.lock() {
-            *guard = mode;
-        }
+        self.state.apply_backend_mode(mode);
     }
 
     fn set_canvas_bounds(&self, x: f32, y: f32, w: f32, h: f32) {
@@ -146,6 +212,103 @@ fn loword_u32(w: WPARAM) -> u32 {
 }
 
 #[allow(unsafe_code)]
+fn handle_wintab_packet(hwnd: HWND, state: &HookState) {
+    let mut packets = Vec::new();
+    let pressure_fn = if let Ok(g) = state.wintab.lock() {
+        let Some(ctx) = g.as_ref() else {
+            return;
+        };
+        ctx.drain_packets(&mut packets);
+        packets
+            .iter()
+            .map(|p| ctx.normalize_pressure(p.pk_normal_pressure))
+            .collect::<Vec<f32>>()
+    } else {
+        return;
+    };
+    if packets.is_empty() {
+        return;
+    }
+
+    let rect = state
+        .canvas_rect
+        .lock()
+        .map(|r| *r)
+        .unwrap_or(CanvasRect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        });
+    if rect.w <= 1.0 || rect.h <= 1.0 {
+        return;
+    }
+
+    // SAFETY: `hwnd` is valid in active window message handler.
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
+    let dpi_scale = dpi / 96.0;
+    let now_us = monotonic_us();
+    let mut pushed_any = false;
+
+    for (idx, (pkt, pressure)) in packets.into_iter().zip(pressure_fn).enumerate() {
+        let mut pt = POINT {
+            x: pkt.pk_x,
+            y: pkt.pk_y,
+        };
+        // SAFETY: `pt` is a valid stack POINT and `hwnd` is a valid window handle.
+        unsafe { ScreenToClient(hwnd, &mut pt) };
+        let lx = pt.x as f32 / dpi_scale;
+        let ly = pt.y as f32 / dpi_scale;
+        let in_canvas =
+            lx >= rect.x && ly >= rect.y && lx <= rect.x + rect.w && ly <= rect.y + rect.h;
+        let was_down = state.down_active.lock().map(|d| *d).unwrap_or(false);
+        let in_contact = pressure > 0.002;
+        if !in_canvas && !was_down {
+            continue;
+        }
+
+        let (tilt_x, tilt_y, eraser_inverted) = decode_orientation(pkt.pk_orientation);
+        let sample = PenSample {
+            pos: ScreenPoint {
+                x: lx - rect.x,
+                y: ly - rect.y,
+            },
+            pressure,
+            tilt_x,
+            tilt_y,
+            hover: !in_contact,
+            barrel_pressed: (pkt.pk_buttons & WINTAB_BTN_BARREL_BIT) != 0,
+            eraser_inverted,
+            kind: PointerKind::Pen,
+            timestamp_us: now_us.saturating_sub((idx as u64) * 100),
+        };
+
+        let event = match (was_down, in_contact) {
+            (false, true) => {
+                if let Ok(mut d) = state.down_active.lock() {
+                    *d = true;
+                }
+                PenEvent::Down(sample)
+            }
+            (true, true) => PenEvent::Move(sample),
+            (true, false) => {
+                if let Ok(mut d) = state.down_active.lock() {
+                    *d = false;
+                }
+                PenEvent::Up(sample)
+            }
+            (false, false) => PenEvent::Hover(sample),
+        };
+        let _ = state.tx.send(event);
+        pushed_any = true;
+    }
+
+    if pushed_any {
+        (state.wake)();
+    }
+}
+
+#[allow(unsafe_code)]
 unsafe extern "system" fn pen_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -156,6 +319,14 @@ unsafe extern "system" fn pen_subclass_proc(
 ) -> LRESULT {
     if ref_data == 0 {
         // SAFETY: Standard fallback to next subclass handler when ref_data is null.
+        return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+    }
+
+    if msg == WM_DESTROY {
+        // SAFETY: Close WinTab HCTX while HWND is still valid.
+        let state = unsafe { &*(ref_data as *const HookState) };
+        state.deactivate_wintab();
+        // SAFETY: Forward WM_DESTROY to next subclass handler.
         return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
     }
 
@@ -177,16 +348,48 @@ unsafe extern "system" fn pen_subclass_proc(
         if let Ok(mut g) = state.last_batch_us.lock() {
             *g = 0;
         }
+        if state.wintab_active.load(Ordering::Acquire)
+            && let Ok(g) = state.wintab.lock()
+            && let Some(ctx) = g.as_ref()
+        {
+            ctx.set_enabled(false);
+        }
         // SAFETY: Forward activation/focus notifications to Flutter.
         return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
     }
 
-    if matches!(
-        msg,
-        WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP
-    ) {
+    if msg == WM_SETFOCUS || (msg == WM_ACTIVATE && loword_u32(wparam) != 0) {
         // SAFETY: ref_data points to live HookState owned until WM_NCDESTROY.
         let state = unsafe { &*(ref_data as *const HookState) };
+        if state.wintab_active.load(Ordering::Acquire)
+            && let Ok(g) = state.wintab.lock()
+            && let Some(ctx) = g.as_ref()
+        {
+            ctx.set_enabled(true);
+        }
+        // SAFETY: Forward activation/focus notifications to Flutter.
+        return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+    }
+
+    if msg == WT_PACKET {
+        // SAFETY: ref_data points to live HookState owned until WM_NCDESTROY.
+        let state = unsafe { &*(ref_data as *const HookState) };
+        if state.wintab_active.load(Ordering::Acquire) {
+            handle_wintab_packet(hwnd, state);
+            return 0;
+        }
+        // SAFETY: Forward unhandled WT_PACKET.
+        return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+    }
+
+    if matches!(msg, WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP) {
+        // SAFETY: ref_data points to live HookState owned until WM_NCDESTROY.
+        let state = unsafe { &*(ref_data as *const HookState) };
+        // Prevent double events when WinTab WT_PACKET context is active.
+        if state.wintab_active.load(Ordering::Acquire) {
+            // SAFETY: Forward pointer messages to Flutter without duplicating into state.tx.
+            return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+        }
         let pointer_id = loword_u32(wparam);
         let mut ptype = 0_i32;
         // SAFETY: Valid pointer to stack i32 passed to GetPointerType.
