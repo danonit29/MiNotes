@@ -79,11 +79,15 @@ impl HookState {
                 }
                 match WinTabContext::open(self.hwnd) {
                     Some(ctx) => {
-                        ctx.set_enabled(true);
                         if let Ok(mut g) = self.wintab.lock() {
                             *g = Some(ctx);
                         }
                         self.wintab_active.store(true, Ordering::Release);
+                        if let Ok(g) = self.wintab.lock()
+                            && let Some(ctx) = g.as_ref()
+                        {
+                            ctx.set_enabled(true);
+                        }
                         log::info!("WinTab WT_PACKET context opened successfully");
                     }
                     None => {
@@ -250,6 +254,7 @@ fn handle_wintab_packet(hwnd: HWND, state: &HookState) {
     let now_us = monotonic_us();
     let mut pushed_any = false;
 
+    let total = packets.len();
     for (idx, (pkt, pressure)) in packets.into_iter().zip(pressure_fn).enumerate() {
         let mut pt = POINT {
             x: pkt.pk_x,
@@ -280,7 +285,7 @@ fn handle_wintab_packet(hwnd: HWND, state: &HookState) {
             barrel_pressed: (pkt.pk_buttons & WINTAB_BTN_BARREL_BIT) != 0,
             eraser_inverted,
             kind: PointerKind::Pen,
-            timestamp_us: now_us.saturating_sub((idx as u64) * 100),
+            timestamp_us: now_us.saturating_sub((total.saturating_sub(1 + idx) as u64) * 100),
         };
 
         let event = match (was_down, in_contact) {
