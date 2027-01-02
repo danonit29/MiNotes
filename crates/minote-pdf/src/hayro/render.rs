@@ -17,7 +17,7 @@ use crate::backend::{PdfError, PdfSource, RenderRequest, RenderResult};
 pub(crate) const MAX_TILE_DIM: u32 = 2048;
 pub(crate) const MAX_PAGE_DIM: u32 = 4096;
 
-/// Maximum pixel count allowed for the 2Ã— supersampled intermediate buffer.
+/// Maximum pixel count allowed for the 2× supersampled intermediate buffer.
 #[must_use]
 pub fn default_max_supersample_pixels() -> usize {
     #[cfg(target_os = "android")]
@@ -30,7 +30,7 @@ pub fn default_max_supersample_pixels() -> usize {
     }
 }
 
-/// Returns whether a render request should use 2Ã— supersampling before sRGB 2Ã—2 box downscale.
+/// Returns whether a render request should use 2× supersampling before sRGB 2×2 box downscale.
 ///
 /// Applies only to crisp (`!is_preview`) Hayro renders (`supports_native_text_aa == false`)
 /// whose doubled dimensions stay within backend limits and `max_supersample_pixels`.
@@ -61,7 +61,7 @@ pub(crate) fn should_supersample_2x(
     ss_pixels <= max_supersample_pixels
 }
 
-/// Computes whether `request` will actually trigger 2Ã— supersampling against `pdf`.
+/// Computes whether `request` will actually trigger 2× supersampling against `pdf`.
 #[must_use]
 pub(crate) fn request_will_supersample_2x(
     pdf: &Pdf,
@@ -98,7 +98,7 @@ pub(crate) fn request_will_supersample_2x(
     should_supersample_2x(false, false, pw_u32, ph_u32, max_supersample_pixels)
 }
 
-/// Downscales a premultiplied RGBA8 image by 2Ã— using an integer sRGB 2Ã—2 box filter.
+/// Downscales a premultiplied RGBA8 image by 2× using an integer sRGB 2×2 box filter.
 ///
 /// Averages each channel directly in sRGB space (`(a + b + c + d + 2) >> 2`) so thin
 /// strokes retain visual weight without linear-light washout or ringing halos.
@@ -323,7 +323,7 @@ pub(crate) fn render_page_with_cache_unchecked<'a>(
             is_preview: request.preview,
         }
     } else {
-        // Match compositor's `dw.ceil()` / `target_full_px` grid exactly (avoid 1â€“2px float drift).
+        // Match compositor's `dw.ceil()` / `target_full_px` grid exactly (avoid 1–2px float drift).
         let (pw_u32, ph_u32) = match request.target_full_px {
             Some((fw, fh)) if fw > 0 && fh > 0 => {
                 (fw.clamp(1, MAX_PAGE_DIM), fh.clamp(1, MAX_PAGE_DIM))
@@ -406,7 +406,7 @@ pub(crate) fn render_page_with_cache_unchecked<'a>(
         }
     };
 
-    // Strict order: render 2Ã— -> sRGB 2Ã—2 box downscale -> reading colors.
+    // Strict order: render 2× -> sRGB 2×2 box downscale -> reading colors.
     crate::reading::apply_reading_colors_to_premul_rgba(
         request.reading_colors,
         &mut result.rgba_premul,

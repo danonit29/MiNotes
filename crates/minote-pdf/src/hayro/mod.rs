@@ -190,21 +190,30 @@ impl PdfBackend for HayroPdfBackend {
         query: &str,
         case_sensitive: bool,
     ) -> Result<Vec<SearchHit>, PdfError> {
-        let doc = self.docs.get(&document).ok_or(PdfError::InvalidHandle)?;
+        let doc = self.docs.get_mut(&document).ok_or(PdfError::InvalidHandle)?;
         let pages = doc.pdf.pages();
         let interp_cache = InterpreterCache::new();
         let mut all_hits = Vec::new();
         for (idx, page) in pages.enumerate() {
             let p = idx as u32;
-            let extracted;
             let page_text = if let Some(cached) = doc.text_cache.get(&p) {
+                doc.text_order.retain(|q| *q != p);
+                doc.text_order.push_back(p);
                 cached
             } else {
-                extracted = catch_unwind(AssertUnwindSafe(|| {
+                let extracted = catch_unwind(AssertUnwindSafe(|| {
                     extract_page_text_with_cache(&page, &interp_cache)
                 }))
                 .map_err(|_| PdfError::Render(format!("panic extracting text on page {}", p + 1)))?;
-                &extracted
+                while doc.text_cache.len() >= MAX_CACHED_TEXT_PAGES {
+                    if let Some(oldest) = doc.text_order.pop_front() {
+                        doc.text_cache.remove(&oldest);
+                    } else {
+                        break;
+                    }
+                }
+                doc.text_order.push_back(p);
+                doc.text_cache.entry(p).or_insert(extracted)
             };
             for (snippet, rects) in page_text.find(query, case_sensitive) {
                 all_hits.push(SearchHit {

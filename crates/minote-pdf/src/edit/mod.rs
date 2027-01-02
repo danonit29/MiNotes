@@ -27,6 +27,28 @@ pub(crate) fn resolve_inherited_rotate(doc: &Document, page_id: ObjectId) -> i32
     0
 }
 
+fn decode_pdf_text_string(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        let u16s: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_be_bytes(*c))
+            .collect();
+        return String::from_utf16_lossy(&u16s);
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let u16s: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        return String::from_utf16_lossy(&u16s);
+    }
+    String::from_utf8_lossy(bytes).to_string()
+}
+
 pub struct LopdfEditor;
 
 impl LopdfEditor {
@@ -74,7 +96,7 @@ impl LopdfEditor {
                 .get(b"Title")
                 .ok()
                 .and_then(|o| match o {
-                    Object::String(bytes, _) => Some(String::from_utf8_lossy(bytes).to_string()),
+                    Object::String(bytes, _) => Some(decode_pdf_text_string(bytes)),
                     _ => None,
                 })
                 .unwrap_or_else(|| "Section".to_string());

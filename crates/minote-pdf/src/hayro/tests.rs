@@ -1,4 +1,4 @@
-﻿    use super::*;
+    use super::*;
     use crate::edit::sample_pdf::generate_sample_physics_pdf;
     use crate::reading::ReadingColors;
 
@@ -90,7 +90,7 @@
 
     #[test]
     fn downscale_2x_srgb_box_preserves_thin_stroke_weight() {
-        // One black pixel + three white pixels in a 2Ã—2 block (premultiplied RGBA8).
+        // One black pixel + three white pixels in a 2×2 block (premultiplied RGBA8).
         let src = [
             0, 0, 0, 255, // (0,0) black stroke
             255, 255, 255, 255, // (1,0) white
@@ -100,7 +100,7 @@
         let out = downscale_2x_srgb_box_premul_rgba(&src, 2, 2, 1, 1);
         assert_eq!(out, vec![191, 191, 191, 255]);
 
-        // Odd dimension clamping (3Ã—3 -> 2Ã—2) must not panic and must clamp edges safely.
+        // Odd dimension clamping (3×3 -> 2×2) must not panic and must clamp edges safely.
         let mut odd = vec![255u8; 3 * 3 * 4];
         odd[0..4].copy_from_slice(&[0, 0, 0, 255]);
         let odd_out = downscale_2x_srgb_box_premul_rgba(&odd, 3, 3, 2, 2);
@@ -116,12 +116,12 @@
         assert!(!should_supersample_2x(true, false, 512, 512, 8_000_000));
         assert!(!should_supersample_2x(true, true, 512, 512, 8_000_000));
 
-        // Backdrop limit: 2Ã— must be <= MAX_PAGE_DIM (4096) and <= max_supersample_pixels.
+        // Backdrop limit: 2× must be <= MAX_PAGE_DIM (4096) and <= max_supersample_pixels.
         assert!(should_supersample_2x(false, false, 2000, 1000, 8_000_000));
         assert!(!should_supersample_2x(false, false, 2000, 1001, 8_000_000));
         assert!(!should_supersample_2x(false, false, 2049, 100, 16_000_000));
 
-        // Tile limit: 2Ã— must be <= MAX_TILE_DIM (2048) and <= max_supersample_pixels.
+        // Tile limit: 2× must be <= MAX_TILE_DIM (2048) and <= max_supersample_pixels.
         assert!(should_supersample_2x(false, true, 1024, 1024, 8_000_000));
         assert!(!should_supersample_2x(false, true, 1025, 100, 8_000_000));
 
@@ -129,7 +129,7 @@
         assert!(should_supersample_2x(false, false, 1000, 875, 3_500_000));
         assert!(!should_supersample_2x(false, false, 1000, 876, 3_500_000));
 
-        // When 2Ã— falls back to 1Ã— due to pixel cap, is_preview MUST remain false.
+        // When 2× falls back to 1× due to pixel cap, is_preview MUST remain false.
         let dir = std::env::temp_dir().join(format!(
             "minote_hayro_ss_fallback_{}",
             std::time::SystemTime::now()
@@ -181,7 +181,7 @@
         let mut backend = HayroPdfBackend::new();
         let handle = backend.open(PdfSource::Path(pdf_path)).unwrap();
 
-        // Backdrop 2Ã— crisp vs 1Ã— preview.
+        // Backdrop 2× crisp vs 1× preview.
         let backdrop_ss = backend
             .render(
                 handle,
@@ -218,7 +218,7 @@
         assert!(backdrop_1x.is_preview);
         assert_ne!(backdrop_ss.rgba_premul, backdrop_1x.rgba_premul);
 
-        // Tile 512Ã—512 crisp (2Ã—) vs preview (1Ã—).
+        // Tile 512×512 crisp (2×) vs preview (1×).
         let tile = crate::backend::Tile {
             x: 0,
             y: 0,

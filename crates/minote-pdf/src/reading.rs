@@ -6,7 +6,6 @@ pub use minote_core::{ReadingColors, ReadingPreset};
 pub struct ReadingParams {
     pub text: [u8; 3],
     pub background: [u8; 3],
-    pub invert_luminance: bool,
 }
 
 #[must_use]
@@ -16,17 +15,14 @@ pub fn reading_params(colors: ReadingColors) -> Option<ReadingParams> {
         ReadingPreset::Sepia => Some(ReadingParams {
             text: [48, 36, 24],
             background: [248, 239, 218],
-            invert_luminance: false,
         }),
         ReadingPreset::NightDark => Some(ReadingParams {
             text: [232, 234, 238],
             background: [28, 30, 34],
-            invert_luminance: true,
         }),
         ReadingPreset::HighContrastYellow => Some(ReadingParams {
             text: [255, 230, 80],
             background: [16, 16, 18],
-            invert_luminance: true,
         }),
     }
 }

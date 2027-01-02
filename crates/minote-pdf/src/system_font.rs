@@ -30,7 +30,15 @@ fn fonts_dir() -> PathBuf {
     {
         PathBuf::from("/System/Library/Fonts")
     }
-    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        PathBuf::from("/system/fonts")
+    }
+    #[cfg(all(
+        not(target_os = "windows"),
+        not(target_os = "macos"),
+        not(target_os = "android")
+    ))]
     {
         PathBuf::from("/usr/share/fonts")
     }
